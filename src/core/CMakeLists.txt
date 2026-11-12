@@ -38,6 +38,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBTextTools.h
     UBThemeManager.cpp
     UBThemeManager.h
+    UBTutorialController.cpp
+    UBTutorialController.h
     UBWidgetInspector.cpp
     UBWidgetInspector.h
 )

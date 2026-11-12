@@ -1,0 +1,398 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ * linking exception. See the LICENSE file for the full license text.
+ */
+
+/*
+ * OpenBoard guide host styles.
+ *
+ * The host page is fully transparent: only the elements listed in the
+ * overlay layout are rendered by the native side. The TourGuide.js backdrop
+ * is replaced by the spotlight veil below, which leaves the designated
+ * native control visible and clickable.
+ */
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+}
+
+#tutorial-anchors {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+/* Zero-size anchors used as TourGuide.js targets. Never removed from the
+ * layout with display:none, which would remove their geometry. */
+.tg-anchor {
+    position: fixed;
+    top: 0;
+    left: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* The vendor arrow is a white diamond that vanishes on the white board and
+ * stops 15px short of the target: it is replaced by .tg-pointer below. */
+.tg-dialog .tg-arrow {
+    display: none !important;
+}
+
+/* Precise speech-bubble pointer: triangle whose tip is placed exactly on the
+ * guided target centre by the adapter. Sized in JS (position:fixed), drawn as
+ * inline SVG. The pointer alone marks the guided target, so it fades in/out
+ * instead of toggling display, which keeps step changes from reading as an
+ * abrupt cut. */
+/* No shadow on the bubble nor on its pointer: the native mask hugs the
+ * painted shapes and a blurred shadow was cut off at the mask edge. */
+.tg-pointer {
+    position: fixed;
+    opacity: 0;
+    z-index: 9998;
+    pointer-events: none;
+    transition: opacity 160ms ease-out;
+}
+
+.tg-pointer-shape {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.tg-pointer-fill {
+    fill: var(--tg-dialog-surface);
+}
+
+.tg-pointer-edge {
+    fill: none;
+    stroke: none;
+    stroke-width: 1;
+    stroke-linejoin: round;
+}
+
+/* On the board the tail carries a thin outline continuing the bubble's
+ * border. It sits above the bubble so its fill hides the border line under
+ * its base: bubble and tail read as a single shape. */
+.tg-pointer.tg-pointer-outlined {
+    z-index: 10000;
+}
+
+.tg-pointer.tg-pointer-outlined .tg-pointer-edge {
+    stroke: var(--tg-dialog-border);
+}
+
+/* The vendor backdrop is not used: the adapter draws its own spotlight. */
+.tg-backdrop {
+    display: none !important;
+}
+
+/* Spotlight: while the guide designates a control, everything but that
+ * control is slightly dimmed. The hole is the element itself, the dimmed
+ * area is its (huge) spread shadow. Positioned in JS (position:fixed).
+ * It stays under the bubble (vendor .tg-dialog z-index 9999) and the pointer,
+ * which must never be dimmed. */
+.tg-spotlight {
+    position: fixed;
+    z-index: 990;
+    opacity: 0;
+    border-radius: 10px;
+    pointer-events: none;
+    box-shadow: 0 0 0 200vmax rgba(15, 23, 42, 0.3);
+    transition: opacity 200ms ease-out,
+        left 300ms cubic-bezier(0.22, 0.61, 0.36, 1), top 300ms cubic-bezier(0.22, 0.61, 0.36, 1),
+        width 300ms cubic-bezier(0.22, 0.61, 0.36, 1), height 300ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.tg-spotlight.tg-spotlight-instant {
+    transition: opacity 200ms ease-out;
+}
+
+:root {
+    /* Slightly tinted so the bubble never merges with the white board. */
+    --tg-dialog-surface: #f2f5fa;
+    --tg-dialog-border: #c9d2df;
+}
+
+.tg-dialog {
+    pointer-events: auto;
+    background: var(--tg-dialog-surface) !important;
+    border-radius: 14px;
+    border: 1px solid var(--tg-dialog-border);
+    box-shadow: none !important;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: #1f2937;
+}
+
+/* Always on (not only while the vendor's .animate-position class is set):
+ * the vendor removes that class on a fixed 300ms timer per update, so two
+ * close updates (a step change followed by a target change, e.g. when the
+ * highlighter gets selected) cut the second slide short and the bubble
+ * jumped to its final place. */
+.tg-dialog,
+.tg-dialog.animate-position {
+    transition: left 300ms cubic-bezier(0.22, 0.61, 0.36, 1), top 300ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* Content resized inside a step: re-anchor at once (see adapter). */
+.tg-dialog.tg-dialog-instant {
+    transition: none !important;
+}
+
+/* TourGuide.js marks every step as loading during its position transition.
+ * Keep the content legible instead of flashing a spinner and dimming it. */
+.tg-dialog .tg-dialog-spinner {
+    display: none !important;
+}
+
+.tg-dialog.tg-dialog-loading .tg-dialog-title,
+.tg-dialog.tg-dialog-loading .tg-dialog-body {
+    opacity: 1 !important;
+}
+
+.tg-dialog .tg-dialog-header {
+    padding: 18px 20px 0 20px;
+}
+
+.tg-dialog .tg-dialog-header .tg-dialog-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0.005em;
+    color: #0f172a;
+}
+
+.tg-dialog .tg-dialog-body {
+    padding: 8px 20px 18px 20px;
+}
+
+.tg-dialog .tg-dialog-body p {
+    margin: 0 0 10px;
+}
+
+/* The vendor footer only holds its own buttons, which are not used. */
+.tg-dialog .tg-dialog-footer {
+    display: none !important;
+}
+
+/* Progress dots, one per lesson step: the current one grows, the validated
+ * ones are filled, and every step already reached can be revisited. */
+.tutorial-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 14px;
+    margin-top: 12px;
+}
+
+.tutorial-dot {
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #cbd5e1;
+    cursor: pointer;
+    transition: width 220ms ease-out, height 220ms ease-out, background 220ms ease-out;
+}
+
+.tutorial-dot.is-done {
+    background: #9aa6e6;
+}
+
+.tutorial-dot.is-current {
+    width: 13px;
+    height: 13px;
+    background: #4f63d2;
+}
+
+.tutorial-dot:disabled {
+    cursor: default;
+}
+
+.tutorial-dot:disabled:not(.is-current):not(.is-done) {
+    background: #e2e8f0;
+}
+
+.tutorial-dot:not(:disabled):hover {
+    background: #4f63d2;
+}
+
+.tutorial-dot:focus-visible {
+    outline: 2px solid #4f63d2;
+    outline-offset: 2px;
+}
+
+.tg-nav {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+    justify-content: flex-end;
+}
+
+.tg-nav button {
+    min-width: 76px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    background: #ffffff;
+    color: #334155;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.tg-nav button:hover {
+    background: #f1f5f9;
+}
+
+.tg-nav button:focus-visible {
+    outline: 2px solid #4f63d2;
+    outline-offset: 1px;
+}
+
+.tg-nav button.tutorial-primary {
+    border-color: #4f63d2;
+    background: #4f63d2;
+    color: #ffffff;
+}
+
+.tg-nav button.tutorial-primary:hover {
+    background: #4356bd;
+    border-color: #4356bd;
+}
+
+.tg-nav button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+/* Quit and pause stay apart from the actions that move the lesson on. */
+.tg-nav button.tutorial-quiet:first-child {
+    margin-right: auto;
+    border-color: #e2e8f0;
+    color: #64748b;
+}
+
+/* Guide regions are painted outside the TourGuide.js dialog. The
+ * vendor stylesheet adds `.tg-no-interaction * { pointer-events: none
+ * !important }` while a visit runs, so they opt back in with the same weight. */
+[data-guide-region],
+[data-guide-region] * {
+    pointer-events: auto !important;
+}
+
+.tutorial-feedback {
+    min-height: 1.55em;
+    margin: 4px 0 0 !important;
+    color: #3d4a57;
+    font-style: italic;
+}
+
+.tutorial-feedback:empty {
+    min-height: 0;
+}
+
+.tutorial-feedback[data-kind="success"] {
+    color: #047857;
+    font-style: normal;
+    font-weight: 600;
+}
+
+/* A plain instruction once the learner drew: nothing is judged. */
+.tutorial-feedback[data-kind="note"] {
+    color: #1f2937;
+    font-style: normal;
+}
+
+.tutorial-feedback[data-kind="error"] {
+    color: #b91c1c;
+    font-style: normal;
+}
+
+/* Large bubble of the end of a lesson. */
+.tg-dialog.tutorial-wide {
+    max-width: 520px !important;
+    width: 520px;
+}
+
+.tutorial-checklist {
+    margin: 4px 0 6px;
+    padding: 0;
+    list-style: none;
+    counter-reset: todo;
+}
+
+.tutorial-checklist li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid #e2e8f0;
+    counter-increment: todo;
+}
+
+.tutorial-checklist li:last-child {
+    border-bottom: 0;
+}
+
+.tutorial-checklist li::before {
+    content: counter(todo) ".";
+    min-width: 1.4em;
+    color: #64748b;
+    font-weight: 600;
+}
+
+.tutorial-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border: 1.5px solid #94a3b8;
+    border-radius: 5px;
+    background: #ffffff;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.tutorial-checklist li.is-done .tutorial-check {
+    border-color: #10b981;
+    background: #10b981;
+}
+
+.tutorial-checklist li.is-done {
+    color: #64748b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tg-dialog,
+    .tg-dialog.animate-position,
+    .tg-spotlight,
+    .tg-pointer,
+    .tutorial-dot {
+        transition: none;
+    }
+}

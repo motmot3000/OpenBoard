@@ -29,6 +29,7 @@
 
 #include "UBApplication.h"
 #include "UBApplicationProfile.h"
+#include "UBTutorialController.h"
 #ifdef OPENBOARD_ENABLE_API_TEST_HOST
 #include "api/testhost/UBAPITestHost.h"
 #endif
@@ -81,10 +82,13 @@ UBApplicationController* UBApplication::applicationController = 0;
 UBBoardController* UBApplication::boardController = 0;
 UBWebController* UBApplication::webController = 0;
 UBDocumentController* UBApplication::documentController = 0;
+UBTutorialController* UBApplication::tutorialController = 0;
 
 UBMainWindow* UBApplication::mainWindow = 0;
 
 bool UBApplication::isClosing = false;
+
+bool UBApplication::tutorialDemoRequested = false;
 
 const QString UBApplication::mimeTypeUniboardDocument = QString("application/vnd.mnemis-uniboard-document");
 const QString UBApplication::mimeTypeUniboardPage = QString("application/vnd.mnemis-uniboard-page");
@@ -360,6 +364,11 @@ int UBApplication::exec(const QString& pFileToImport)
                                                         staticMemoryCleaner,
                                                         boardController->paletteManager()->rightPalette());
 
+    tutorialController = new UBTutorialController(mainWindow);
+
+    if (tutorialDemoRequested)
+        QTimer::singleShot(1200, tutorialController, &UBTutorialController::start);
+
 
     if (!UBApplication::fileToOpen.isEmpty())
     {
@@ -542,6 +551,10 @@ void UBApplication::closeEvent(QCloseEvent *event)
 void UBApplication::closing()
 {
     isClosing = true;
+
+    // Give the learner's own document back before the board saves its state.
+    if (tutorialController)
+        tutorialController->stop();
 
     if (UBSettings::settings()->emptyTrashForOlderDocuments->get().toBool())
     {
@@ -795,11 +808,13 @@ void UBApplication::handleOpenMessage(quint32 instanceId, QByteArray message)
 
 void UBApplication::cleanup()
 {
+    if (tutorialController) delete tutorialController;
     if (applicationController) delete applicationController;
     if (boardController) delete boardController;
     if (webController) delete webController;
     if (documentController) delete documentController;
 
+    tutorialController = NULL;
     applicationController = NULL;
     boardController = NULL;
     webController = NULL;

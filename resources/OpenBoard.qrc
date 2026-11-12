@@ -3,6 +3,18 @@
         <file alias="openboard-api.js">api/openboard-api.js</file>
     </qresource>
     <qresource prefix="/">
+        <file>tutorials/tuto/index.html</file>
+        <file>tutorials/tuto/css/tutorial.css</file>
+        <file>tutorials/tuto/js/bridge.js</file>
+        <file>tutorials/tuto/js/native-targets.js</file>
+        <file>tutorials/tuto/js/tourguide-adapter.js</file>
+        <file>tutorials/tuto/js/lesson-engine.js</file>
+        <file>tutorials/tuto/js/lessons/getting-started.js</file>
+        <file>tutorials/tuto/locales/fr.js</file>
+        <file>tutorials/tuto/fonts/ge_typo_libre.otf</file>
+        <file>tutorials/tuto/images/openboard-wordmark.png</file>
+        <file>tutorials/tuto/vendor/tourguide/tour.js</file>
+        <file>tutorials/tuto/vendor/tourguide/tour.min.css</file>
         <file>images/OpenBoard.png</file>
         <file>images/bigOpenBoard.png</file>
         <file>images/increase.svg</file>

@@ -142,15 +142,27 @@ int main(int argc, char *argv[])
         apiTestRequested = apiTestRequested || argument == "--api-test" || argument == "--api-test-smoke";
     }
 
-    // The API test host runs on a disposable profile so that no user document
-    // or setting is touched.
+    bool tutorialDemoRequested = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        tutorialDemoRequested = tutorialDemoRequested || argument == "--tutorial-demo";
+    }
+
+    // The tutorial demonstration and the API test host run on a disposable
+    // profile so that no user document or setting is touched.
+    const bool temporaryProfileRequested = apiTestRequested || tutorialDemoRequested;
+
     // This owner must outlive the application, including persistence and WebEngine teardown.
     std::unique_ptr<UBApplicationProfile> profile;
-    if (apiTestRequested)
+    if (temporaryProfileRequested)
     {
 #ifndef OPENBOARD_ENABLE_API_TEST_HOST
-        qCritical() << "This build does not include the API test host.";
-        return EXIT_FAILURE;
+        if (apiTestRequested)
+        {
+            qCritical() << "This build does not include the API test host.";
+            return EXIT_FAILURE;
+        }
 #endif
         QString error;
         profile = UBApplicationProfile::createTemporary(&error);
@@ -162,6 +174,8 @@ int main(int argc, char *argv[])
     }
 
     UBApplication app("OpenBoard", argc, argv, profile ? profile->rootPath() : QString());
+
+    UBApplication::tutorialDemoRequested = tutorialDemoRequested;
 
 #ifdef QT_DEBUG
     app.installEventFilter(new UBWidgetInspector(&app));

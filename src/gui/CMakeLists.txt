@@ -87,6 +87,10 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBThumbnailTextItem.h
     UBThumbnailsView.cpp
     UBThumbnailsView.h
+    UBTutorialOverlay.cpp
+    UBTutorialOverlay.h
+    UBUiTargetRegistry.cpp
+    UBUiTargetRegistry.h
     UBDocumentThumbnailsView.cpp
     UBDocumentThumbnailsView.h
     UBToolWidget.cpp

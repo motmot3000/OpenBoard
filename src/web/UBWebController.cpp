@@ -62,6 +62,7 @@
 #include "core/UBApplicationProfile.h"
 #include "core/UBApplicationController.h"
 #include "core/UBDisplayManager.h"
+#include "core/UBTutorialController.h"
 
 #include "board/UBBoardController.h"
 #include "board/UBDrawingController.h"
@@ -868,6 +869,12 @@ void UBWebController::onEmbedParsed(QWebEngineView *view, bool hasEmbeddedConten
 
 void UBWebController::onOpenTutorial()
 {
+    if (auto* tutorial = UBApplication::tutorialController)
+    {
+        if (tutorial->start())
+            return;
+    }
+
     loadUrl(QUrl(UBSettings::settings()->tutorialUrl->get().toString()));
 }
 

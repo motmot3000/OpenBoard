@@ -50,7 +50,9 @@ HEADERS +=  \
     src/gui/UBFlowLayout.h \
     src/gui/UBPreferredBackgroundWidget.h \
     src/gui/UBBoardThumbnailsView.h \
-    src/gui/UBSnapIndicator.h
+    src/gui/UBSnapIndicator.h \
+    src/gui/UBTutorialOverlay.h \
+    src/gui/UBUiTargetRegistry.h
 SOURCES +=  \
     src/gui/UBThumbnail.cpp \
     src/gui/UBThumbnailArranger.cpp \
@@ -103,7 +105,9 @@ SOURCES +=  \
     src/gui/UBFlowLayout.cpp \
     src/gui/UBPreferredBackgroundWidget.cpp \
     src/gui/UBBoardThumbnailsView.cpp \
-    src/gui/UBSnapIndicator.cpp
+    src/gui/UBSnapIndicator.cpp \
+    src/gui/UBTutorialOverlay.cpp \
+    src/gui/UBUiTargetRegistry.cpp
 
 HEADERS += src/gui/shapes/UBAbstractSubPalette.h \
     src/gui/shapes/UBShapesPalette.h \

@@ -5,6 +5,7 @@ HEADERS      += src/core/UB.h \
                 src/core/UBApplicationProfile.h \
                 src/core/UBNativeChange.h \
                 src/core/UBThemeManager.h \
+                src/core/UBTutorialController.h \
                 src/core/UBSettings.h \
                 src/core/UBSetting.h \
                 src/core/UBPersistenceManager.h \
@@ -26,6 +27,7 @@ SOURCES      += src/core/main.cpp \
                 src/core/UBApplication.cpp \
                 src/core/UBApplicationProfile.cpp \
                 src/core/UBThemeManager.cpp \
+                src/core/UBTutorialController.cpp \
                 src/core/UBSettings.cpp \
                 src/core/UBSetting.cpp \
                 src/core/UBPersistenceManager.cpp \

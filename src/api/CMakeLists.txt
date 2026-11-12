@@ -25,6 +25,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     openboard/UBOpenBoardUIAPI.cpp
 )
 
+# Guidance bridge (TourGuide.js integration).
+target_sources(${PROJECT_NAME} PRIVATE
+    tutorial/UBTutorialAPI.cpp
+    tutorial/UBTutorialAPI.h
+)
+
 # Legacy W3C widget bridges.
 target_sources(${PROJECT_NAME} PRIVATE
     widget/UBW3CWidgetAPI.cpp

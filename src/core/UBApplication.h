@@ -54,6 +54,7 @@ class UBApplicationController;
 class UBDisplayManager;
 class UBDocumentController;
 class UBMainWindow;
+class UBTutorialController;
 
 class UBApplication : public SingleApplication
 {
@@ -75,10 +76,13 @@ class UBApplication : public SingleApplication
         static UBBoardController* boardController;
         static UBWebController* webController;
         static UBDocumentController* documentController;
+        static UBTutorialController* tutorialController;
 
         static UBMainWindow* mainWindow;
 
         static bool isClosing;
+
+        static bool tutorialDemoRequested;
 
         static UBApplication* app()
         {
