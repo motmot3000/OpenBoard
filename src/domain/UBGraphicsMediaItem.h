@@ -80,6 +80,7 @@ public:
     bool isMediaSeekable() const;
     qint64 mediaDuration() const;
     qint64 mediaPosition() const;
+    QMediaPlayer* player() const { return mMediaObject; }
 
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
     QMediaPlayer::PlaybackState playerState() const;

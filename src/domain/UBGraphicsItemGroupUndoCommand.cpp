@@ -31,6 +31,7 @@
 
 #include "UBGraphicsGroupContainerItem.h"
 #include "UBGraphicsScene.h"
+#include "UBSceneContentChange.h"
 #include "core/memcheck.h"
 
 
@@ -52,6 +53,7 @@ UBGraphicsItemGroupUndoCommand::~UBGraphicsItemGroupUndoCommand()
 
 void UBGraphicsItemGroupUndoCommand::undo()
 {
+    UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Undo));
     mGroup->destroy(false);
     foreach(QGraphicsItem *item, mItems) {
         item->setSelected(true);
@@ -65,6 +67,8 @@ void UBGraphicsItemGroupUndoCommand::redo()
         mFirstRedo = false;
         return;
     }
+
+    UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Redo));
 
     foreach (QGraphicsItem *item, mItems) {
         if (item->type() == UBGraphicsGroupContainerItem::Type) {

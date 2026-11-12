@@ -1,0 +1,394 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard.
+ *
+ * OpenBoard is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License,
+ * with a specific linking exception for the OpenSSL project's
+ * "OpenSSL" library (or with modified versions of it that use the
+ * same license as the "OpenSSL" library).
+ *
+ * OpenBoard is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenBoard. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "api/openboard/UBOpenBoardAPI.h"
+#include "api/core/UBAPIValue.h"
+#include "api/core/UBAPIWorkScope.h"
+#include "api/core/UBAPIObjectObserver.h"
+
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QPointer>
+#include <QUndoStack>
+#include <utility>
+
+#include "board/UBBoardController.h"
+#include "board/UBDrawingController.h"
+#include "board/UBFeaturesController.h"
+#include "core/UBApplication.h"
+#include "core/UBApplicationController.h"
+#include "core/UBDocumentManager.h"
+#include "core/UBPersistenceManager.h"
+#include "core/UBSettings.h"
+#include "document/UBDocumentProxy.h"
+#include "document/UBDocument.h"
+#include "document/UBDocumentToc.h"
+#include "domain/UBGraphicsScene.h"
+#include "podcast/UBPodcastController.h"
+
+namespace
+{
+    const QStringList toolNames{"pen", "eraser", "marker", "selector", "interact", "hand",
+                                "zoomIn", "zoomOut", "pointer", "line", "text", "capture"};
+
+    QJsonArray importFormats()
+    {
+        if (auto* manager = UBDocumentManager::documentManager())
+            return QJsonArray::fromStringList(manager->importFileExtensions(true));
+        return QJsonArray{};
+    }
+
+    QJsonObject objectDescriptors()
+    {
+        const QStringList readable{"objectId", "type", "bounds", "selected", "visible", "opacity", "protection",
+                                   "resourceId", "resourceOrigin", "editableProperties"};
+        const QStringList editable{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "sceneTransform"};
+        QJsonObject result;
+        for (const QString& type : UBAPIObjectObserver::objectTypes())
+        {
+            QStringList typeReadable = readable;
+            QStringList typeEditable = editable;
+            if (type == "text")
+            {
+                typeReadable << "text" << "style";
+                typeEditable << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color";
+            }
+            else if (type == "shape")
+            {
+                typeReadable << "shape" << "style" << "geometry";
+                typeEditable << "style.outline" << "style.thickness" << "style.fill";
+                result.insert(type, QJsonObject{{"readable", QJsonArray::fromStringList(typeReadable)},
+                                                {"editable", QJsonArray::fromStringList(typeEditable)},
+                                                {"geometry", QJsonObject{{"rectangle", QJsonArray{"x", "y", "width", "height"}},
+                                                                         {"line", QJsonArray{"x1", "y1", "x2", "y2"}}}}});
+                continue;
+            }
+            else if (type == "stroke")
+            {
+                typeReadable << "tool" << "contourRevision";
+                typeEditable << "style.color";
+            }
+            else if (type == "audio" || type == "video")
+            {
+                typeReadable << "media";
+            }
+            result.insert(type, QJsonObject{{"readable", QJsonArray::fromStringList(typeReadable)},
+                                            {"editable", QJsonArray::fromStringList(typeEditable)}});
+        }
+        return result;
+    }
+}
+
+UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent)
+    : UBAPIRequestDispatcher(parent)
+    , mScope(std::move(scope))
+{
+    Q_ASSERT(mScope);
+    connect(this, &UBAPIRequestDispatcher::closed, this, [scope = mScope] { scope->invalidate(); });
+    registerCommand("getCapabilities", objectSchema(), [this](const QString& id, const QJsonObject&)
+    {
+        finish(id, capabilities());
+    });
+    registerCommand("getState", objectSchema(), [this](const QString& id, const QJsonObject&)
+    {
+        const auto document = UBApplication::boardController->activeDocument();
+        if (document && document->isPageMutationInProgress())
+        {
+            fail(id, "BUSY", "The document page structure is being changed.");
+            return;
+        }
+        const auto scene = UBApplication::boardController->activeScene();
+        if (scene && scene->isContentChangeInProgress())
+        {
+            fail(id, "BUSY", "A native content interaction is still in progress.");
+            return;
+        }
+        QPointer<UBOpenBoardAPI> guard(this);
+        if (scene)
+            scene->flushContentChanges();
+        if (!guard || isClosed())
+            return;
+        finish(id, state());
+    });
+    registerCommand("getSettings", objectSchema(), [this](const QString& id, const QJsonObject&)
+    {
+        finish(id, settings());
+    });
+    registerCommand("setTool", objectSchema({{"tool", QJsonObject{
+                        {"type", "string"}, {"enum", QJsonArray::fromStringList(toolNames)}}}}, {"tool"}),
+                    [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = UBApplication::boardController->activeScene();
+        if (!scene)
+        {
+            fail(id, "UNAVAILABLE", "There is no active board scene.");
+            return;
+        }
+        if (!scene->document() || !mScope->document(scene->document()->uuid()))
+        {
+            fail(id, "CONTEXT_CHANGED", "The active document is outside the native work scope.");
+            return;
+        }
+        const int tool = toolNames.indexOf(parameters.value("tool").toString());
+        auto* drawing = UBDrawingController::drawingController();
+        QPointer<UBOpenBoardAPI> guard(this);
+        drawing->setStylusTool(tool, UBNativeChange::api(id));
+        if (guard)
+            finish(id, QJsonObject{{"tool", toolName(drawing->stylusTool())}});
+    });
+
+    registerPageCommands();
+    registerObjectCommands();
+    registerResourceCommands();
+    registerUICommands();
+    registerActionCommands();
+    observeScene(UBApplication::boardController->activeScene());
+
+    connect(UBPersistenceManager::persistenceManager(), &UBPersistenceManager::documentPagesChanged, this,
+            [this](UBDocument* document, const QString& operation, const QStringList& affectedPageIds,
+                   const UBNativeChange& change)
+    {
+        QJsonArray pages;
+        for (int index = 0; index < document->pageCount(); ++index)
+            pages.append(document->toc()->uuid(index).toString(QUuid::WithoutBraces));
+        QJsonArray affected;
+        for (const QString& pageId : affectedPageIds)
+            affected.append(pageId);
+        const auto scene = UBApplication::boardController->activeScene();
+        const bool activeBelongsToDocument = scene && scene->document() &&
+                                             scene->document()->uuid() == document->proxy()->uuid();
+        publish("pagesChanged", {{"operation", operation},
+                                  {"affectedPageIds", affected},
+                                  {"documentRevision", document->toc()->revision().toString(QUuid::WithoutBraces)},
+                                  {"pageIds", pages},
+                                  {"activePageId", activeBelongsToDocument
+                                       ? QJsonValue(scene->uuid().toString(QUuid::WithoutBraces))
+                                       : QJsonValue(QJsonValue::Null)}}, change,
+                {{"documentId", document->proxy()->uuid().toString(QUuid::WithoutBraces)},
+                 {"pageId", QJsonValue::Null}, {"pageIndex", QJsonValue::Null}});
+    });
+
+    auto* drawing = UBDrawingController::drawingController();
+    connect(drawing, &UBDrawingController::stylusToolChangedDetailed, this,
+            [this](int tool, int previous, const UBNativeChange& change)
+    {
+        publish("toolChanged", {{"tool", toolName(tool)}, {"previousTool", toolName(previous)}}, change);
+    });
+    connect(drawing, &UBDrawingController::stylusToolActivated, this,
+            [this](int tool, const UBNativeChange& change)
+    {
+        publish("toolActivated", {{"tool", toolName(tool)}}, change);
+    });
+    connect(UBApplication::boardController, &UBBoardController::activeSceneChangedDetailed, this,
+            [this](const UBNativeChange& change)
+    {
+        observeScene(UBApplication::boardController->activeScene());
+        publishContextChanged(change);
+    });
+    connect(UBApplication::applicationController, &UBApplicationController::mainModeChanged, this, [this]
+    {
+        publishContextChanged(UBNativeChangeScope::current());
+    });
+    connect(UBApplication::applicationController, &UBApplicationController::desktopMode, this, [this]
+    {
+        publishContextChanged(UBNativeChangeScope::current());
+    });
+    connect(UBApplication::undoStack, &QUndoStack::indexChanged, this, [this]
+    {
+        const auto scene = UBApplication::boardController->activeScene();
+        publish("historyChanged", state().value("history").toObject(), scene ? scene->contentChange() : UBNativeChange{});
+    });
+    connect(UBSettings::settings()->appToolBarPositionedAtTop, &UBSetting::changed, this, [this]
+    {
+        publish("settingsChanged", settings(), UBNativeChangeScope::current());
+    });
+    if (auto* recorder = UBPodcastController::instance())
+    {
+        connect(recorder, &UBPodcastController::recordingStateChanged, this, [this](UBPodcastController::RecordingState state)
+        {
+            if (mApiRecordingStart)
+            {
+                mApiRecordingStart = false;
+                return;
+            }
+            if (state != UBPodcastController::Recording)
+                return;
+            auto* current = UBPodcastController::instance();
+            const QString file = current ? current->recordingFile() : QString();
+            publish("operationFinished", {{"action", "recording.start"},
+                                          {"result", QJsonObject{{"state", "recording"},
+                                                                 {"url", file.isEmpty() ? QJsonValue() : QJsonValue(QUrl::fromLocalFile(file).toString())}}}},
+                    UBNativeChange::user());
+        });
+        connect(recorder, &UBPodcastController::recordingFinished, this, [this](bool ok, const QString& file)
+        {
+            if (!mRecordingStopRequest.isEmpty())
+                return;
+            QJsonObject result{{"state", ok ? "stopped" : "failed"}, {"url", QUrl::fromLocalFile(file).toString()}};
+            if (ok)
+                result.insert("bytes", static_cast<double>(QFileInfo(file).size()));
+            publish("operationFinished", {{"action", "recording.stop"}, {"result", result}}, UBNativeChange::user());
+        });
+    }
+
+    mPreviousContext = context();
+    mPreviousContext.insert("mode", modeName());
+}
+
+void UBOpenBoardAPI::authorizeDestination(const QString& directory)
+{
+    mScope->authorizeDestination(directory);
+}
+
+UBOpenBoardAPI::~UBOpenBoardAPI()
+{
+    mScope->invalidate();
+}
+
+QJsonObject UBOpenBoardAPI::capabilities() const
+{
+    return {{"apiVersion", "2.0.0"}, {"openboardVersion", QCoreApplication::applicationVersion()},
+            {"methods", QJsonArray::fromStringList(commandNames())}, {"commandSchemas", commandSchemas()},
+            {"events", QJsonArray{"contextChanged", "pagesChanged", "toolChanged", "toolActivated", "historyChanged", "settingsChanged",
+                                  "objectCreated", "objectChanged", "objectRemoved", "selectionChanged", "strokeCommitted", "eraseCommitted",
+                                  "toolSettingsChanged", "viewChanged", "backgroundChanged", "panelChanged", "operationFinished"}},
+            {"objectTypes", QJsonArray::fromStringList(UBAPIObjectObserver::objectTypes())},
+            {"objectDescriptors", objectDescriptors()},
+            {"tools", QJsonArray::fromStringList(toolNames)},
+            {"toolSettings", toolCapabilities()},
+            {"actions", actionCapabilities()},
+            {"modes", QJsonArray{"board", "documents", "desktop", "web"}},
+            {"panels", QJsonArray{"left", "right"}},
+            {"persistence", QJsonArray{"session", "user"}},
+            {"resourceCategories", QJsonArray{UBFeaturesController::picturesPath, UBFeaturesController::audiosPath,
+                                              UBFeaturesController::moviesPath, UBFeaturesController::appPath}},
+            {"exportFormats", QJsonArray{"pdf", "openboard"}},
+            {"importFormats", importFormats()},
+            {"stateFields", QJsonArray{"sequence", "documentId", "pageId", "pageIndex", "documentRevision", "mode", "tool", "toolSettings", "history", "settings", "view", "background", "panels", "folders"}},
+            {"pages", QJsonObject{{"indexBase", 0}, {"revisionType", "opaqueString"}, {"thumbnailFormat", "data:image/png;base64"}}},
+            {"settings", QJsonObject{{"toolbarPosition", QJsonObject{{"values", QJsonArray{"top", "bottom"}}, {"writable", true}, {"persistence", QJsonArray{"session", "user"}}}}}},
+            {"units", QJsonObject{{"coordinates", "scene"}, {"thickness", "scene"}, {"opacity", QJsonArray{0, 1}}}},
+            {"transport", QJsonObject{{"maximumPendingRequests", MaximumPendingRequests}, {"retainedResults", RetainedResults}}}};
+}
+
+QString UBOpenBoardAPI::toolName(int tool)
+{
+    return tool >= 0 && tool < toolNames.size() ? toolNames.at(tool) : QString();
+}
+
+QString UBOpenBoardAPI::modeName()
+{
+    auto* controller = UBApplication::applicationController;
+    if (controller->isShowingDesktop())
+        return "desktop";
+    switch (controller->displayMode())
+    {
+        case UBApplicationController::Board: return "board";
+        case UBApplicationController::Document: return "documents";
+        case UBApplicationController::Internet:
+        case UBApplicationController::WebDocument: return "web";
+    }
+    return {};
+}
+
+QJsonObject UBOpenBoardAPI::context() const
+{
+    const auto scene = UBApplication::boardController->activeScene();
+    if (!scene || !scene->document())
+        return {{"documentId", QJsonValue::Null}, {"pageId", QJsonValue::Null}, {"pageIndex", QJsonValue::Null}};
+    return {{"documentId", scene->document()->uuid().toString(QUuid::WithoutBraces)},
+            {"pageId", scene->uuid().toString(QUuid::WithoutBraces)},
+            {"pageIndex", UBApplication::boardController->activeSceneIndex()}};
+}
+
+QJsonObject UBOpenBoardAPI::settings() const
+{
+    return {{"toolbarPosition", UBSettings::settings()->appToolBarPositionedAtTop->get().toBool() ? "top" : "bottom"}};
+}
+
+QJsonObject UBOpenBoardAPI::state() const
+{
+    QJsonObject snapshot = context();
+    const auto* history = UBApplication::undoStack.data();
+    auto* preferences = UBSettings::settings();
+    const auto scene = UBApplication::boardController->activeScene();
+    const bool dark = scene && scene->isDarkBackground();
+    const auto document = scene && scene->document() ? UBDocument::getDocument(scene->document()) : nullptr;
+    snapshot.insert("documentRevision", document && document->isPageStructureReady()
+                    ? QJsonValue(document->toc()->revision().toString(QUuid::WithoutBraces)) : QJsonValue(QJsonValue::Null));
+    snapshot.insert("sequence", static_cast<double>(mSequence));
+    snapshot.insert("mode", modeName());
+    snapshot.insert("tool", toolName(UBDrawingController::drawingController()->stylusTool()));
+    snapshot.insert("toolSettings", QJsonObject{
+        {"pen", QJsonObject{{"color", UBAPIValue::color(preferences->penColor(dark))}, {"width", preferences->currentPenWidth()},
+                            {"presetIndex", preferences->penWidthIndex()}}},
+        {"marker", QJsonObject{{"color", UBAPIValue::color(preferences->markerColor(dark))}, {"width", preferences->currentMarkerWidth()},
+                               {"presetIndex", preferences->markerWidthIndex()}}},
+        {"eraser", QJsonObject{{"width", preferences->currentEraserWidth()}, {"presetIndex", preferences->eraserWidthIndex()}}}});
+    snapshot.insert("history", QJsonObject{{"canUndo", history && history->canUndo()},
+                                           {"canRedo", history && history->canRedo()},
+                                           {"index", history ? history->index() : 0}});
+    snapshot.insert("settings", settings());
+    snapshot.insert("view", viewState());
+    snapshot.insert("background", backgroundState());
+    snapshot.insert("panels", panelState());
+    snapshot.insert("folders", workFolders());
+    return snapshot;
+}
+
+void UBOpenBoardAPI::publish(const QString& type, const QJsonObject& data, const UBNativeChange& change,
+                             const QJsonObject& target)
+{
+    if (isClosed())
+        return;
+    QJsonObject event = target.isEmpty() ? context() : target;
+    const char* origin = change.origin == UBNativeChange::Origin::User ? "user"
+                       : change.origin == UBNativeChange::Origin::API ? "api" : "system";
+    const char* cause = "direct";
+    switch (change.cause)
+    {
+        case UBNativeChange::Cause::Direct: break;
+        case UBNativeChange::Cause::Undo: cause = "undo"; break;
+        case UBNativeChange::Cause::Redo: cause = "redo"; break;
+        case UBNativeChange::Cause::Load: cause = "load"; break;
+        case UBNativeChange::Cause::Reset: cause = "reset"; break;
+    }
+    event.insert("sequence", static_cast<double>(++mSequence));
+    event.insert("type", type);
+    event.insert("sessionId", QJsonValue::Null);
+    event.insert("attemptId", QJsonValue::Null);
+    event.insert("origin", origin);
+    event.insert("cause", cause);
+    event.insert("requestId", change.requestId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(change.requestId));
+    event.insert("data", data);
+    emit eventPublished(event);
+}
+
+void UBOpenBoardAPI::publishContextChanged(const UBNativeChange& change)
+{
+    QJsonObject current = context();
+    current.insert("mode", modeName());
+    publish("contextChanged", {{"mode", modeName()},
+                               {"previous", mPreviousContext.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                       : QJsonValue(mPreviousContext)}}, change);
+    mPreviousContext = current;
+}

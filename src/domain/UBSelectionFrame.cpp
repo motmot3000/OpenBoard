@@ -251,6 +251,10 @@ void UBSelectionFrame::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 
     for (const auto delegate : mEnclosedtems)
     {
+        if (UBGraphicsItem::isProtected(delegate->delegated()))
+        {
+            continue;
+        }
         delegate->delegated()->setTransform(delegate->previousTransform() * operation);
     }
 
@@ -573,5 +577,4 @@ QList<QGraphicsItem*> UBSelectionFrame::enclosedGraphicsItems()
 
     return result;
 }
-
 

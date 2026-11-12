@@ -1,0 +1,137 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard.
+ *
+ * OpenBoard is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License,
+ * with a specific linking exception for the OpenSSL project's
+ * "OpenSSL" library (or with modified versions of it that use the
+ * same license as the "OpenSSL" library).
+ *
+ * OpenBoard is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenBoard. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "api/core/UBAPIWorkScope.h"
+
+#include <QDir>
+#include <QFileInfo>
+
+#include "document/UBDocument.h"
+#include "document/UBDocumentProxy.h"
+#include "document/UBDocumentToc.h"
+#include "document/UBDocumentController.h"
+
+bool UBAPIWorkScope::adoptDocument(const std::shared_ptr<UBDocument>& document)
+{
+    if (!mValid || !document || !document->proxy() || document->proxy()->uuid().isNull())
+        return false;
+    const QUuid id = document->proxy()->uuid();
+    const auto existing = mDocuments.value(id);
+    if (existing && existing != document)
+        return false;
+    mDocuments.insert(id, document);
+    return true;
+}
+
+std::shared_ptr<UBDocument> UBAPIWorkScope::document(const QUuid& id) const
+{
+    if (!mValid || id.isNull())
+        return {};
+    const auto document = mDocuments.value(id);
+    if (!document || document->proxy()->uuid() != id || !QFileInfo(document->proxy()->persistencePath()).isDir())
+        return {};
+    return document;
+}
+
+QString UBAPIWorkScope::adoptFolder(const QModelIndex& folder)
+{
+    const auto* model = qobject_cast<const UBDocumentTreeModel*>(folder.model());
+    if (!mValid || !folder.isValid() || !model || !model->isCatalog(folder) || model->inTrash(folder)) return {};
+    for (auto it = mFolders.constBegin(); it != mFolders.constEnd(); ++it)
+        if (it.value() == folder) return it.key();
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    mFolders.insert(id, folder);
+    return id;
+}
+
+QModelIndex UBAPIWorkScope::folder(const QString& id) const
+{
+    const QModelIndex index = mValid ? mFolders.value(id) : QPersistentModelIndex{};
+    const auto* model = qobject_cast<const UBDocumentTreeModel*>(index.model());
+    return index.isValid() && model && !model->inTrash(index) ? index : QModelIndex{};
+}
+
+std::function<bool()> UBAPIWorkScope::pageGuard(const QUuid& documentId, const QUuid& pageId)
+{
+    const std::weak_ptr<UBAPIWorkScope> owner = shared_from_this();
+    return [owner, documentId, pageId]
+    {
+        const auto scope = owner.lock();
+        const auto document = scope ? scope->document(documentId) : nullptr;
+        return document && document->isPageStructureReady() && document->toc()->findUuid(pageId) >= 0;
+    };
+}
+
+std::function<bool()> UBAPIWorkScope::documentGuard(const QUuid& documentId)
+{
+    const std::weak_ptr<UBAPIWorkScope> owner = shared_from_this();
+    return [owner, documentId]
+    {
+        const auto scope = owner.lock();
+        const auto document = scope ? scope->document(documentId) : nullptr;
+        return document && document->isPageStructureReady();
+    };
+}
+
+void UBAPIWorkScope::authorizeDestination(const QString& directory)
+{
+    if (!mValid || directory.isEmpty()) return;
+    const QFileInfo info(QDir::cleanPath(directory));
+    const QString canonical = info.canonicalFilePath();
+    const QString path = canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+    if (!path.isEmpty() && !mAuthorizedDestinations.contains(path))
+        mAuthorizedDestinations.append(path);
+}
+
+bool UBAPIWorkScope::isDestinationAuthorized(const QString& filePath) const
+{
+    if (!mValid || filePath.isEmpty()) return false;
+    const QFileInfo info(QDir::cleanPath(filePath));
+    const QString canonical = info.canonicalFilePath();
+    const QString candidate = canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+    for (const QString& directory : mAuthorizedDestinations)
+    {
+        if (candidate == directory || candidate.startsWith(directory + QLatin1Char('/')))
+            return true;
+    }
+    return false;
+}
+
+void UBAPIWorkScope::invalidate()
+{
+    if (!mValid) return;
+    mValid = false;
+    mDocuments.clear();
+    mFolders.clear();
+    mAuthorizedDestinations.clear();
+    const auto cleanup = std::move(mCleanup);
+    for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
+}
+
+void UBAPIWorkScope::onCleanup(std::function<void()> cleanup)
+{
+    if (mValid) mCleanup.push_back(std::move(cleanup)); else cleanup();
+}
+
+bool UBAPIWorkScope::isValid() const
+{
+    return mValid;
+}

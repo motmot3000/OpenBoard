@@ -61,7 +61,7 @@ class UBApplication : public SingleApplication
 
     public:
 
-        UBApplication(const QString &id, int &argc, char **argv);
+        UBApplication(const QString &id, int &argc, char **argv, const QString& instanceData = {});
         virtual ~UBApplication();
 
         int exec(const QString& pFileToImport);

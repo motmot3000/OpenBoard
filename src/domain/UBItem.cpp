@@ -36,6 +36,8 @@
 #include "domain/UBGraphicsSvgItem.h"
 #include "domain/UBGraphicsMediaItem.h"
 #include "domain/UBGraphicsStrokesGroup.h"
+#include "domain/UBGraphicsStroke.h"
+#include "domain/UBGraphicsPolygonItem.h"
 #include "domain/UBGraphicsGroupContainerItem.h"
 #include "domain/UBGraphicsWidgetItem.h"
 #include "domain/UBGraphicsScene.h"
@@ -51,7 +53,84 @@ UBItem::UBItem()
 
 UBItem::~UBItem()
 {
-    // NOOP
+    if (mRegisteredScene)
+        mRegisteredScene->unregisterItemIdentity(this);
+}
+
+void UBItem::setUuid(const QUuid& uuid)
+{
+    if (uuid.isNull() || uuid == mUuid)
+        return;
+
+    auto* scene = mRegisteredScene.data();
+    auto* item = mRegisteredGraphicsItem;
+    if (scene)
+        scene->unregisterItemIdentity(this);
+    mUuid = uuid;
+    if (scene)
+        scene->registerItemIdentity(item);
+}
+
+UBItem* UBItem::clone(const UBItem* source, ClonePurpose purpose)
+{
+    if (!source)
+        return nullptr;
+
+    auto* copy = source->deepCopy();
+    if (!copy)
+        return nullptr;
+    copy->setUuid(source->uuid());
+    copy->setSource(source->sourceUrl(), source->sourceResourceId());
+
+    const auto* sourceGraphics = dynamic_cast<const QGraphicsItem*>(source);
+    auto* graphics = dynamic_cast<QGraphicsItem*>(copy);
+    if (sourceGraphics && graphics)
+    {
+        graphics->setTransformOriginPoint(sourceGraphics->transformOriginPoint());
+        graphics->setTransform(sourceGraphics->transform());
+        graphics->setRotation(sourceGraphics->rotation());
+        graphics->setScale(sourceGraphics->scale());
+        graphics->setPos(sourceGraphics->pos());
+    }
+    if (const auto* widget = dynamic_cast<const UBGraphicsWidgetItem*>(source))
+        dynamic_cast<UBGraphicsWidgetItem*>(copy)->setSnapshotPath(widget->getSnapshotPath());
+
+    if (purpose == ClonePurpose::Duplicate)
+    {
+        QSet<UBGraphicsStroke*> strokes;
+        QList<QGraphicsItem*> pending;
+        if (graphics)
+            pending.append(graphics);
+        else
+            copy->setUuid(QUuid::createUuid());
+
+        while (!pending.isEmpty())
+        {
+            auto* child = pending.takeLast();
+            pending.append(child->childItems());
+            if (auto* item = dynamic_cast<UBItem*>(child))
+                item->setUuid(QUuid::createUuid());
+            if (auto* polygon = dynamic_cast<UBGraphicsPolygonItem*>(child))
+            {
+                if (auto* stroke = polygon->stroke(); stroke && !strokes.contains(stroke))
+                {
+                    stroke->setUuid(QUuid::createUuid());
+                    strokes.insert(stroke);
+                }
+            }
+            if (auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(child))
+            {
+                const QUrl snapshot = widget->getSnapshotPath();
+                if (snapshot.isLocalFile())
+                {
+                    const QDir directory = QFileInfo(snapshot.toLocalFile()).dir();
+                    widget->setSnapshotPath(QUrl::fromLocalFile(directory.filePath(
+                        widget->uuid().toString(QUuid::WithoutBraces) + ".png")));
+                }
+            }
+        }
+    }
+    return copy;
 }
 
 UBGraphicsItem::~UBGraphicsItem()
@@ -92,9 +171,33 @@ bool UBGraphicsItem::isLocked(QGraphicsItem *item)
     return item->data(UBGraphicsItemData::ItemLocked).toBool();
 }
 
+bool UBGraphicsItem::isProtected(const QGraphicsItem* item)
+{
+    if (!item) return false;
+    for (auto* parent = item; parent; parent = parent->parentItem())
+        if (parent->data(UBGraphicsItemData::ItemLocked).toBool() ||
+            parent->data(UBGraphicsItemData::ItemLayerType).toInt() == UBItemLayerType::FixedBackground)
+            return true;
+    for (auto* child : item->childItems())
+        if (dynamic_cast<UBItem*>(child) && isProtected(child)) return true;
+    return false;
+}
+
 bool UBGraphicsItem::isHiddenOnDisplay(QGraphicsItem *item)
 {
     return item->data(UBGraphicsItemData::ItemIsHiddenOnDisplay).toBool();
+}
+
+void UBGraphicsItem::detach(QGraphicsItem* item)
+{
+    if (!item->parentItem()) return;
+    const QTransform transform = item->sceneTransform();
+    item->setParentItem(nullptr);
+    item->setTransformOriginPoint(QPointF());
+    item->setRotation(0);
+    item->setScale(1);
+    item->setPos(QPointF());
+    item->setTransform(transform);
 }
 
 void UBGraphicsItem::remove(bool canUndo)
@@ -105,36 +208,6 @@ void UBGraphicsItem::remove(bool canUndo)
 
 UBGraphicsItemDelegate *UBGraphicsItem::Delegate(QGraphicsItem *pItem)
 {
-    UBGraphicsItemDelegate *result = 0;
-
-    switch (static_cast<int>(pItem->type())) {
-    case UBGraphicsPixmapItem::Type :
-        result = (static_cast<UBGraphicsPixmapItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsTextItem::Type :
-        result = (static_cast<UBGraphicsTextItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsSvgItem::Type :
-        result = (static_cast<UBGraphicsSvgItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsMediaItem::Type:
-    case UBGraphicsVideoItem::Type:
-    case UBGraphicsAudioItem::Type:
-        result = (static_cast<UBGraphicsMediaItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsStrokesGroup::Type :
-        result = (static_cast<UBGraphicsStrokesGroup*>(pItem))->Delegate();
-        break;
-    case UBGraphicsGroupContainerItem::Type :
-        result = (static_cast<UBGraphicsGroupContainerItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsWidgetItem::Type :
-        result = (static_cast<UBGraphicsWidgetItem*>(pItem))->Delegate();
-        break;
-    case UBGraphicsCurtainItem::Type :
-        result = (static_cast<UBGraphicsCurtainItem*>(pItem))->Delegate();
-        break;
-    }
-
-    return result;
+    const auto* item = dynamic_cast<UBGraphicsItem*>(pItem);
+    return item ? item->Delegate() : nullptr;
 }

@@ -26,6 +26,7 @@
 
 
 #include "UBGraphicsItemZLevelUndoCommand.h"
+#include "UBSceneContentChange.h"
 
 UBGraphicsItemZLevelUndoCommand::UBGraphicsItemZLevelUndoCommand(std::shared_ptr<UBGraphicsScene> _scene, const QList<QGraphicsItem*>& _items, qreal _previousZLevel, UBZLayerController::moveDestination dest):UBUndoCommand(){
     Q_ASSERT(_scene != NULL);
@@ -55,6 +56,8 @@ void UBGraphicsItemZLevelUndoCommand::undo(){
     if(!mpScene || mItems.empty())
         return;
 
+    UBSceneContentChange change(mpScene.get(), UBNativeChange::system(UBNativeChange::Cause::Undo));
+
     // Getting the difference between the initial z-value and the actual one
     qreal zDiff = qAbs(mItems.at(mItems.size()-1)->data(UBGraphicsItemData::ItemOwnZValue).toReal() - mPreviousZLevel);
 
@@ -83,6 +86,8 @@ void UBGraphicsItemZLevelUndoCommand::redo(){
     }else{
         if(!mpScene)
             return;
+
+        UBSceneContentChange change(mpScene.get(), UBNativeChange::system(UBNativeChange::Cause::Redo));
 
         foreach(QGraphicsItem* item, mItems){
             mpScene->changeZLevelTo(item, mDest);

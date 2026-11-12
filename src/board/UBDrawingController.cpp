@@ -101,6 +101,14 @@ int UBDrawingController::latestDrawingTool()
 
 void UBDrawingController::setStylusTool(int tool)
 {
+    setStylusTool(tool, {});
+}
+
+void UBDrawingController::setStylusTool(int tool, const UBNativeChange& change)
+{
+    if (tool < UBStylusTool::Pen || tool > UBStylusTool::Capture)
+        return;
+
     if (tool != mStylusTool)
     {
         UBApplication::boardController->activeScene()->deselectAllItems();
@@ -165,7 +173,9 @@ void UBDrawingController::setStylusTool(int tool)
         emit stylusToolChanged(tool, previousTool);
         if (mStylusTool != UBStylusTool::Selector)
             emit colorPaletteChanged();
+        emit stylusToolChangedDetailed(tool, previousTool, change);
     }
+    emit stylusToolActivated(tool, change);
 }
 
 
@@ -379,7 +389,7 @@ void UBDrawingController::penToolSelected(bool checked)
 {
     if (checked)
     {
-        setStylusTool(UBStylusTool::Pen);
+        setStylusTool(UBStylusTool::Pen, UBNativeChange::user());
 
     }
 }
@@ -387,71 +397,71 @@ void UBDrawingController::penToolSelected(bool checked)
 void UBDrawingController::eraserToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Eraser);
+        setStylusTool(UBStylusTool::Eraser, UBNativeChange::user());
 }
 
 void UBDrawingController::markerToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Marker);
+        setStylusTool(UBStylusTool::Marker, UBNativeChange::user());
 }
 
 void UBDrawingController::selectorToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Selector);
+        setStylusTool(UBStylusTool::Selector, UBNativeChange::user());
 }
 
 void UBDrawingController::playToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Play);
+        setStylusTool(UBStylusTool::Play, UBNativeChange::user());
 }
 
 void UBDrawingController::handToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Hand);
+        setStylusTool(UBStylusTool::Hand, UBNativeChange::user());
 }
 
 
 void UBDrawingController::zoomInToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::ZoomIn);
+        setStylusTool(UBStylusTool::ZoomIn, UBNativeChange::user());
 }
 
 
 void UBDrawingController::zoomOutToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::ZoomOut);
+        setStylusTool(UBStylusTool::ZoomOut, UBNativeChange::user());
 }
 
 
 void UBDrawingController::pointerToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Pointer);
+        setStylusTool(UBStylusTool::Pointer, UBNativeChange::user());
 }
 
 
 void UBDrawingController::lineToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Line);
+        setStylusTool(UBStylusTool::Line, UBNativeChange::user());
 }
 
 
 void UBDrawingController::textToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Text);
+        setStylusTool(UBStylusTool::Text, UBNativeChange::user());
 }
 
 
 void UBDrawingController::captureToolSelected(bool checked)
 {
     if (checked)
-        setStylusTool(UBStylusTool::Capture);
+        setStylusTool(UBStylusTool::Capture, UBNativeChange::user());
 }

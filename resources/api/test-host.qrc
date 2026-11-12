@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/api-test">
+        <file alias="index.html">test-host.html</file>
+        <file alias="test-host.js">test-host.js</file>
+        <file alias="object-checks.js">object-checks.js</file>
+        <file alias="edit-checks.js">edit-checks.js</file>
+        <file alias="integration-checks.js">integration-checks.js</file>
+    </qresource>
+</RCC>

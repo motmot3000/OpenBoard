@@ -36,7 +36,7 @@ class QHBoxLayout;
 #include <QWebEngineView>
 
 #include "UBFloatingPalette.h"
-#include "api/UBWidgetUniboardAPI.h"
+#include "api/widget/UBWidgetUniboardAPI.h"
 #include "domain/UBWebEngineView.h"
 
 class UBStartupHintsPalette : public UBFloatingPalette

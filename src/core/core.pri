@@ -2,6 +2,8 @@
 HEADERS      += src/core/UB.h \
                 src/core/UBShortcutManager.h \
                 src/core/UBApplication.h \
+                src/core/UBApplicationProfile.h \
+                src/core/UBNativeChange.h \
                 src/core/UBThemeManager.h \
                 src/core/UBSettings.h \
                 src/core/UBSetting.h \
@@ -22,6 +24,7 @@ HEADERS      += src/core/UB.h \
 SOURCES      += src/core/main.cpp \
                 src/core/UBShortcutManager.cpp \
                 src/core/UBApplication.cpp \
+                src/core/UBApplicationProfile.cpp \
                 src/core/UBThemeManager.cpp \
                 src/core/UBSettings.cpp \
                 src/core/UBSetting.cpp \

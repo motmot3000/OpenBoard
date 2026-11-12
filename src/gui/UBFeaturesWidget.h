@@ -51,7 +51,7 @@
 #include "UBDockPaletteWidget.h"
 #include "core/UBSettings.h"
 #include "board/UBFeaturesController.h"
-#include "api/UBWidgetUniboardAPI.h"
+#include "api/widget/UBWidgetUniboardAPI.h"
 #include "UBFeaturesActionBar.h"
 #include "UBRubberBand.h"
 #include <QWebEngineView>

@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/api-tests">
+        <file alias="openboard-api.js">../../resources/api/openboard-api.js</file>
+        <file alias="asyncAPI.js">../../resources/etc/asyncAPI.js</file>
+        <file alias="bootstrap.js">javascript-bootstrap.js</file>
+    </qresource>
+</RCC>

@@ -29,6 +29,8 @@
 #include <memory>
 #include <unordered_set>
 
+#include "UBPageMutationOptions.h"
+
 
 // forward
 class UBBackgroundLoader;
@@ -55,16 +57,24 @@ private:
     UBDocument(std::shared_ptr<UBDocumentProxy> proxy);
 
 public:
+    enum class PageDeletionResult
+    {
+        Succeeded, InvalidArgument, OutOfRange, ProtectedContent, ContextChanged, Busy, Cancelled, IOError
+    };
+
     ~UBDocument();
 
     std::shared_ptr<UBDocumentProxy> proxy() const;
 
     bool deletePages(QList<int> indexes, bool approve = true);
+    PageDeletionResult deletePages(QList<int> indexes, const UBPageMutationOptions& options, bool approve = true);
     bool duplicatePage(int index);
-    bool movePage(int fromIndex, int toIndex);
-    bool copyPage(int fromIndex, std::shared_ptr<UBDocument> to, int toIndex);
+    bool movePage(int fromIndex, int toIndex, const UBPageMutationOptions& options = {});
+    bool copyPage(int fromIndex, std::shared_ptr<UBDocument> to, int toIndex,
+                  const UBPageMutationOptions& options = {}, QHash<QUuid, QUuid>* objectIds = nullptr);
     std::shared_ptr<UBGraphicsScene> createPage(int index, bool saveToc = true, bool cached = true,
-                                                bool useUndoRedoStack = true, bool createThumbnail = true);
+                                                bool useUndoRedoStack = true, bool createThumbnail = true,
+                                                const UBPageMutationOptions& options = {});
     void persistPage(std::shared_ptr<UBGraphicsScene> scene, int index, bool isAutomaticBackup = false,
                      bool forceImmediateSaving = false, bool persistThumbnail = true, bool addToCache = true);
     std::shared_ptr<UBGraphicsScene> loadScene(int index, bool cacheNeighboringScenes = true);
@@ -74,6 +84,8 @@ public:
     UBDocumentToc* toc();
 
     int pageCount();
+    bool isPageStructureReady() const { return mToc && !mSceneHeaderLoader && !mPageRecoveryFailed; }
+    bool isPageMutationInProgress() const { return mPageMutationInProgress; }
 
     QString sceneFile(int index);
     QString thumbnailFile(int index);
@@ -85,7 +97,8 @@ public:
 
 private:
     void scan(bool tocPresent);
-    bool copyPage(int fromIndex, UBDocument* to, int toIndex);
+    bool copyPage(int fromIndex, UBDocument* to, int toIndex,
+                  const UBPageMutationOptions& options = {}, QHash<QUuid, QUuid>* objectIds = nullptr);
     void deleteUnreferencedAssets();
     void assureHeaderLoaderFinished(bool visualFeedback = true);
 
@@ -97,6 +110,8 @@ private:
     UBDocumentToc* mToc{nullptr};
     UBBackgroundLoader* mSceneHeaderLoader{nullptr};
     UBBackgroundLoader* mSceneAssetLoader{nullptr};
+    bool mPageMutationInProgress = false;
+    bool mPageRecoveryFailed = false;
     QHash<QUuid, QUuid> mUuidV5Map{};
     std::unordered_set<std::shared_ptr<void>> mLoaderHandles;
 

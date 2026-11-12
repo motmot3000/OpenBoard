@@ -499,9 +499,12 @@ class UBSettings : public QObject
         static QVariant systemValue(const QString& key, const QVariant& defaultValue = QVariant());
 
         void colorChanged() { emit colorContextChanged(); }
+        void setToolColor(bool marker, const QColor& color);
+        bool sync();
 
     signals:
         void colorContextChanged();
+        void toolSettingsChanged();
 
     private:
 
@@ -511,6 +514,8 @@ class UBSettings : public QObject
         QHash<QString, QVariant> mSettingsQueue;
         // settings changed during this session, by the user or by OpenBoard (not only read)
         QSet<QString> mChangedSettings;
+        QColor mPenColorOverride;
+        QColor mMarkerColorOverride;
 
         static const int sDefaultFontPixelSize;
         static const char *sDefaultFontFamily;

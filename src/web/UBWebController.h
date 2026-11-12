@@ -97,7 +97,7 @@ class UBWebController : public QObject
         void setFeaturePermission(const QUrl &securityOrigin, QWebEnginePage::Feature feature, QWebEnginePage::PermissionPolicy policy);
 #endif
 
-        static void injectScripts(QWebEngineView* view);
+        static bool injectScripts(QWebEngineView* view, bool exposeOpenBoardAPI = false);
 
     protected:
         void setupPalettes();

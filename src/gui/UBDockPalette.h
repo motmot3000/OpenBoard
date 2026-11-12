@@ -115,6 +115,9 @@ public:
     void setOrientation(eUBDockOrientation orientation);
     void setTabsOrientation(eUBDockTabOrientation orientation);
     void showTabWidget(int tabIndex);
+    bool isExpanded() const { return width() > mCollapseWidth; }
+    void setExpanded(bool expanded);
+    QString activeTab() const { return mCrntTabWidget; }
     QRect getTabPaletteRect();
 
     virtual void assignParent(QWidget *widget);
@@ -154,6 +157,7 @@ public slots:
 
 signals:
     void mouseEntered();
+    void panelChanged();
     void pageSelectionChangedRequired();
 
 protected:

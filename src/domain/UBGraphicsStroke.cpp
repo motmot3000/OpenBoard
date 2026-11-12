@@ -32,11 +32,14 @@
 #include "UBGraphicsPolygonItem.h"
 
 #include "board/UBBoardController.h"
+#include "board/UBDrawingController.h"
 #include "core/UBApplication.h"
 #include "core/memcheck.h"
 #include "domain/UBGraphicsScene.h"
 
 #include "frameworks/UBGeometryUtils.h"
+
+#include <cmath>
 
 
 typedef QPair<QPointF, qreal> strokePoint;
@@ -45,6 +48,27 @@ UBGraphicsStroke::UBGraphicsStroke(std::shared_ptr<UBGraphicsScene> scene)
     :mScene(scene)
 {
     mAntiScaleRatio = 1./(UBApplication::boardController->systemScaleFactor() * UBApplication::boardController->currentZoom());
+    if (scene)
+    {
+        auto* drawing = UBDrawingController::drawingController();
+        const int tool = drawing->stylusTool();
+        const QString name = tool == UBStylusTool::Pen ? "pen"
+                           : tool == UBStylusTool::Marker ? "marker"
+                           : tool == UBStylusTool::Line ? "line" : QString();
+        setDrawingAttributes(name, drawing->currentToolWidth() * mAntiScaleRatio);
+    }
+}
+
+void UBGraphicsStroke::setUuid(const QUuid& uuid)
+{
+    if (!uuid.isNull())
+        mUuid = uuid;
+}
+
+void UBGraphicsStroke::setDrawingAttributes(const QString& tool, qreal width)
+{
+    mDrawingTool = tool == "pen" || tool == "marker" || tool == "line" ? tool : QString();
+    mNominalWidth = std::isfinite(width) && width > 0 ? width : 0;
 }
 
 
@@ -174,7 +198,12 @@ bool UBGraphicsStroke::hasPressure()
 UBGraphicsStroke* UBGraphicsStroke::deepCopy()
 {
     UBGraphicsStroke* clone = new UBGraphicsStroke();
-
+    clone->mUuid = mUuid;
+    clone->mDrawingTool = mDrawingTool;
+    clone->mNominalWidth = mNominalWidth;
+    clone->mReceivedPoints = mReceivedPoints;
+    clone->mDrawnPoints = mDrawnPoints;
+    clone->mAntiScaleRatio = mAntiScaleRatio;
     return clone;
 }
 
@@ -206,8 +235,7 @@ UBGraphicsStroke* UBGraphicsStroke::simplify()
     if (mDrawnPoints.size() < 3)
         return NULL;
 
-    UBGraphicsStroke* newStroke = new UBGraphicsStroke();
-    newStroke->mDrawnPoints = QList<strokePoint>(mDrawnPoints);
+    UBGraphicsStroke* newStroke = deepCopy();
 
     QList<strokePoint>& points = newStroke->mDrawnPoints;
     //qDebug() << "Simplifying. Before: " << points.size() << " points and " << polygons().size() << " polygons";

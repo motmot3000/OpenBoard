@@ -31,6 +31,7 @@
 
 #include <QtGui>
 #include <QtXml>
+#include <QSaveFile>
 
 #include "core/UBSettings.h"
 #include "core/UBApplication.h"
@@ -81,20 +82,20 @@ UBMetadataDcSubsetAdaptor::~UBMetadataDcSubsetAdaptor()
 }
 
 
-void UBMetadataDcSubsetAdaptor::persist(std::shared_ptr<UBDocumentProxy> proxy)
+bool UBMetadataDcSubsetAdaptor::persist(std::shared_ptr<UBDocumentProxy> proxy)
 {
     if(!QDir(proxy->persistencePath()).exists()){
         //In this case the a document is an empty document so we do not persist it
-        return;
+        return false;
     }
     QString fileName = proxy->persistencePath() + "/" + metadataFilename;
     qInfo() << "Persisting document metadata; path is" << fileName;
-    QFile file(fileName);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile file(fileName);
+    if (!file.open(QIODevice::WriteOnly))
     {
         qCritical() << "cannot open " << fileName << " for writing ...";
         qCritical() << "error : "  << file.errorString();
-        return;
+        return false;
     }
 
     QXmlStreamWriter xmlWriter(&file);
@@ -132,8 +133,12 @@ void UBMetadataDcSubsetAdaptor::persist(std::shared_ptr<UBDocumentProxy> proxy)
 
     xmlWriter.writeEndDocument();
 
-    file.flush();
-    file.close();
+    if (xmlWriter.hasError())
+    {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
 }
 
 
@@ -264,4 +269,3 @@ QMap<QString, QVariant> UBMetadataDcSubsetAdaptor::load(QString pPath)
 
     return metadata;
 }
-

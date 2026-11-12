@@ -55,6 +55,12 @@ class UBGraphicsStroke
 
         UBGraphicsStroke *deepCopy();
 
+        QUuid uuid() const { return mUuid; }
+        void setUuid(const QUuid& uuid);
+        QString drawingTool() const { return mDrawingTool; }
+        qreal nominalWidth() const { return mNominalWidth; }
+        void setDrawingAttributes(const QString& tool, qreal width);
+
         bool hasAlpha() const;
 
         void clear();
@@ -71,6 +77,10 @@ class UBGraphicsStroke
     private:
 
         std::weak_ptr<UBGraphicsScene> mScene;
+
+        QUuid mUuid = QUuid::createUuid();
+        QString mDrawingTool;
+        qreal mNominalWidth = 0;
 
         QList<UBGraphicsPolygonItem*> mPolygons;
 

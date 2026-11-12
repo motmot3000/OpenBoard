@@ -1,0 +1,93 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ * linking exception. See the LICENSE file for the full license text.
+ */
+
+/* Real-controller checks for object edits and native undo, including grouped strokes. */
+(function () {
+    "use strict";
+    function assert(value, message) { if (!value) throw new Error(message); }
+    async function success(promise) {
+        const result = await promise;
+        assert(result.ok, "Edit check failed: " + JSON.stringify(result));
+        return result.data;
+    }
+    function near(a, b) {
+        return ["x", "y", "width", "height"].every(key => Math.abs(a[key] - b[key]) < 0.01);
+    }
+    window.runOpenBoardEditChecks = async function (api, fixture, target, strokes) {
+        const read = async id => (await success(api.getObject(Object.assign({objectId: id}, target)))).object;
+        const edit = async (id, changes) => (await success(api.updateObject(Object.assign({objectId: id, changes}, target)))).object;
+        const history = async action => assert(await new Promise(resolve => fixture.runContentInteraction(action, resolve)), "Cannot " + action);
+        const native = async (ids, action) => assert(await new Promise(resolve => fixture.runObjectInteraction(ids, action, resolve)), "Cannot run " + action);
+
+        const text = (await success(api.addText(Object.assign({}, target, {text: "Hello", geometry: {x: 20.25, y: -140.5, width: 240, height: 100},
+            style: {fontFamily: "Sans Serif", fontSize: 20, color: {rgb: "#123456", opacity: 0.6}}})))).object;
+        assert(text.text === "Hello" && text.style.fontSize === 20 && text.geometry.width === 240, "Text creation lost its frame or style.");
+        await native([text.objectId], "type");
+        assert((await read(text.objectId)).text === "Hello native", "Native typing failed.");
+        const changed = await edit(text.objectId, {text: "API edit", style: {fontSize: 28, bold: true, color: {rgb: "#AA3300", opacity: 0.8}}, geometry: {x: -40, width: 280}});
+        assert(changed.text === "API edit" && changed.style.bold && changed.style.fontSize === 28 && changed.geometry.x === -40, "Text editing lost typed properties.");
+        await history("undo");
+        const typed = await read(text.objectId);
+        assert(typed.text === "Hello native" && typed.style.fontSize === 20 && near(typed.bounds, text.bounds), "API text undo did not preserve the earlier native edit.");
+        await history("undo");
+        assert((await read(text.objectId)).text === "Hello", "Native text undo was broken by API editing.");
+        await history("redo");
+        await history("redo");
+        assert((await read(text.objectId)).text === "API edit", "Text redo failed.");
+
+        const shape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: 15, y: 30, width: 120, height: 60}})))).object;
+        const styled = await edit(shape.objectId, {geometry: {width: 170.25}, style: {fill: {rgb: "#347856", opacity: 0.4}, thickness: 5}});
+        assert(styled.geometry.width === 170.25 && styled.style.thickness === 5, "Shape update failed.");
+        await history("undo");
+        assert(near((await read(shape.objectId)).bounds, shape.bounds), "Shape edit undo failed.");
+        await history("redo");
+
+        await native(strokes, "group");
+        const originalPen = await read(strokes[0]);
+        const originalMarker = await read(strokes[1]);
+        const pen = await edit(strokes[0], {geometry: {x: originalPen.bounds.x + 45, width: originalPen.bounds.width * 1.4}, style: {color: {rgb: "#673ABC", opacity: 0.7}}});
+        assert(Math.abs(pen.bounds.x - originalPen.bounds.x - 45) < 0.01 && pen.style.color.rgb === "#673ABC", "Logical stroke edit failed.");
+        assert(near((await read(strokes[1])).bounds, originalMarker.bounds), "Editing one grouped stroke changed another.");
+        await history("undo");
+        assert(near((await read(strokes[0])).bounds, originalPen.bounds), "Grouped stroke edit undo failed.");
+        await history("redo");
+
+        for (const id of [text.objectId, shape.objectId, strokes[0]]) {
+            const original = await read(id);
+            const copy = (await success(api.duplicateObject(Object.assign({objectId: id}, target)))).object;
+            assert(copy.objectId !== id && copy.type === original.type && near(copy.bounds, original.bounds), "Duplicate lost native placement or identity.");
+            await history("undo");
+            assert(!(await api.getObject(Object.assign({objectId: copy.objectId}, target))).ok, "Duplicate undo failed.");
+            await history("redo");
+            assert(near((await read(copy.objectId)).bounds, copy.bounds), "Duplicate redo changed identity or placement.");
+            await success(api.removeObject(Object.assign({objectId: id}, target)));
+            assert(!(await api.getObject(Object.assign({objectId: id}, target))).ok, "Removal left the object visible.");
+            await history("undo");
+            const restored = await read(id);
+            assert(near(restored.bounds, original.bounds), "Removal undo lost " + original.type + " placement: " + JSON.stringify({before: original.bounds, after: restored.bounds}));
+            await history("redo");
+            await history("undo");
+        }
+        await native([text.objectId, shape.objectId], "group");
+        const grouped = await read(shape.objectId);
+        await success(api.removeObject(Object.assign({objectId: shape.objectId}, target)));
+        await history("undo");
+        assert(near((await read(shape.objectId)).bounds, grouped.bounds), "Grouped shape removal undo lost its parent transform.");
+        await history("redo");
+        await history("undo");
+        await native([shape.objectId], "lock");
+        for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
+            const result = await api[method](Object.assign({objectId: shape.objectId}, target, method === "updateObject" ? {changes: {geometry: {width: 30}}} : {}));
+            assert(!result.ok && result.error.code === "PROTECTED_CONTENT", "Protection was bypassed by " + method);
+        }
+        await native([shape.objectId], "delete");
+        assert(near((await read(shape.objectId)).bounds, grouped.bounds), "Native deletion bypassed protection.");
+        await native([shape.objectId], "unlock");
+        const invalid = await api.updateObject(Object.assign({objectId: text.objectId, changes: {style: {fontSize: -4}}}, target));
+        assert(!invalid.ok && invalid.error.code === "INVALID_ARGUMENT", "Invalid text style was accepted.");
+    };
+}());

@@ -27,7 +27,7 @@
 
 
 
-#include "UBW3CWidgetAPI.h"
+#include "api/widget/UBW3CWidgetAPI.h"
 
 #include <QtGui>
 
@@ -38,7 +38,7 @@
 
 #include "domain/UBGraphicsWidgetItem.h"
 
-#include "UBWidgetMessageAPI.h"
+#include "api/widget/UBWidgetMessageAPI.h"
 
 #include "core/memcheck.h"
 
@@ -147,7 +147,7 @@ QString UBW3CWidgetPreferenceAPI::key(int index)
 {
   QMap<QString, UBGraphicsW3CWidgetItem::PreferenceValue> w3CPrefs = mGraphicsW3CWidget->preferences();
 
-  if (index < w3CPrefs.size())
+  if (index >= 0 && index < w3CPrefs.size())
     return w3CPrefs.keys().at(index);
   else
     return "";
@@ -204,7 +204,6 @@ void UBW3CWidgetPreferenceAPI::clear()
   if (mGraphicsW3CWidget)
     mGraphicsW3CWidget->removeAllPreferences();
 }
-
 
 
 

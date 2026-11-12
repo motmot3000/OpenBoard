@@ -67,16 +67,37 @@ void UBSetting::set(const QVariant& pValue)
         return;
     }
 
-    if (pValue != get())
+    const QVariant previous = get();
+    mOwner->setValue(mPath, pValue);
+    if (previous != get())
     {
-        mOwner->setValue(mPath, pValue);
-        emit changed(pValue);
+        emit changed(get());
     }
 }
 
 QVariant UBSetting::get()
 {
-    return mOwner->value(mPath, mDefaultValue);
+    return mTemporaryValues.isEmpty() ? mOwner->value(mPath, mDefaultValue) : mTemporaryValues.last().second;
+}
+
+void UBSetting::setTemporary(QObject* owner, const QVariant& value)
+{
+    if (!owner) return;
+    const QVariant previous = get();
+    bool existed = false;
+    for (int i = mTemporaryValues.size() - 1; i >= 0; --i)
+        if (mTemporaryValues.at(i).first == owner) { mTemporaryValues.removeAt(i); existed = true; }
+    mTemporaryValues.append(qMakePair(owner, value));
+    if (!existed) connect(owner, &QObject::destroyed, this, [this, owner] { clearTemporary(owner); });
+    if (previous != get()) emit changed(get());
+}
+
+void UBSetting::clearTemporary(QObject* owner)
+{
+    const QVariant previous = get();
+    for (int i = mTemporaryValues.size() - 1; i >= 0; --i)
+        if (mTemporaryValues.at(i).first == owner) mTemporaryValues.removeAt(i);
+    if (previous != get()) emit changed(get());
 }
 
 QVariant UBSetting::reset()

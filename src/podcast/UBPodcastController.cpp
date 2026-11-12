@@ -274,6 +274,16 @@ UBPodcastController* UBPodcastController::instance()
 }
 
 
+bool UBPodcastController::startLocalRecording()
+{
+    if (mRecordingState != Stopped) return false;
+    mLocalRecording = true;
+    start();
+    if (mRecordingState == Recording) return true;
+    mLocalRecording = false;
+    return false;
+}
+
 void UBPodcastController::start()
 {
     if (mRecordingState == Stopped)
@@ -383,6 +393,7 @@ void UBPodcastController::start()
             videoFileName = UBFileSystemUtils::nextAvailableFileName(videoFileName, " ");
 
             mVideoEncoder->setVideoFileName(videoFileName);
+            mRecordingFile = videoFileName;
 
             mLatestCapture = QImage(mVideoFrameSizeAtStart, QImage::Format_RGB32); //0xffRRGGBB
 
@@ -405,6 +416,10 @@ void UBPodcastController::start()
             }
             else
             {
+                killTimer(mRecordingProgressTimerEventID);
+                mRecordingProgressTimerEventID = 0;
+                mVideoEncoder->deleteLater();
+                mVideoEncoder = nullptr;
                 UBApplication::showMessage(tr("Failed to start encoder ..."), false);
             }
         }
@@ -761,13 +776,13 @@ void UBPodcastController::encodingFinished(bool ok)
 
                 UBApplication::showMessage(tr("Podcast created %1").arg(location), false);
 
-                if (mIntranetPublicationAction && mIntranetPublicationAction->isChecked())
+                if (!mLocalRecording && mIntranetPublicationAction && mIntranetPublicationAction->isChecked())
                 {
                     UBIntranetPodcastPublisher* intranet = new UBIntranetPodcastPublisher(this); // Self destroyed
                     intranet->publishVideo(mVideoEncoder->videoFileName(), elapsedRecordingMs());
                 }
 
-                if (mYoutubePublicationAction && mYoutubePublicationAction->isChecked())
+                if (!mLocalRecording && mYoutubePublicationAction && mYoutubePublicationAction->isChecked())
                 {
                     UBYouTubePublisher* youTube = new UBYouTubePublisher(this); // Self destroyed
                     youTube->uploadVideo(mVideoEncoder->videoFileName());
@@ -782,8 +797,10 @@ void UBPodcastController::encodingFinished(bool ok)
         }
 
         mVideoEncoder->deleteLater();
-
+        mVideoEncoder = nullptr;
+        mLocalRecording = false;
         setRecordingState(Stopped);
+        emit recordingFinished(ok && QFileInfo(mRecordingFile).size() > 0, mRecordingFile);
     }
 }
 
@@ -1037,6 +1054,5 @@ QList<QAction*> UBPodcastController::podcastPublicationActions()
 
     return mPodcastPublicationActions;
 }
-
 
 

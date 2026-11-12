@@ -3,6 +3,9 @@ target_sources(${PROJECT_NAME} PRIVATE
     UB.h
     UBApplication.cpp
     UBApplication.h
+    UBApplicationProfile.cpp
+    UBApplicationProfile.h
+    UBNativeChange.h
     UBApplicationController.cpp
     UBApplicationController.h
     UBDisplayManager.cpp

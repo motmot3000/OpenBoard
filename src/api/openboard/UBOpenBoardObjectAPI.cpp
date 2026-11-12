@@ -1,0 +1,277 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard.
+ *
+ * OpenBoard is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License,
+ * with a specific linking exception for the OpenSSL project's
+ * "OpenSSL" library (or with modified versions of it that use the
+ * same license as the "OpenSSL" library).
+ *
+ * OpenBoard is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenBoard. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "api/openboard/UBOpenBoardAPI.h"
+#include "api/core/UBAPIObjectObserver.h"
+#include "api/core/UBAPIValue.h"
+#include "api/core/UBAPIWorkScope.h"
+
+#include <QJsonArray>
+#include <QPointer>
+#include <algorithm>
+
+#include "board/UBBoardController.h"
+#include "core/UBApplication.h"
+#include "document/UBDocument.h"
+#include "document/UBDocumentProxy.h"
+#include "document/UBDocumentToc.h"
+#include "domain/UBGraphicsShapeItem.h"
+#include "domain/UBSceneContentChange.h"
+
+void UBOpenBoardAPI::registerObjectCommands()
+{
+    const QJsonObject string{{"type", "string"}};
+    for (const QString& command : {QString("getObjects"), QString("getObject")})
+    {
+        QJsonObject properties{{"documentId", string}, {"pageId", string}};
+        QStringList required{"documentId", "pageId"};
+        const bool single = command == "getObject";
+        if (single)
+        {
+            properties.insert("objectId", string);
+            required.append("objectId");
+        }
+        registerCommand(command, objectSchema(properties, required),
+                        [this, single](const QString& id, const QJsonObject& parameters)
+        {
+            const QUuid objectId(parameters.value("objectId").toString());
+            if (single && objectId.isNull())
+            {
+                fail(id, "INVALID_ARGUMENT", "The object identity is invalid.");
+                return;
+            }
+            const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                           parameters.value("pageId").toString());
+            if (!scene)
+                return;
+            QPointer<UBOpenBoardAPI> guard(this);
+            QPointer<UBAPIObjectObserver> observer = observeScene(scene);
+            scene->flushContentChanges();
+            if (!guard || isClosed())
+                return;
+            if (!observer)
+            {
+                fail(id, "CONTEXT_CHANGED", "The scene is no longer available in this work scope.");
+                return;
+            }
+            observer->refresh();
+            if (!guard || !observer || isClosed())
+                return;
+            const auto snapshot = observer->snapshot();
+            if (!snapshot.error.isEmpty())
+            {
+                fail(id, "INTERNAL_ERROR", snapshot.error);
+                return;
+            }
+            QJsonObject data{{"sequence", static_cast<double>(mSequence)}};
+            if (single)
+            {
+                const auto found = snapshot.objects.constFind(objectId.toString(QUuid::WithoutBraces));
+                if (found == snapshot.objects.cend())
+                {
+                    fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
+                    return;
+                }
+                data.insert("object", found.value());
+            }
+            else
+            {
+                QJsonArray objects;
+                for (const auto& object : snapshot.objects)
+                    objects.append(object);
+                data.insert("objects", objects);
+            }
+            finish(id, data);
+        });
+    }
+
+    const QJsonObject number{{"type", "number"}};
+    const QJsonObject geometry = objectSchema({{"x", number}, {"y", number}, {"width", number}, {"height", number},
+        {"x1", number}, {"y1", number}, {"x2", number}, {"y2", number}});
+    const QJsonObject style = objectSchema({{"outline", UBAPIValue::colorSchema()}, {"fill", UBAPIValue::colorSchema()},
+        {"thickness", number}});
+    registerCommand("addShape", objectSchema({{"documentId", string}, {"pageId", string},
+        {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
+        {"geometry", geometry}, {"style", style}}, {"documentId", "pageId", "shape", "geometry"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        UBGraphicsShapeItem::Definition definition;
+        UBGraphicsShapeItem::parseKind(parameters.value("shape").toString(), definition.kind);
+        const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle ||
+                         definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
+        const auto geometry = parameters.value("geometry").toObject();
+        const QStringList keys = box ? QStringList{"x", "y", "width", "height"} : QStringList{"x1", "y1", "x2", "y2"};
+        if (geometry.size() != keys.size() || std::any_of(keys.cbegin(), keys.cend(),
+                                                       [&geometry](const QString& key) { return !geometry.contains(key); }))
+        {
+            fail(id, "INVALID_ARGUMENT", "The geometry must contain exactly: " + keys.join(", ") + '.');
+            return;
+        }
+        definition.first = QPointF(geometry.value(keys[0]).toDouble(), geometry.value(keys[1]).toDouble());
+        definition.second = QPointF(geometry.value(keys[2]).toDouble(), geometry.value(keys[3]).toDouble());
+        if (box)
+            definition.second += definition.first;
+
+        const auto style = parameters.value("style").toObject();
+        if (!box && style.contains("fill"))
+        {
+            fail(id, "UNSUPPORTED", "Only rectangles and ellipses have a fill style.");
+            return;
+        }
+        for (const QString& key : {QString("outline"), QString("fill")})
+        {
+            if (!style.contains(key))
+                continue;
+            const QColor value = UBAPIValue::color(style.value(key));
+            if (!value.isValid())
+            {
+                fail(id, "INVALID_ARGUMENT", "Colors must use #RRGGBB with a separate opacity.");
+                return;
+            }
+            (key == "outline" ? definition.outline : definition.fill) = value;
+        }
+        definition.thickness = style.value("thickness").toDouble(definition.thickness);
+        auto item = std::make_unique<UBGraphicsShapeItem>();
+        if (!item->setDefinition(definition))
+        {
+            fail(id, "INVALID_ARGUMENT", "The shape must have finite geometry, positive dimensions and thickness, and distinct line endpoints.");
+            return;
+        }
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString());
+        if (!scene)
+            return;
+        QPointer<UBOpenBoardAPI> guard(this);
+        QPointer<UBAPIObjectObserver> observer = observeScene(scene);
+        const auto pageIsValid = mScope->pageGuard(scene->document()->uuid(), scene->uuid());
+        QJsonObject created;
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            if (!guard || isClosed())
+                return;
+            // OpenBoard's native undo stack belongs to the active page.
+            if (!pageIsValid() || UBApplication::boardController->activeScene() != scene || !observer)
+            {
+                fail(id, "CONTEXT_CHANGED", "Select the target page before adding a shape.");
+                return;
+            }
+            if (!observer->snapshot().error.isEmpty())
+            {
+                fail(id, "INTERNAL_ERROR", observer->snapshot().error);
+                return;
+            }
+            const QString objectId = item->uuid().toString(QUuid::WithoutBraces);
+            scene->addContentItem(item.release());
+            created = UBAPIObjectObserver::capture(*scene).objects.value(objectId);
+        }
+        if (guard && !isClosed())
+            finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
+    });
+    registerObjectEdits();
+}
+
+std::shared_ptr<UBGraphicsScene> UBOpenBoardAPI::requireScene(const QString& requestId, const QString& documentId,
+                                                            const QString& pageId, bool writable)
+{
+    const auto document = requireDocument(requestId, documentId);
+    if (!document)
+        return {};
+    const QUuid identity(pageId);
+    if (identity.isNull())
+    {
+        fail(requestId, "INVALID_ARGUMENT", "The page identity is invalid.");
+        return {};
+    }
+    const int index = document->toc()->findUuid(identity);
+    if (index < 0)
+    {
+        fail(requestId, "NOT_FOUND", "The page does not exist in the requested document.");
+        return {};
+    }
+    const auto valid = mScope->pageGuard(document->proxy()->uuid(), identity);
+    QPointer<UBOpenBoardAPI> guard(this);
+    const auto scene = document->loadScene(index, false);
+    if (!guard || isClosed())
+        return {};
+    if (!valid() || (scene && scene->uuid() != identity))
+    {
+        fail(requestId, "CONTEXT_CHANGED", "The target page changed while loading its content.");
+        return {};
+    }
+    if (!scene)
+        fail(requestId, "UNAVAILABLE", "The page content could not be loaded.");
+    else if (scene->isContentChangeInProgress())
+        fail(requestId, "BUSY", "A native content interaction is still in progress.");
+    else
+    {
+        if (writable)
+        {
+            QPointer<UBAPIObjectObserver> observer = observeScene(scene);
+            scene->flushContentChanges();
+            if (!guard || isClosed())
+                return {};
+            if (!valid() || !observer || UBApplication::boardController->activeScene() != scene)
+            {
+                fail(requestId, "CONTEXT_CHANGED", "Select the target page before editing its content.");
+                return {};
+            }
+            if (!observer->snapshot().error.isEmpty())
+            {
+                fail(requestId, "INTERNAL_ERROR", observer->snapshot().error);
+                return {};
+            }
+        }
+        return scene;
+    }
+    return {};
+}
+
+UBAPIObjectObserver* UBOpenBoardAPI::observeScene(const std::shared_ptr<UBGraphicsScene>& scene)
+{
+    if (!scene || !scene->document() || !mScope->document(scene->document()->uuid()))
+        return nullptr;
+    if (auto* existing = mObjectObservers.value(scene.get()))
+        return existing;
+    auto* observer = new UBAPIObjectObserver(scene, this);
+    mObjectObservers.insert(scene.get(), observer);
+    connect(scene.get(), &QObject::destroyed, this, [this, key = scene.get(), observer]
+    {
+        mObjectObservers.remove(key);
+        observer->deleteLater();
+    });
+    connect(observer, &UBAPIObjectObserver::objectEvent, this,
+            [this, weakScene = std::weak_ptr<UBGraphicsScene>(scene)](const QString& type, const QJsonObject& data,
+                                                                   const UBNativeChange& change)
+    {
+        const auto target = weakScene.lock();
+        if (!target || !target->document())
+            return;
+        const auto document = mScope->document(target->document()->uuid());
+        if (!document || !document->isPageStructureReady())
+            return;
+        const int index = document->toc()->findUuid(target->uuid());
+        if (index < 0)
+            return;
+        publish(type, data, change, {{"documentId", document->proxy()->uuid().toString(QUuid::WithoutBraces)},
+                                   {"pageId", target->uuid().toString(QUuid::WithoutBraces)}, {"pageIndex", index}});
+    });
+    return observer;
+}

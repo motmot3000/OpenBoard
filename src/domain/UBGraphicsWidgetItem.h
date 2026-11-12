@@ -99,6 +99,7 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
         void removeAllDatastoreEntries();
 
         void runScript(const QString& script);
+        void evaluateScript(const QString& script, const std::function<void(const QVariant&)>& complete);
         virtual void removeScript();
 
         bool processDropEvent(QGraphicsSceneDragDropEvent *event);
@@ -132,6 +133,9 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
         static int widgetType(const QUrl& pUrl);
         static QString widgetName(const QUrl& pUrl);
         static QString iconFilePath(const QUrl& pUrl);
+
+    signals:
+        void contentLoaded(bool ok);
 
     public slots:
         void initAPI();

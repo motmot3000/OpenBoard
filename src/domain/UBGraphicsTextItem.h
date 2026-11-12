@@ -125,7 +125,7 @@ class UBGraphicsTextItem : public QGraphicsTextItem, public UBItem, public UBRes
 
         virtual QVariant itemChange(GraphicsItemChange change, const QVariant &value);
 
-        qreal mTextHeight;
+        qreal mTextHeight = 0;
 
         int mMultiClickState;
         QTime mLastMousePressTime;

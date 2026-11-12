@@ -192,6 +192,7 @@ void UBDockPalette::resizeEvent(QResizeEvent *event)
     }
     move(origin.x(), origin.y());
     moveTabs();
+    emit panelChanged();
 }
 
 /**
@@ -328,7 +329,7 @@ void UBDockPalette::showTabWidget(int tabIndex)
     if(NULL != (dynamic_cast<UBDockPaletteWidget*>(mpStackWidget->widget(tabIndex)))){
         mCrntTabWidget = dynamic_cast<UBDockPaletteWidget*>(mpStackWidget->widget(tabIndex))->name();
     }
-
+    emit panelChanged();
 }
 
 /**
@@ -418,6 +419,12 @@ void UBDockPalette::removeTab(UBDockPaletteWidget* widget)
 /**
  * \brief Reposition the dock palette
  */
+void UBDockPalette::setExpanded(bool expanded)
+{
+    if (expanded != isExpanded()) toggleCollapseExpand();
+    emit panelChanged();
+}
+
 void UBDockPalette::onResizeRequest()
 {
     // it is possible to pass a nullptr because the handler does not use this argument
@@ -558,6 +565,7 @@ void UBDockPalette::setVisible(bool visible)
 {
     QWidget::setVisible(visible);
     mTabPalette->setVisible(visible);
+    emit panelChanged();
 }
 
 bool UBDockPalette::switchMode(eUBDockPaletteWidgetMode mode)

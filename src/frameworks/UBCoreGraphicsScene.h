@@ -35,6 +35,8 @@
 #include <QGraphicsItem>
 #include <QHash>
 
+class UBItem;
+
 class UBCoreGraphicsScene : public QGraphicsScene
 {
     public:
@@ -63,8 +65,12 @@ class UBCoreGraphicsScene : public QGraphicsScene
         QGraphicsItem* itemForUuid(const QUuid& uuid) const;
 
     private:
+        friend class UBItem;
+        void registerItemIdentity(QGraphicsItem* item);
+        void unregisterItemIdentity(UBItem* item);
+        void unregisterItemTree(QGraphicsItem* item);
         QSet<QGraphicsItem*> mItemsToDelete;
-        QHash<QUuid, QGraphicsItem*> mItemsByUuid;
+        QMultiHash<QUuid, UBItem*> mItemsByUuid;
 
         bool mIsModified;
 };

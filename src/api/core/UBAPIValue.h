@@ -1,0 +1,85 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard.
+ *
+ * OpenBoard is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License,
+ * with a specific linking exception for the OpenSSL project's
+ * "OpenSSL" library (or with modified versions of it that use the
+ * same license as the "OpenSSL" library).
+ *
+ * OpenBoard is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenBoard. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "api/core/UBAPIRequestDispatcher.h"
+#include <QColor>
+#include <QJsonArray>
+#include <QRegularExpression>
+
+/**
+ * Shared JSON schema fragments and value conversions for the native API.
+ *
+ * Schemas are plain JSON objects consumed by UBAPIRequestDispatcher::validate.
+ * Colors travel as {"rgb": "#RRGGBB", "opacity": 0..1} objects; frames carry
+ * scene coordinates.
+ */
+namespace UBAPIValue
+{
+    inline QJsonObject number() { return {{"type", "number"}}; }
+    inline QJsonObject string() { return {{"type", "string"}}; }
+    inline QJsonObject boolean() { return {{"type", "boolean"}}; }
+    inline QJsonObject stringArray() { return {{"type", "array"}, {"items", string()}}; }
+    inline QJsonObject enumeration(const QStringList& values)
+    {
+        return {{"type", "string"}, {"enum", QJsonArray::fromStringList(values)}};
+    }
+    inline QJsonObject colorSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"rgb", string()},
+            {"opacity", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}}, {"rgb", "opacity"});
+    }
+    inline QColor color(const QJsonValue& value)
+    {
+        static const QRegularExpression pattern("^#[0-9a-fA-F]{6}$");
+        if (!UBAPIRequestDispatcher::validate(value, colorSchema()) ||
+            !pattern.match(value.toObject().value("rgb").toString()).hasMatch())
+            return {};
+        QColor result(value.toObject().value("rgb").toString());
+        result.setAlphaF(value.toObject().value("opacity").toDouble());
+        return result;
+    }
+    inline QJsonObject color(const QColor& value)
+    {
+        return {{"rgb", value.name(QColor::HexRgb).toUpper()}, {"opacity", value.alphaF()}};
+    }
+    inline QJsonObject frameSchema(bool required = true)
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
+            {"width", number()}, {"height", number()}}, required ? QStringList{"x", "y", "width", "height"} : QStringList{});
+    }
+    // Upper-left placement with natural dimensions when width and height are both omitted.
+    inline QJsonObject naturalFrameSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
+            {"width", number()}, {"height", number()}}, {"x", "y"});
+    }
+    // `align` is only accepted when a text is created.
+    inline QJsonObject textStyleSchema(bool withAlignment = false)
+    {
+        QJsonObject properties{{"fontFamily", string()}, {"fontSize", number()},
+            {"bold", boolean()}, {"italic", boolean()}, {"color", colorSchema()}};
+        if (withAlignment)
+            properties.insert("align", enumeration({"left", "center", "right"}));
+        return UBAPIRequestDispatcher::objectSchema(properties);
+    }
+}

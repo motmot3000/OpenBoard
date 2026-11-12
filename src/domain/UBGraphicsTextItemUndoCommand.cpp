@@ -29,6 +29,7 @@
 
 #include "UBGraphicsTextItemUndoCommand.h"
 #include "UBGraphicsTextItem.h"
+#include "UBSceneContentChange.h"
 
 #include "core/memcheck.h"
 
@@ -45,12 +46,16 @@ UBGraphicsTextItemUndoCommand::~UBGraphicsTextItemUndoCommand()
 
 void UBGraphicsTextItemUndoCommand::undo()
 {
+    UBSceneContentChange change(mTextItem ? mTextItem->scene().get() : nullptr,
+                                UBNativeChange::system(UBNativeChange::Cause::Undo));
     if(mTextItem && mTextItem->document())
         mTextItem->document()->undo();
 }
 
 void UBGraphicsTextItemUndoCommand::redo()
 {
+    UBSceneContentChange change(mTextItem ? mTextItem->scene().get() : nullptr,
+                                UBNativeChange::system(UBNativeChange::Cause::Redo));
     if(mTextItem && mTextItem->document())
         mTextItem->document()->redo();
 }

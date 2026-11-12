@@ -34,6 +34,7 @@
 #include <QtGui>
 #include <QGraphicsView>
 #include <QRubberBand>
+#include <memory>
 
 #include "core/UB.h"
 #include "domain/UBGraphicsDelegateFrame.h"
@@ -43,6 +44,7 @@ class UBGraphicsScene;
 class UBGraphicsWidgetItem;
 class UBRubberBand;
 class UBSnapIndicator;
+class UBSceneContentChange;
 
 class UBBoardView : public QGraphicsView
 {
@@ -148,6 +150,7 @@ private:
     bool mPendingStylusReleaseEvent;
 
     bool mMouseButtonIsPressed;
+    std::unique_ptr<UBSceneContentChange> mContentInteraction;
     QPointF mPreviousPoint;
     QPoint mMouseDownPos;
 

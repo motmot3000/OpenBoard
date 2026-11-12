@@ -34,12 +34,14 @@
 #include "frameworks/UBCoreGraphicsScene.h"
 
 #include "core/UB.h"
+#include "core/UBNativeChange.h"
 
 #include "UBItem.h"
 
 class UBBackgroundRuling;
 class UBGraphicsPixmapItem;
 class UBGraphicsSvgItem;
+class UBGraphicsShapeItem;
 class UBGraphicsPolygonItem;
 class UBGraphicsMediaItem;
 class UBGraphicsWidgetItem;
@@ -140,9 +142,20 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         void clearContent(clearCase pCase = clearItemsAndAnnotations);
         void saveWidgetSnapshots();
 
-        bool inputDevicePress(const QPointF& scenePos, const qreal& pressure = 1.0, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+        bool inputDevicePress(const QPointF& scenePos, const qreal& pressure = 1.0,
+                              Qt::KeyboardModifiers modifiers = Qt::NoModifier, const UBNativeChange& change = {});
         bool inputDeviceMove(const QPointF& scenePos, const qreal& pressure = 1.0, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
         bool inputDeviceRelease(int tool = -1, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+
+        enum class ContentGesture { None, Stroke, Erase };
+        Q_ENUM(ContentGesture)
+        void beginContentChange(const UBNativeChange& change = {}, ContentGesture gesture = ContentGesture::None);
+        void endContentChange();
+        void notifyContentChange();
+        void flushContentChanges();
+    bool isContentChangeInProgress() const { return mContentChangeDepth != 0; }
+    UBNativeChange contentChange() const { return mContentChange; }
+        void initStroke(const UBNativeChange& change);
 
         void leaveEvent (QEvent* event);
 
@@ -160,6 +173,8 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         UBGraphicsMediaItem* addVideo(const QUrl& pVideoFileUrl, bool shouldPlayAsap, const QPointF& pPos = QPointF(0, 0));
         UBGraphicsMediaItem* addAudio(const QUrl& pAudioFileUrl, bool shouldPlayAsap, const QPointF& pPos = QPointF(0, 0));
         UBGraphicsSvgItem* addSvg(const QUrl& pSvgFileUrl, const QPointF& pPos = QPointF(0, 0), const QByteArray pData = QByteArray());
+        // Takes ownership of a fully prepared item and records one native undo step.
+        void addContentItem(QGraphicsItem* item);
         UBGraphicsTextItem* addText(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0));
 
         UBGraphicsTextItem*  addTextWithFont(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0)
@@ -372,6 +387,7 @@ public slots:
 
 signals:
         void zoomChanged(qreal zoomFactor);
+        void contentCommitted(const UBNativeChange& change, UBGraphicsScene::ContentGesture gesture);
 
     protected:
 
@@ -450,6 +466,12 @@ signals:
         SceneViewState mViewState;
 
         bool mInputDeviceIsPressed;
+        bool mInputContentChange{false};
+        int mContentChangeDepth{0};
+        bool mContentChangePending{false};
+        bool mContentChangeQueued{false};
+        UBNativeChange mContentChange;
+        ContentGesture mContentGesture{ContentGesture::None};
 
         QSet<QGraphicsItem*> mTools;
 

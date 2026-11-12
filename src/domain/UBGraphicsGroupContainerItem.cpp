@@ -220,7 +220,8 @@ UBGraphicsGroupContainerItem *UBGraphicsGroupContainerItem::deepCopy() const
     foreach (QGraphicsItem *it, childItems()) {
         UBItem *childAsUBItem = dynamic_cast<UBItem*>(it);
         if (childAsUBItem) {
-            QGraphicsItem *cloneItem = dynamic_cast<QGraphicsItem*>(childAsUBItem->deepCopy());
+            QGraphicsItem *cloneItem = dynamic_cast<QGraphicsItem*>(
+                UBItem::clone(childAsUBItem, UBItem::ClonePurpose::Snapshot));
             copy->addToGroup(cloneItem);
         }
     }

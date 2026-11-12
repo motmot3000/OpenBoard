@@ -161,7 +161,8 @@ void UBBackgroundPalette::addAction(QAction* action)
     mTopLayout->addWidget(button);
     mActions << action;
 
-    const auto size = action->icon().availableSizes().at(0);
+    const auto sizes = action->icon().availableSizes();
+    const auto size = sizes.value(0, button->iconSize());
 
     if (mButtonScrollArea->height() < size.height())
     {

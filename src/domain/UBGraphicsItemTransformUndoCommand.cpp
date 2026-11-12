@@ -31,6 +31,7 @@
 #include "UBResizableGraphicsItem.h"
 #include "domain/UBItem.h"
 #include "domain/UBGraphicsScene.h"
+#include "UBSceneContentChange.h"
 
 #include "core/memcheck.h"
 
@@ -65,6 +66,8 @@ UBGraphicsItemTransformUndoCommand::~UBGraphicsItemTransformUndoCommand()
 
 void UBGraphicsItemTransformUndoCommand::undo()
 {
+    UBSceneContentChange change(dynamic_cast<UBGraphicsScene*>(mItem->scene()),
+                                UBNativeChange::system(UBNativeChange::Cause::Undo));
     if (mSetToBackground) {
         auto scenePtr = dynamic_cast<UBGraphicsScene*>(mItem->scene());
         std::shared_ptr<UBGraphicsScene> scene = scenePtr ? scenePtr->shared_from_this() : nullptr;
@@ -85,6 +88,8 @@ void UBGraphicsItemTransformUndoCommand::undo()
 
 void UBGraphicsItemTransformUndoCommand::redo()
 {
+    UBSceneContentChange change(dynamic_cast<UBGraphicsScene*>(mItem->scene()),
+                                UBNativeChange::system(UBNativeChange::Cause::Redo));
     if (mSetToBackground) {
         auto scenePtr = dynamic_cast<UBGraphicsScene*>(mItem->scene());
         std::shared_ptr<UBGraphicsScene> scene = scenePtr ? scenePtr->shared_from_this() : nullptr;

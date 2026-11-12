@@ -91,11 +91,11 @@ bool UBExportDocument::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocume
     }
 
     QuaZipFile outFile(&zip);
-    UBFileSystemUtils::compressDirInZip(documentDir, "", &outFile, true, mapper.get(), this);
+    const bool written = UBFileSystemUtils::compressDirInZip(documentDir, "", &outFile, true, mapper.get(), this);
 
     zip.close();
 
-    if(zip.getZipError() != 0)
+    if(!written || zip.getZipError() != 0)
     {
         qWarning("Export failed. Cause: zip.close(): %d", zip.getZipError());
         return false;

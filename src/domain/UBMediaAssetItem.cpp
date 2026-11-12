@@ -82,8 +82,7 @@ QUuid UBMediaAssetItem::createMediaAssetUuid(const QString& path)
                         return uuid;
                     }
                 }
-                else
-                {
+                if (!id.isEmpty()) {
                     return createMediaAssetUuid(id.toUtf8());
                 }
             }
