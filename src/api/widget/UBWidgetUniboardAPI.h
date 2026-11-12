@@ -33,7 +33,7 @@
 #include <QtCore>
 #include <QGraphicsSceneDragDropEvent>
 
-#include "UBW3CWidgetAPI.h"
+#include "api/widget/UBW3CWidgetAPI.h"
 #include "core/UBDownloadManager.h"
 
 class UBGraphicsScene;

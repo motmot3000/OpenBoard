@@ -77,13 +77,16 @@ QPixmap UBCustomCaptureWindow::getSelectedPixmap()
 
 int UBCustomCaptureWindow::execute(const QPixmap &pScreenPixmap)
 {
-    mWholeScreenPixmap = pScreenPixmap;
+    start(pScreenPixmap);
+    return exec();
+}
 
+void UBCustomCaptureWindow::start(const QPixmap& pixmap)
+{
+    mWholeScreenPixmap = pixmap;
     setGeometry(UBApplication::displayManager->screenGeometry(ScreenRole::Desktop));
     showFullScreen();
     setWindowOpacity(1.0);
-
-    return exec();
 }
 
 

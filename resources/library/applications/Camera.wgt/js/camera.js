@@ -7,9 +7,8 @@ const sizeOptions = [
 ];
 
 async function init() {
-  if (!"mediaDevices" in navigator ||
-      !"getUserMedia" in navigator.mediaDevices) {
-    handleError("Camera API is not available in your browser");
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    document.documentElement.dataset.cameraError = "Camera API is unavailable";
     return;
   }
 
@@ -375,6 +374,7 @@ async function init() {
 
   // assign stream to video element
   function gotStream(stream) {
+    delete document.documentElement.dataset.cameraError;
     videoStream = stream;
     cameraLabel = stream.getVideoTracks()[0].label;
     let selected = [...videoSelect.children].find(entry => entry.firstChild.textContent === cameraLabel);
@@ -389,6 +389,11 @@ async function init() {
 
   // display "no camera" symbol
   function handleError(error) {
+    stopVideoStream();
+    video.srcObject = null;
+    document.documentElement.dataset.cameraError = error
+      ? error.name || String(error)
+      : "NotFoundError";
     videoStream = undefined;
     camera = undefined;
     cameraLabel = undefined;
@@ -473,5 +478,5 @@ async function init() {
   }
 
   // initialize
-  getDevices().then(gotDevices).then(getStream);
+  getDevices().then(gotDevices).then(getStream).catch(handleError);
 }

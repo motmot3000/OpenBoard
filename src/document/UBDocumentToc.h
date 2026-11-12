@@ -23,6 +23,7 @@
 #pragma once
 
 #include <QString>
+#include <QUuid>
 #include <QVariant>
 #include <QVector>
 #include <QVersionNumber>
@@ -37,6 +38,7 @@ public:
     UBDocumentToc(const UBDocumentToc& other, const QString& documentPath);
 
     QVersionNumber version() const;
+    QUuid revision() const;
 
     // size
     int pageCount() const;
@@ -52,6 +54,8 @@ public:
     int findUuid(const QUuid& sceneUuid) const;
 
     int pageId(int index) const;
+    int findPageId(int pageId) const;
+    void reservePageId(int pageId);
     void setPageId(int index, int pageId);
 
     QStringList assets(int index) const;
@@ -61,7 +65,10 @@ public:
 
     // load and save
     bool load();
-    void save();
+    bool save();
+
+    // Restore an unpublished operation after a failed commit.
+    void restoreCheckpoint(const UBDocumentToc& checkpoint);
 
     // next available pageId
     int nextAvailablePageId();
@@ -69,11 +76,13 @@ public:
 
 private:
     void assureSize(int index);
+    void markStructureChanged();
 
 private:
     const QString mDocumentPath;
     QVersionNumber mVersion{DOCUMENT_TOC_VERSION};
     QVector<QVariantMap> mToc;
+    QUuid mRevision{QUuid::createUuid()};
     int mNextAvailablePageId{0};
     bool mModified{false};
 };

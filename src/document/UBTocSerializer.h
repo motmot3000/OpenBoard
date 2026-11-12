@@ -23,6 +23,7 @@
 #pragma once
 
 #include <QString>
+#include <QUuid>
 #include <QVariantMap>
 #include <QVector>
 #include <QVersionNumber>
@@ -34,8 +35,10 @@ public:
     UBTocSerializer(QString path);
     virtual ~UBTocSerializer() = default;
 
-    virtual bool load(QVersionNumber& version, QVector<QVariantMap>& toc) = 0;
-    virtual bool save(const QVersionNumber& version, const QVector<QVariantMap>& toc) = 0;
+    virtual bool load(QVersionNumber& version, QVector<QVariantMap>& toc,
+                      QUuid& revision, int& nextPageId) = 0;
+    virtual bool save(const QVersionNumber& version, const QVector<QVariantMap>& toc,
+                      const QUuid& revision, int nextPageId) = 0;
 
 protected:
     QString mPath;
@@ -48,6 +51,8 @@ public:
     UBTocJsonSerializer(QString filename);
     virtual ~UBTocJsonSerializer() = default;
 
-    virtual bool load(QVersionNumber& version, QVector<QVariantMap>& toc) override;
-    virtual bool save(const QVersionNumber& version, const QVector<QVariantMap>& toc) override;
+    bool load(QVersionNumber& version, QVector<QVariantMap>& toc,
+              QUuid& revision, int& nextPageId) override;
+    bool save(const QVersionNumber& version, const QVector<QVariantMap>& toc,
+              const QUuid& revision, int nextPageId) override;
 };

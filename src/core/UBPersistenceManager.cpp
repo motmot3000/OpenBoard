@@ -453,24 +453,22 @@ QString UBPersistenceManager::adjustDocumentVirtualPath(const QString &str)
 
 void UBPersistenceManager::closing()
 {
-    QDir rootDir(mDocumentRepositoryPath);
-    rootDir.mkpath(rootDir.path());
+    if (!persistFolders()) qWarning() << "Could not save document folders" << mFoldersXmlStorageName;
+}
 
-    QFile outFile(mFoldersXmlStorageName);
-    if (outFile.open(QIODevice::WriteOnly)) {
-        QXmlStreamWriter writer(&outFile);
-        writer.setAutoFormatting(true);
-        writer.writeStartDocument();
-        writer.writeStartElement("content");
-        saveFoldersTreeToXml(writer, QModelIndex());
-        writer.writeEndElement();
-        writer.writeEndDocument();
-
-        outFile.close();
-    } else {
-        qDebug() << "failed to open document" <<  mFoldersXmlStorageName << "for writing" << '\n'
-                 << "Error string:" << outFile.errorString();
-    }
+bool UBPersistenceManager::persistFolders()
+{
+    if (!QDir().mkpath(mDocumentRepositoryPath)) return false;
+    QSaveFile output(mFoldersXmlStorageName);
+    if (!output.open(QIODevice::WriteOnly)) return false;
+    QXmlStreamWriter writer(&output);
+    writer.setAutoFormatting(true);
+    writer.writeStartDocument();
+    writer.writeStartElement("content");
+    saveFoldersTreeToXml(writer, QModelIndex());
+    writer.writeEndElement();
+    writer.writeEndDocument();
+    return !writer.hasError() && output.commit();
 }
 
 QStringList UBPersistenceManager::allShapes()
@@ -680,6 +678,9 @@ std::shared_ptr<UBDocumentProxy> UBPersistenceManager::createDocumentFromDir(con
         doc->setMetaData(key, metadatas.value(key));
     }
 
+    // An imported document is a new document, even when its source is still open.
+    doc->setUuid(QUuid::createUuid());
+
     if (pGroupName.length() > 0)
     {
         doc->setMetaData(UBSettings::documentGroupName, pGroupName);
@@ -690,7 +691,6 @@ std::shared_ptr<UBDocumentProxy> UBPersistenceManager::createDocumentFromDir(con
         doc->setMetaData(UBSettings::documentName, pName);
     }
 
-    //work around the
     bool addDoc = false;
     if (!promptDialogIfExists) {
         addDoc = true;
@@ -912,8 +912,8 @@ void UBPersistenceManager::persistDocumentScene(std::shared_ptr<UBDocumentProxy>
 
     if(forceImmediateSaving)
     {
-        mWorker->removePendingSaves(pDocumentProxy, pageId);
-        UBSvgSubsetAdaptor::persistScene(pDocumentProxy, pScene, pageId);
+        persistDocumentSceneImmediately(pDocumentProxy, pScene, pageId, addToCache);
+        return;
     }
     else
     {
@@ -933,6 +933,37 @@ void UBPersistenceManager::persistDocumentScene(std::shared_ptr<UBDocumentProxy>
     }
 }
 
+
+bool UBPersistenceManager::persistDocumentSceneImmediately(std::shared_ptr<UBDocumentProxy> proxy,
+    std::shared_ptr<UBGraphicsScene> scene, int pageId, bool addToCache)
+{
+    if (!proxy || !scene || pageId < 0)
+        return false;
+    generatePathIfNeeded(proxy);
+    if (!QDir().mkpath(proxy->persistencePath()))
+        return false;
+    mWorker->removePendingSaves(proxy, pageId);
+    if (!UBSvgSubsetAdaptor::persistScene(proxy, scene, pageId))
+    {
+        scene->setModified(true);
+        return false;
+    }
+    scene->setModified(false);
+    if (addToCache)
+        mSceneCache.insert(proxy, pageId, scene);
+    return true;
+}
+
+void UBPersistenceManager::cancelDocumentSceneWrites(std::shared_ptr<UBDocumentProxy> proxy, int pageId)
+{
+    mWorker->removePendingSaves(proxy, pageId);
+}
+
+void UBPersistenceManager::forgetDocumentScene(std::shared_ptr<UBDocumentProxy> proxy, int pageId)
+{
+    cancelDocumentSceneWrites(proxy, pageId);
+    mSceneCache.removeScene(proxy, pageId);
+}
 
 std::shared_ptr<UBDocumentProxy> UBPersistenceManager::persistDocumentMetadata(std::shared_ptr<UBDocumentProxy> pDocumentProxy, bool forceImmediateSaving)
 {
@@ -1013,7 +1044,8 @@ bool UBPersistenceManager::addDirectoryContentToDocument(const QString& document
     for (int sourceIndex = 0; sourceIndex < sourceDocument->pageCount(); sourceIndex++)
     {
         int targetIndex = targetPageCount + sourceIndex;
-        sourceDocument->copyPage(sourceIndex, targetDocument, targetIndex);
+        if (!sourceDocument->copyPage(sourceIndex, targetDocument, targetIndex))
+            return false;
     }
 
     //issue NC - NNE - 20131213 : At this point, all is well done.

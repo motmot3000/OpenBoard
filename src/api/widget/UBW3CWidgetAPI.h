@@ -102,7 +102,7 @@ class UBW3CWebStorage : public QObject
 {
     Q_OBJECT;
 
-    Q_PROPERTY(int length READ length SCRIPTABLE true CONSTANT);
+    Q_PROPERTY(int length READ length NOTIFY lengthChanged SCRIPTABLE true);
 
     public:
         UBW3CWebStorage(QObject *parent = 0)
@@ -116,6 +116,9 @@ class UBW3CWebStorage : public QObject
         virtual void setItem(const QString& key, const QString& value) = 0;
         virtual void removeItem(const QString& key) = 0;
         virtual void clear() = 0;
+
+    signals:
+        void lengthChanged(int length);
 
     protected:
         virtual int length() const = 0;

@@ -29,6 +29,8 @@
 #ifndef UBPERSISTENCEMANAGER_H_
 #define UBPERSISTENCEMANAGER_H_
 
+#include "UBNativeChange.h"
+
 #include <QtCore>
 
 #include "UBSceneCache.h"
@@ -104,6 +106,11 @@ class UBPersistenceManager : public QObject
         virtual void persistDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, std::shared_ptr<UBGraphicsScene> pScene, int pageId,
                                           bool isAnAutomaticBackup = false, bool forceImmediateSaving = false, bool addToCache = true);
 
+        bool persistDocumentSceneImmediately(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> scene,
+                                             int pageId, bool addToCache = true);
+        void cancelDocumentSceneWrites(std::shared_ptr<UBDocumentProxy> proxy, int pageId);
+        void forgetDocumentScene(std::shared_ptr<UBDocumentProxy> proxy, int pageId);
+
         virtual std::shared_ptr<UBGraphicsScene> createDocumentSceneAt(std::shared_ptr<UBDocumentProxy> pDocumentProxy, int pageId, bool cached = true, bool useUndoRedoStack = true);
 
         virtual std::shared_ptr<UBGraphicsScene> loadDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, int pageId);
@@ -156,6 +163,7 @@ class UBPersistenceManager : public QObject
         QString adjustDocumentVirtualPath(const QString &str);
 
         void closing();
+        bool persistFolders();
 
     signals:
         void documentCreated(std::shared_ptr<UBDocumentProxy> pDocumentProxy);
@@ -165,6 +173,8 @@ class UBPersistenceManager : public QObject
         void documentSceneDuplicated(UBDocument* document, int pIndex);
         void documentSceneMoved(UBDocument* document, int fromIndex, int toIndex);
         void documentSceneDeleted(UBDocument* document, int pIndex);
+        void documentPagesChanged(UBDocument* document, const QString& operation, const QStringList& affectedPageIds, const UBNativeChange& change);
+        void documentPagesRemoved(UBDocument* document, const QHash<QUuid, QUuid>& replacements, const UBNativeChange& change);
 
 private:
         QUuid copyPage(std::shared_ptr<UBDocumentProxy> source, const int sourceIndex,

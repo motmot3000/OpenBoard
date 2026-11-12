@@ -27,7 +27,7 @@
 
 
 
-#include "UBWidgetUniboardAPI.h"
+#include "api/widget/UBWidgetUniboardAPI.h"
 
 #include <QDomDocument>
 #include <QtGui>
@@ -48,7 +48,7 @@
 
 #include "adaptors/UBThumbnailAdaptor.h"
 
-#include "UBWidgetMessageAPI.h"
+#include "api/widget/UBWidgetMessageAPI.h"
 #include "frameworks/UBFileSystemUtils.h"
 #include "core/UBDownloadManager.h"
 #include "gui/UBBackgroundManager.h"
@@ -159,7 +159,7 @@ void UBWidgetUniboardAPI::setPenColor(const QString& penColor)
 
     bool conversionState = false;
 
-    int index = penColor.toInt(&conversionState) - 1;
+    int index = penColor.toInt(&conversionState);
 
     if (conversionState && index > 0 && index <= 4)
     {
@@ -401,7 +401,7 @@ QString UBWidgetUniboardAPI::pageThumbnail(const int pageNumber)
     if (!document)
         return "";
 
-    if (pageNumber > document->pageCount())
+    if (pageNumber < 1 || pageNumber > document->pageCount())
         return "";
 
     QUrl url = UBThumbnailAdaptor::thumbnailUrl(document.get(), pageNumber - 1);
@@ -734,7 +734,7 @@ QString UBDocumentDatastoreAPI::key(int index)
 {
    QMap<QString, QString> entries = mGraphicsW3CWidget->datastoreEntries();
 
-   if (index < entries.size())
+   if (index >= 0 && index < entries.size())
        return entries.keys().at(index);
    else
        return "";
@@ -766,20 +766,28 @@ void UBDocumentDatastoreAPI::setItem(const QString& key, const QString& value)
 {
     if (mGraphicsW3CWidget)
     {
+        const int previousLength = length();
         mGraphicsW3CWidget->setDatastoreEntry(key, value);
+        if (length() != previousLength)
+            emit lengthChanged(length());
     }
 }
 
 
 void UBDocumentDatastoreAPI::removeItem(const QString& key)
 {
+    const int previousLength = length();
     mGraphicsW3CWidget->removeDatastoreEntry(key);
+    if (length() != previousLength)
+        emit lengthChanged(length());
 }
-void
 
- UBDocumentDatastoreAPI::clear()
+void UBDocumentDatastoreAPI::clear()
 {
+    const int previousLength = length();
     mGraphicsW3CWidget->removeAllDatastoreEntries();
+    if (previousLength)
+        emit lengthChanged(0);
 }
 
 
@@ -794,7 +802,5 @@ QObject* UBDatastoreAPI::document() const
 {
     return mDocumentDatastore;
 }
-
-
 
 

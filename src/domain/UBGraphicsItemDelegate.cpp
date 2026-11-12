@@ -322,6 +322,7 @@ QVariant UBGraphicsItemDelegate::itemChange(QGraphicsItem::GraphicsItemChange ch
             if (ubScene)
             {
                 ubScene->setModified(true);
+                ubScene->notifyContentChange();
             }
 
             if (controlsExist())
@@ -555,6 +556,7 @@ void UBGraphicsItemDelegate::setZOrderButtonsVisible(bool visible)
 
 void UBGraphicsItemDelegate::remove(bool canUndo)
 {
+    if (UBGraphicsItem::isProtected(mDelegated)) return;
     std::shared_ptr<UBGraphicsScene> scene = castUBGraphicsScene();
     if (scene)
     {
@@ -571,11 +573,18 @@ void UBGraphicsItemDelegate::remove(bool canUndo)
             scene->removeItem(mFrame);
         }
 
-        scene->removeItem(mDelegated);
+        UBGraphicsItemUndoCommand::GroupDataTable groups;
+        if (auto* group = dynamic_cast<UBGraphicsGroupContainerItem*>(mDelegated->parentItem()))
+        {
+            groups.insert(group, dynamic_cast<UBItem*>(mDelegated)->uuid());
+            group->removeFromGroup(mDelegated);
+        }
+    UBGraphicsItem::detach(mDelegated);
+    scene->removeItem(mDelegated);
 
         if (canUndo)
         {
-            UBGraphicsItemUndoCommand *uc = new UBGraphicsItemUndoCommand(scene, mDelegated, 0);
+            UBGraphicsItemUndoCommand *uc = new UBGraphicsItemUndoCommand(scene, {mDelegated}, {}, groups);
             UBApplication::undoStack->push(uc);
         }
     }

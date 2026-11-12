@@ -68,12 +68,16 @@ class UBPodcastController : public QObject
         {
             Stopped = 0, Recording, Paused, Stopping
         };
+        RecordingState recordingState() const { return mRecordingState; }
+        QString recordingFile() const { return mRecordingFile; }
+        bool startLocalRecording();
 
     signals:
 
         void recordingStateChanged(UBPodcastController::RecordingState);
 
         void recordingProgressChanged(qint64 ms);
+        void recordingFinished(bool ok, const QString& file);
 
     public slots:
 
@@ -190,6 +194,8 @@ class UBPodcastController : public QObject
         QAction *mIntranetPublicationAction;
 
         QString mPodcastRecordingPath;
+        QString mRecordingFile;
+        bool mLocalRecording = false;
 
 #ifdef Q_OS_LINUX
         UBDesktopPortal* mPortal{nullptr};

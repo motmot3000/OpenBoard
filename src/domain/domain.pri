@@ -1,4 +1,6 @@
 HEADERS += src/domain/UBGraphicsScene.h \
+    src/domain/UBGraphicsItemEditUndoCommand.h \
+    src/domain/UBSceneContentChange.h \
     src/domain/UBWebEngineView.h \
     src/domain/UBGraphicsItemUndoCommand.h \
     src/domain/UBGraphicsTextItemUndoCommand.h \
@@ -6,6 +8,7 @@ HEADERS += src/domain/UBGraphicsScene.h \
     src/domain/UBGraphicsPixmapItem.h \
     src/domain/UBPageSizeUndoCommand.h \
     src/domain/UBGraphicsSvgItem.h \
+    src/domain/UBGraphicsShapeItem.h \
     src/domain/UBGraphicsPolygonItem.h \
     src/domain/UBItem.h \
     src/domain/UBMediaAssetItem.h \
@@ -29,6 +32,8 @@ HEADERS += src/domain/UBGraphicsScene.h \
     src/domain/UBGraphicsItemZLevelUndoCommand.h
 
 SOURCES += src/domain/UBGraphicsScene.cpp \
+    src/domain/UBGraphicsItemEditUndoCommand.cpp \
+    src/domain/UBGraphicsSceneChanges.cpp \
     src/domain/UBWebEngineView.cpp \
     src/domain/UBGraphicsItemUndoCommand.cpp \
     src/domain/UBGraphicsTextItemUndoCommand.cpp \
@@ -36,6 +41,7 @@ SOURCES += src/domain/UBGraphicsScene.cpp \
     src/domain/UBGraphicsPixmapItem.cpp \
     src/domain/UBPageSizeUndoCommand.cpp \
     src/domain/UBGraphicsSvgItem.cpp \
+    src/domain/UBGraphicsShapeItem.cpp \
     src/domain/UBGraphicsPolygonItem.cpp \
     src/domain/UBItem.cpp \
     src/domain/UBMediaAssetItem.cpp \

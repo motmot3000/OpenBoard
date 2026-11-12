@@ -35,6 +35,11 @@
 #include <QVector>
 #include <QMutex>
 #include <QDropEvent>
+#include <QUuid>
+#include <atomic>
+#include <memory>
+
+class UBDocumentProxy;
 
 #include "UBDownloadThread.h"
 
@@ -74,6 +79,8 @@ struct sDownloadFileDesc
     QPointF pos;        // For board drop only
     QSize size;         // For board drop only
     bool isBackground;  // For board drop only
+    std::weak_ptr<UBDocumentProxy> targetDocument;
+    QUuid targetPage;
 
     QPoint dropPoint;    //For widget's Drop event
     Qt::DropActions dropActions; //For widget's Drop event
@@ -118,7 +125,7 @@ signals:
 
 private:
     sDownloadFileDesc mDesc;
-    bool m_bAborting;
+    std::atomic_bool m_bAborting;
     QString mFrom;
     QString mTo;
 };

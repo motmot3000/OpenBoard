@@ -279,7 +279,7 @@ void UBGraphicsCompass::mousePressEvent(QGraphicsSceneMouseEvent *event)
             qDebug() << "drawing";
             mSpanAngleInDegrees = 0;
             mSceneArcStartPoint = mapToScene(pencilPosition());
-            scene()->initStroke();
+            scene()->initStroke(UBNativeChange::user());
             scene()->moveTo(mSceneArcStartPoint);
         }
         QGraphicsRectItem::mousePressEvent(event);

@@ -1,4 +1,7 @@
 <RCC>
+    <qresource prefix="/api">
+        <file alias="openboard-api.js">api/openboard-api.js</file>
+    </qresource>
     <qresource prefix="/">
         <file>images/OpenBoard.png</file>
         <file>images/bigOpenBoard.png</file>

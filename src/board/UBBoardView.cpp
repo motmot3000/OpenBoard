@@ -28,6 +28,7 @@
 
 
 #include "UBBoardView.h"
+#include "domain/UBSceneContentChange.h"
 
 #include <QtGlobal>
 #include <QtGui>
@@ -396,7 +397,7 @@ void UBBoardView::tabletEvent (QTabletEvent * event)
     switch (event->type ()) {
     case QEvent::TabletPress: {
         mTabletStylusIsPressed = true;
-        scene()->inputDevicePress (scenePos, pressure, event->modifiers());
+        scene()->inputDevicePress(scenePos, pressure, event->modifiers(), UBNativeChange::user());
 
         break;
     }
@@ -445,7 +446,7 @@ bool UBBoardView::itemIsLocked(QGraphicsItem *item)
     if (!item)
         return false;
 
-    return item->data(UBGraphicsItemData::ItemLocked).toBool();
+    return UBGraphicsItem::isProtected(item);
 }
 
 bool UBBoardView::itemHaveParentWithType(QGraphicsItem *item, int type)
@@ -670,7 +671,7 @@ bool UBBoardView::itemShouldBeMoved(QGraphicsItem *item)
 
     if (getMovingItem())
     {
-        if (getMovingItem()->data(UBGraphicsItemData::ItemLocked).toBool())
+        if (UBGraphicsItem::isProtected(getMovingItem()))
             return false;
 
         if (getMovingItem()->parentItem())
@@ -1122,6 +1123,10 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
         if (!mTabletStylusIsPressed)
             mMouseButtonIsPressed = true;
 
+        mContentInteraction.reset();
+        if (currentTool == UBStylusTool::Selector || currentTool == UBStylusTool::Play || currentTool == UBStylusTool::Text)
+            mContentInteraction = std::make_unique<UBSceneContentChange>(scene().get(), UBNativeChange::user());
+
         switch (currentTool) {
         case UBStylusTool::ZoomIn :
             mController->zoomIn (mapToScene (event->pos ()));
@@ -1200,7 +1205,8 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
                     connect(&mLongPressTimer, SIGNAL(timeout()), this, SLOT(longPressEvent()));
                     mLongPressTimer.start();
                 }
-                scene()->inputDevicePress(mapToScene(UBGeometryUtils::pointConstrainedInRect(event->pos(), rect())), 1., event->modifiers());
+                scene()->inputDevicePress(mapToScene(UBGeometryUtils::pointConstrainedInRect(event->pos(), rect())),
+                                          1., event->modifiers(), UBNativeChange::user());
             }
             event->accept ();
         }
@@ -1377,6 +1383,7 @@ void UBBoardView::movingItemDestroyed(QObject*)
 
 void UBBoardView::mouseReleaseEvent (QMouseEvent *event)
 {
+    auto contentInteraction = std::move(mContentInteraction);
     UBStylusTool::Enum currentTool = (UBStylusTool::Enum)UBDrawingController::drawingController ()->stylusTool ();
 
     setToolCursor (currentTool);

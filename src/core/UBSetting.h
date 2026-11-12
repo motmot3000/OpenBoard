@@ -48,6 +48,8 @@ class UBSetting : public QObject
         virtual void set(const QVariant& pValue);
         virtual QVariant get();
         virtual QVariant reset();
+        void setTemporary(QObject* owner, const QVariant& value);
+        void clearTemporary(QObject* owner);
 
         virtual QString domain() const
         {
@@ -86,6 +88,7 @@ class UBSetting : public QObject
         QString mKey;
         QString mPath;
         QVariant mDefaultValue;
+        QList<QPair<QObject*, QVariant>> mTemporaryValues;
 };
 
 

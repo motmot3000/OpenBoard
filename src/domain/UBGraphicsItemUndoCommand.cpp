@@ -32,6 +32,7 @@
 #include <QtGui>
 
 #include "UBGraphicsScene.h"
+#include "UBSceneContentChange.h"
 
 #include "core/UBApplication.h"
 
@@ -91,6 +92,8 @@ void UBGraphicsItemUndoCommand::undo()
         return;
     }
 
+    UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Undo));
+
     QSetIterator<QGraphicsItem*> itAdded(mAddedItems);
     while (itAdded.hasNext())
     {
@@ -99,26 +102,11 @@ void UBGraphicsItemUndoCommand::undo()
         UBApplication::boardController->freezeW3CWidget(item, true);
         item->setSelected(false);
 
-        QTransform t;
-        bool bApplyTransform = false;
         UBGraphicsPolygonItem *polygonItem = qgraphicsitem_cast<UBGraphicsPolygonItem*>(item);
-        if (polygonItem){
-            if (polygonItem->strokesGroup()
-                    && polygonItem->strokesGroup()->parentItem()
-                    && UBGraphicsGroupContainerItem::Type == polygonItem->strokesGroup()->parentItem()->type())
-            {
-                bApplyTransform = true;
-                t = polygonItem->sceneTransform();
-            }
-            else if (polygonItem->strokesGroup())
-                polygonItem->resetTransform();
-
+        if (polygonItem && polygonItem->strokesGroup())
             polygonItem->strokesGroup()->removeFromGroup(polygonItem);
-        }
+        UBGraphicsItem::detach(item);
         mScene->removeItem(item);
-
-        if (bApplyTransform)
-            polygonItem->setTransform(t);
 
     }
 
@@ -136,12 +124,8 @@ void UBGraphicsItemUndoCommand::undo()
             if (UBGraphicsPolygonItem::Type == item->type())
             {
                 UBGraphicsPolygonItem *polygonItem = qgraphicsitem_cast<UBGraphicsPolygonItem*>(item);
-                if (polygonItem)
-                {
-                    mScene->removeItem(polygonItem);
-                    mScene->removeItemFromDeletion(polygonItem);
+                if (polygonItem && polygonItem->strokesGroup())
                     polygonItem->strokesGroup()->addToGroup(polygonItem);
-                }
             }
 
             UBApplication::boardController->freezeW3CWidget(item, false);
@@ -194,6 +178,8 @@ void UBGraphicsItemUndoCommand::redo()
             return;
         }
 
+        UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Redo));
+
         GroupDataTableIterator curMapElement(mExcludedFromGroup);
         UBGraphicsGroupContainerItem *nextGroup = NULL;
         UBGraphicsGroupContainerItem *previousGroupItem = NULL;
@@ -212,11 +198,8 @@ void UBGraphicsItemUndoCommand::redo()
             }
             QGraphicsItem *groupedItem = mScene->itemForUuid(curMapElement.value());
             if (groupedItem) {
-                if (nextGroup->childItems().count() == 1) {
-                    nextGroup->destroy(false);
-                    break;
-                }
                 nextGroup->removeFromGroup(groupedItem);
+                if (nextGroup->childItems().isEmpty()) mScene->removeItem(nextGroup);
             }
 
             previousGroupItem = curMapElement.key();
@@ -229,31 +212,15 @@ void UBGraphicsItemUndoCommand::redo()
             QGraphicsItem* item = itRemoved.next();
             item->setSelected(false);
 
-            QTransform t;
-            bool bApplyTransform = false;
             UBGraphicsPolygonItem *polygonItem = qgraphicsitem_cast<UBGraphicsPolygonItem*>(item);
-
-            if (polygonItem){
-                if(polygonItem->strokesGroup()
-                        && polygonItem->strokesGroup()->parentItem()
-                        && UBGraphicsGroupContainerItem::Type == polygonItem->strokesGroup()->parentItem()->type())
-                {
-                    bApplyTransform = true;
-                    t = polygonItem->sceneTransform();
-                }
-                else if (polygonItem->strokesGroup())
-                    polygonItem->resetTransform();
-
+            if (polygonItem && polygonItem->strokesGroup())
                 polygonItem->strokesGroup()->removeFromGroup(polygonItem);
-            }
+            UBGraphicsItem::detach(item);
 
             if (itemLayerType::BackgroundItem == item->data(UBGraphicsItemData::itemLayerType))
                 mScene->setAsBackgroundObject(nullptr);
             else
                 mScene->removeItem(item);
-
-            if (bApplyTransform)
-                item->setTransform(t);
 
             UBApplication::boardController->freezeW3CWidget(item, true);
         }
@@ -272,12 +239,8 @@ void UBGraphicsItemUndoCommand::redo()
                     mScene->addItem(item);
 
                 UBGraphicsPolygonItem *polygonItem = qgraphicsitem_cast<UBGraphicsPolygonItem*>(item);
-                if (polygonItem)
-                {
-                    mScene->removeItem(polygonItem);
-                    mScene->removeItemFromDeletion(polygonItem);
+                if (polygonItem && polygonItem->strokesGroup())
                     polygonItem->strokesGroup()->addToGroup(polygonItem);
-                }
             }
         }
 

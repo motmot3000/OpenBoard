@@ -28,6 +28,10 @@
 
 
 #include "UBApplication.h"
+#include "UBApplicationProfile.h"
+#ifdef OPENBOARD_ENABLE_API_TEST_HOST
+#include "api/testhost/UBAPITestHost.h"
+#endif
 
 #include <QtGui>
 #include <QtXml>
@@ -96,7 +100,8 @@ bool bIsMinimized = false;
 QObject* UBApplication::staticMemoryCleaner = 0;
 
 
-UBApplication::UBApplication(const QString &id, int &argc, char **argv) : SingleApplication(argc, argv, true)
+UBApplication::UBApplication(const QString &id, int &argc, char **argv, const QString& instanceData)
+    : SingleApplication(argc, argv, true, SingleApplication::Mode::User, 1000, instanceData)
   , mPreferencesController(NULL)
   , mApplicationTranslator(NULL)
   , mQtGuiTranslator(NULL)
@@ -426,7 +431,28 @@ int UBApplication::exec(const QString& pFileToImport)
 
     onScreenCountChanged(displayManager->numScreens());
     connect(displayManager, SIGNAL(availableScreenCountChanged(int)), this, SLOT(onScreenCountChanged(int)));
-    return QApplication::exec();
+
+#ifdef OPENBOARD_ENABLE_API_TEST_HOST
+    std::unique_ptr<UBAPITestHost> apiHost;
+    int apiTestResult = EXIT_FAILURE;
+    const bool apiTestRequested = arguments().contains("--api-test") || arguments().contains("--api-test-smoke");
+    if (UBApplicationProfile::current() && apiTestRequested)
+    {
+        apiHost = std::make_unique<UBAPITestHost>(arguments().contains("--api-test-smoke"));
+        connect(apiHost.get(), &UBAPITestHost::finished, this, [this, &apiTestResult](int result)
+        {
+            apiTestResult = result;
+            closing();
+            QCoreApplication::exit(result);
+        });
+        apiHost->show();
+    }
+#endif
+    const int result = QApplication::exec();
+#ifdef OPENBOARD_ENABLE_API_TEST_HOST
+    if (apiHost && arguments().contains("--api-test-smoke")) return apiTestResult;
+#endif
+    return result;
 }
 
 void UBApplication::onScreenCountChanged(int newCount)
@@ -817,4 +843,3 @@ bool UBApplication::isFromWeb(QString url)
 
     return res;
 }
-

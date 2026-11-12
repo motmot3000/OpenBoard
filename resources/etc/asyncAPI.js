@@ -1,29 +1,39 @@
-var ch = new QWebChannel(qt.webChannelTransport, function (channel) {
-    // expose channel
-    window.channel = channel.objects;
+try {
+    var ch = new QWebChannel(qt.webChannelTransport, function (channel) {
+        // Preserve the historical channel and widget globals.
+        window.channel = channel.objects;
 
-    // expose widget
-    if (channel.objects.widget) {
-        window.widget = channel.objects.widget;
-    }
+        if (channel.objects.widget) {
+            window.widget = channel.objects.widget;
+        }
 
-    // expose sankore
-    if (channel.objects.sankore) {
-        window.sankore = channel.objects.sankore;
-        window.sankore.async = new Object;
-        window.sankore.async.preference = function (key, def){
-            return new Promise((resolve,reject) => {
-                window.sankore.preference(key,def,function(result){
-                    resolve(result);
+        if (channel.objects.sankore) {
+            window.sankore = channel.objects.sankore;
+            window.sankore.async = {};
+            window.sankore.async.preference = function (key, def) {
+                return new Promise(function (resolve) {
+                    window.sankore.preference(key, def, resolve);
                 });
-            });
-        };
-        window.sankore.async.preferenceKeys = function (){
-            return new Promise((resolve,reject) => {
-                window.sankore.preferenceKeys(function(result){
-                    resolve(result);
+            };
+            window.sankore.async.preferenceKeys = function () {
+                return new Promise(function (resolve) {
+                    window.sankore.preferenceKeys(resolve);
                 });
-            });
-        };
+            };
+        }
+
+        if (window.__openboardIntegration) {
+            try {
+                window.__openboardIntegration.connect(channel.objects.openboardBridge);
+            } catch (error) {
+                window.__openboardIntegration.fail();
+            }
+        }
+    });
+} catch (error) {
+    if (window.__openboardIntegration) {
+        window.__openboardIntegration.fail();
+    } else {
+        throw error;
     }
-});
+}

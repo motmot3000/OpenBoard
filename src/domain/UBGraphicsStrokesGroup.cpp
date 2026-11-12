@@ -137,16 +137,8 @@ void UBGraphicsStrokesGroup::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 
 UBItem* UBGraphicsStrokesGroup::deepCopy() const
 {
-    QTransform groupTransform = transform();
-    QPointF groupPos = pos();
-
     UBGraphicsStrokesGroup* copy = new UBGraphicsStrokesGroup();
-    copyItemParameters(copy);
-    copy->resetTransform();
-    copy->setPos(0,0);
-
-    const_cast<UBGraphicsStrokesGroup*>(this)->resetTransform();
-    const_cast<UBGraphicsStrokesGroup*>(this)->setPos(0,0);
+    copy->setUuid(uuid());
 
     QList<QGraphicsItem*> chl = childItems();
     QHash<UBGraphicsStroke*, UBGraphicsStroke*> groupClone;
@@ -157,7 +149,8 @@ UBItem* UBGraphicsStrokesGroup::deepCopy() const
 
         if (polygon)
         {
-            UBGraphicsPolygonItem* polygonCopy = dynamic_cast<UBGraphicsPolygonItem*>(polygon->deepCopy());
+            UBGraphicsPolygonItem* polygonCopy = dynamic_cast<UBGraphicsPolygonItem*>(
+                UBItem::clone(polygon, UBItem::ClonePurpose::Snapshot));
 
             if (polygonCopy)
             {
@@ -182,10 +175,7 @@ UBItem* UBGraphicsStrokesGroup::deepCopy() const
         }
     }
 
-    const_cast<UBGraphicsStrokesGroup*>(this)->setTransform(groupTransform);
-    const_cast<UBGraphicsStrokesGroup*>(this)->setPos(groupPos);
-    copy->setTransform(groupTransform);
-    copy->setPos(groupPos);
+    copyItemParameters(copy);
 
     return copy;
 }

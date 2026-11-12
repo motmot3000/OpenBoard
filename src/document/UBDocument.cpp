@@ -27,12 +27,16 @@
 #include "core/UBApplication.h"
 #include "core/UBPersistenceManager.h"
 #include "document/UBDocumentController.h"
+#include "document/UBDocumentPageCopy.h"
+#include "document/UBDocumentPageRemoval.h"
 #include "document/UBDocumentToc.h"
 #include "domain/UBMediaAssetItem.h"
 #include "frameworks/UBBackgroundLoader.h"
 #include "gui/UBMainWindow.h"
 #include "gui/UBThumbnail.h"
 #include "gui/UBThumbnailScene.h"
+
+#include <QScopedValueRollback>
 
 QList<std::weak_ptr<UBDocument>> UBDocument::sDocuments;
 
@@ -58,8 +62,8 @@ UBDocument::~UBDocument()
             delete mSceneHeaderLoader;
         }
 
-        mToc->save();
-        deleteUnreferencedAssets();
+        if (mToc && !mPageRecoveryFailed && mToc->save())
+            deleteUnreferencedAssets();
     }
     else if (mSceneHeaderLoader)
     {
@@ -73,91 +77,6 @@ std::shared_ptr<UBDocumentProxy> UBDocument::proxy() const
     return mProxy;
 }
 
-bool UBDocument::deletePages(QList<int> indexes, bool approve)
-{
-    if (indexes.isEmpty())
-    {
-        return true;
-    }
-
-    if (approve)
-    {
-        bool accepted{false};
-
-        if (indexes.size() > 1)
-        {
-            accepted = UBApplication::mainWindow->yesNoQuestion(
-                UBDocumentController::tr("Moving %1 pages of the document \"%2\" to trash")
-                    .arg(QString::number(indexes.size()), mProxy->name()),
-                UBDocumentController::tr("You are about to move %1 pages of the document \"%2\" to trash. Are you sure ?")
-                    .arg(QString::number(indexes.size()), mProxy->name()),
-                QPixmap(":/images/trash-document-page.png"));
-        }
-        else
-        {
-            accepted = UBApplication::mainWindow->yesNoQuestion(
-                UBDocumentController::tr("Remove page %1").arg(indexes.at(0) + 1),
-                UBDocumentController::tr("You are about to remove page %1 of the document \"%2\". Are you sure ?")
-                    .arg(indexes.at(0) + 1)
-                    .arg(mProxy->name()),
-                QPixmap(":/images/trash-document-page.png"));
-        }
-
-        if (!accepted)
-        {
-            return false;
-        }
-    }
-
-    // sort list, remove duplicates
-    std::sort(indexes.begin(), indexes.end());
-    indexes.erase(std::unique(indexes.begin(), indexes.end()), indexes.end());
-
-    // check bounds
-    if (indexes.first() < 0 || indexes.last() >= pageCount())
-    {
-        return false;
-    }
-
-    // decline attempt to remove all pages
-    if (indexes.count() == pageCount())
-    {
-        // deleting all pages is blocked in the UI. Just log if it happens anyway
-        qWarning() << "UBDocument::deletePages: declined attempt to remove all pages of a document";
-        return false;
-    }
-
-    // copy to-be-deleted pages to trash document
-    QString sourceName = mProxy->metaData(UBSettings::documentName).toString();
-    auto trashDocProxy = UBPersistenceManager::persistenceManager()->createDocument(UBSettings::trashedDocumentGroupNamePrefix, sourceName, false);
-    auto trashDocument = UBDocument::getDocument(trashDocProxy);
-    int trashIndex = 0;
-    QList<int> pageIds;
-
-    for (auto index : indexes)
-    {
-        copyPage(index, trashDocument, trashIndex++);
-        pageIds << mToc->pageId(index);
-    }
-
-    // delete the scenes
-    UBPersistenceManager::persistenceManager()->deleteDocumentScenes(mProxy, pageIds);
-    assureHeaderLoaderFinished();
-
-    for (int i = indexes.size() - 1; i >= 0; --i)
-    {
-        const auto index{indexes.at(i)};
-        mToc->remove(index);
-        thumbnailScene()->deleteThumbnail(index, false);
-        emit UBPersistenceManager::persistenceManager()->documentSceneDeleted(this, index);
-    }
-
-    thumbnailScene()->renumberThumbnails(indexes.first());
-    thumbnailScene()->arrangeThumbnails(indexes.first());
-    mToc->save();
-    return true;
-}
-
 bool UBDocument::duplicatePage(int index)
 {
     if (copyPage(index, this, index + 1))
@@ -169,51 +88,89 @@ bool UBDocument::duplicatePage(int index)
     return false;
 }
 
-bool UBDocument::movePage(int fromIndex, int toIndex)
+bool UBDocument::movePage(int fromIndex, int toIndex, const UBPageMutationOptions& options)
 {
-    if (mToc->isValidIndex(fromIndex) && mToc->isValidIndex(toIndex))
-    {
-        auto scene = getScene(fromIndex);
-
-        if (scene && scene->isModified())
-        {
-            persistPage(scene, fromIndex);
-        }
-
-        assureHeaderLoaderFinished();
-        thumbnailScene()->moveThumbnail(fromIndex, toIndex);
-        mToc->move(fromIndex, toIndex);
-        mToc->save();
-        emit UBPersistenceManager::persistenceManager()->documentSceneMoved(this, fromIndex, toIndex);
+    if (mPageMutationInProgress || mPageRecoveryFailed || !options.accepts(mToc->revision()))
+        return false;
+    QScopedValueRollback<bool> mutation(mPageMutationInProgress, true);
+    const QUuid revision = mToc->revision();
+    assureHeaderLoaderFinished();
+    if (revision != mToc->revision() || !options.accepts(mToc->revision()) ||
+        !mToc->isValidIndex(fromIndex) || !mToc->isValidIndex(toIndex))
+        return false;
+    if (fromIndex == toIndex)
         return true;
+
+    const UBDocumentToc checkpoint(*mToc, mProxy->persistencePath());
+    mToc->move(fromIndex, toIndex);
+    if (!mToc->save())
+    {
+        mToc->restoreCheckpoint(checkpoint);
+        return false;
     }
 
-    return false;
+    thumbnailScene()->moveThumbnail(fromIndex, toIndex);
+    emit UBPersistenceManager::persistenceManager()->documentSceneMoved(this, fromIndex, toIndex);
+    emit UBPersistenceManager::persistenceManager()->documentPagesChanged(
+        this, QStringLiteral("move"), {mToc->uuid(toIndex).toString(QUuid::WithoutBraces)}, options.change);
+    return true;
 }
 
-bool UBDocument::copyPage(int fromIndex, std::shared_ptr<UBDocument> to, int toIndex)
+bool UBDocument::copyPage(int fromIndex, std::shared_ptr<UBDocument> to, int toIndex,
+                           const UBPageMutationOptions& options, QHash<QUuid, QUuid>* objectIds)
 {
-    return copyPage(fromIndex, to.get(), toIndex);
+    return copyPage(fromIndex, to.get(), toIndex, options, objectIds);
 }
 
-std::shared_ptr<UBGraphicsScene> UBDocument::createPage(int index, bool saveToc, bool cached, bool useUndoRedoStack, bool createThumbnail)
+std::shared_ptr<UBGraphicsScene> UBDocument::createPage(int index, bool saveToc, bool cached, bool useUndoRedoStack,
+                                                     bool createThumbnail, const UBPageMutationOptions& options)
 {
-    // create a new TOC entry for the page
+    if (mPageMutationInProgress || mPageRecoveryFailed || !options.accepts(mToc->revision()))
+        return {};
+    QScopedValueRollback<bool> mutation(mPageMutationInProgress, true);
+    const QUuid revision = mToc->revision();
     assureHeaderLoaderFinished();
+    if (revision != mToc->revision() || !options.accepts(mToc->revision()))
+        return {};
+    const UBDocumentToc checkpoint(*mToc, mProxy->persistencePath());
     auto pageId = mToc->insert(index);
 
     if (pageId < 0)
+        return {};
+
+    auto* persistence = UBPersistenceManager::persistenceManager();
+    QString filename = mProxy->persistencePath() + persistence->sceneFilenameForId(pageId);
+    // Legacy documents may contain files outside their TOC. Never overwrite them.
+    while (QFileInfo::exists(filename))
     {
-        return nullptr;
+        pageId = mToc->nextAvailablePageId();
+        if (pageId < 0)
+        {
+            mToc->restoreCheckpoint(checkpoint);
+            return {};
+        }
+        mToc->setPageId(index, pageId);
+        filename = mProxy->persistencePath() + persistence->sceneFilenameForId(pageId);
     }
 
-    auto scene = UBPersistenceManager::persistenceManager()->createDocumentSceneAt(mProxy, pageId, cached, useUndoRedoStack);
+    auto scene = persistence->createDocumentSceneAt(mProxy, pageId, false, useUndoRedoStack);
     mToc->setUuid(index, scene->uuid());
     mToc->setAssets(index, {});
 
     if (saveToc)
     {
-        mToc->save();
+        if (!persistence->persistDocumentSceneImmediately(mProxy, scene, pageId, cached) || !mToc->save())
+        {
+            persistence->forgetDocumentScene(mProxy, pageId);
+            const bool removed = !QFileInfo::exists(filename) || QFile::remove(filename);
+            mToc->restoreCheckpoint(checkpoint);
+            if (!removed)
+            {
+                qWarning() << "Could not remove an uncommitted page:" << filename;
+                mToc->reservePageId(pageId);
+            }
+            return {};
+        }
     }
 
     thumbnailScene()->insertThumbnail(index, false);
@@ -223,6 +180,9 @@ std::shared_ptr<UBGraphicsScene> UBDocument::createPage(int index, bool saveToc,
         mThumbnailScene->ensureThumbnail(index, scene.get());
     }
 
+    if (saveToc)
+        emit persistence->documentPagesChanged(
+            this, QStringLiteral("insert"), {scene->uuid().toString(QUuid::WithoutBraces)}, options.change);
     return scene;
 }
 
@@ -260,6 +220,8 @@ void UBDocument::persistPage(std::shared_ptr<UBGraphicsScene> scene, int index, 
 
 std::shared_ptr<UBGraphicsScene> UBDocument::loadScene(int index, bool cacheNeighboringScenes)
 {
+    if (mPageRecoveryFailed || !mToc->isValidIndex(index))
+        return {};
     if (cacheNeighboringScenes)
     {
         auto persistenceManager = UBPersistenceManager::persistenceManager();
@@ -328,6 +290,25 @@ UBDocumentToc* UBDocument::toc()
     {
         mToc = new UBDocumentToc{mProxy->persistencePath()};
         const auto tocPresent = mToc->load();
+
+        std::optional<QSet<QString>> referencedFiles;
+        if (tocPresent)
+        {
+            referencedFiles.emplace();
+            for (int index = 0; index < mToc->pageCount(); ++index)
+            {
+                const int id = mToc->pageId(index);
+                referencedFiles->insert(QFileInfo(UBPersistenceManager::sceneFilenameForId(id)).fileName());
+                referencedFiles->insert(QFileInfo(UBPersistenceManager::thumbnailFilenameForId(id)).fileName());
+            }
+        }
+        QString recoveryError;
+        if (!UBDocumentPageRemoval::recover(mProxy->persistencePath(), referencedFiles, &recoveryError))
+        {
+            mPageRecoveryFailed = true;
+            qCritical() << "Document page recovery failed:" << recoveryError;
+            return mToc;
+        }
 
         if (!tocPresent ||
                 QVersionNumber::fromString(mProxy->metaData(UBSettings::documentVersion).toString()) <
@@ -442,7 +423,7 @@ void UBDocument::sceneLoaded(UBGraphicsScene* scene, std::shared_ptr<void> handl
         }
 
         // generate and load thumbnail from scene if not already existing and loaded
-        mThumbnailScene->ensureThumbnail(index, scene);
+        if (mThumbnailScene) mThumbnailScene->ensureThumbnail(index, scene);
     }
 
     // prepare next scene
@@ -661,9 +642,11 @@ void UBDocument::scan(bool tocPresent)
         mSceneHeaderLoader = new UBBackgroundLoader{UBBackgroundLoader::ByteArray};
         mSceneHeaderLoader->setKeepAlive(shared_from_this());
 
-        QObject::connect(mSceneHeaderLoader, &UBBackgroundLoader::resultAvailable, mSceneHeaderLoader, [this](int index, const QVariant& data){
+        QObject::connect(mSceneHeaderLoader, &UBBackgroundLoader::resultAvailable, mSceneHeaderLoader, [this](int pageId, const QVariant& data){
             const auto uuid = UBSvgSubsetAdaptor::sceneUuid(data.toByteArray());
-            mToc->setUuid(index, uuid);
+            const int index = mToc->findPageId(pageId);
+            if (index >= 0)
+                mToc->setUuid(index, uuid);
             mSceneHeaderLoader->resultProcessed();
         });
 
@@ -691,28 +674,78 @@ void UBDocument::scan(bool tocPresent)
     QApplication::restoreOverrideCursor();
 }
 
-bool UBDocument::copyPage(int fromIndex, UBDocument* to, int toIndex)
+bool UBDocument::copyPage(int fromIndex, UBDocument* to, int toIndex,
+                           const UBPageMutationOptions& options, QHash<QUuid, QUuid>* objectIds)
 {
-    if (mToc->isValidIndex(fromIndex) && to->mToc->isValidIndex(toIndex))
+    if (!to || mPageMutationInProgress || to->mPageMutationInProgress || mPageRecoveryFailed || to->mPageRecoveryFailed ||
+        !options.accepts(to->mToc->revision()))
+        return false;
+    QScopedValueRollback<bool> sourceMutation(mPageMutationInProgress, true);
+    QScopedValueRollback<bool> targetMutation(to->mPageMutationInProgress, true);
+    const auto sourceRevision = mToc->revision();
+    const auto targetRevision = to->mToc->revision();
+    assureHeaderLoaderFinished();
+    to->assureHeaderLoaderFinished();
+    if (sourceRevision != mToc->revision() || targetRevision != to->mToc->revision() ||
+        !options.accepts(to->mToc->revision()) || !mToc->isValidIndex(fromIndex) ||
+        toIndex < 0 || toIndex > to->pageCount())
+        return false;
+
+    // Capture the source before inserting into the same document's page order.
+    const int sourcePageId = mToc->pageId(fromIndex);
+    const UBDocumentPageCopy::Files sourceFiles{sceneFile(fromIndex), thumbnailFile(fromIndex)};
+    const auto sourceScene = loadScene(fromIndex, false);
+    if (!sourceScene || sourceRevision != mToc->revision() || targetRevision != to->mToc->revision() ||
+        !options.accepts(to->mToc->revision()))
+        return false;
+    auto persistence = UBPersistenceManager::persistenceManager();
+    if (!persistence->persistDocumentSceneImmediately(mProxy, sourceScene, sourcePageId))
+        return false;
+    if (sourceRevision != mToc->revision() || targetRevision != to->mToc->revision() ||
+        !options.accepts(to->mToc->revision()))
+        return false;
+    const auto dependencies = sourceScene->relativeDependencies();
+
+    const UBDocumentToc checkpoint(*to->mToc, to->mProxy->persistencePath());
+    int pageId = to->mToc->insert(toIndex);
+    if (pageId < 0)
+        return false;
+    while (QFileInfo::exists(to->sceneFile(toIndex)))
     {
-        const auto dependencies = pageRelativeDependencies(fromIndex);
-
-        // copy scene
-        to->assureHeaderLoaderFinished();
-        const auto pageId = to->mToc->insert(toIndex);
-        const auto uuid = UBPersistenceManager::persistenceManager()->copyDocumentScene(mProxy, mToc->pageId(fromIndex), to->proxy(), pageId, dependencies);
-
-        // update target TOC
-        to->mToc->setUuid(toIndex, uuid);
-        to->mToc->setAssets(toIndex, dependencies);
-        to->mToc->save();
-
-        // add thumbnail
-        to->thumbnailScene()->insertThumbnail(toIndex);
-        return true;
+        pageId = to->mToc->nextAvailablePageId();
+        if (pageId < 0)
+        {
+            to->mToc->restoreCheckpoint(checkpoint);
+            return false;
+        }
+        to->mToc->setPageId(toIndex, pageId);
     }
-
-    return false;
+    const UBDocumentPageCopy::Files targetFiles{to->sceneFile(toIndex), to->thumbnailFile(toIndex)};
+    QString error;
+    auto copy = UBDocumentPageCopy::prepare(sourceFiles, targetFiles, dependencies,
+                                           UBSettings::uniboardDocumentNamespaceUri, &error);
+    if (copy)
+    {
+        to->mToc->setUuid(toIndex, copy->pageUuid());
+        to->mToc->setAssets(toIndex, copy->assets());
+    }
+    if (!copy || !to->mToc->save())
+    {
+        copy.reset();
+        to->mToc->restoreCheckpoint(checkpoint);
+        if (QFileInfo::exists(targetFiles.scene))
+            to->mToc->reservePageId(pageId);
+        if (!error.isEmpty())
+            qWarning() << "Cannot copy a document page:" << error;
+        return false;
+    }
+    copy->commit();
+    if (objectIds)
+        *objectIds = copy->objectIds();
+    to->thumbnailScene()->insertThumbnail(toIndex);
+    emit persistence->documentPagesChanged(
+        to, QStringLiteral("copy"), {copy->pageUuid().toString(QUuid::WithoutBraces)}, options.change);
+    return true;
 }
 
 void UBDocument::deleteUnreferencedAssets()

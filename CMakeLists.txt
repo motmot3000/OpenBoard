@@ -108,6 +108,12 @@ endif()
 
 add_executable(${PROJECT_NAME})
 
+option(OPENBOARD_ENABLE_API_TEST_HOST "Build the isolated native API development host" OFF)
+option(OPENBOARD_BUILD_TESTS "Build OpenBoard API tests" OFF)
+if(OPENBOARD_ENABLE_API_TEST_HOST)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE OPENBOARD_ENABLE_API_TEST_HOST)
+endif()
+
 # manage dependencies
 include(cmake/DependencyQt.cmake)
 include(cmake/DependencyOpenSSL.cmake)
@@ -142,6 +148,11 @@ add_subdirectory(src/tools)
 add_subdirectory(src/web)
 add_subdirectory(resources/forms)
 
+if(OPENBOARD_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
 # statically link singleapplication
 target_link_libraries(${PROJECT_NAME}
     SingleApplication::SingleApplication
@@ -151,6 +162,10 @@ target_link_libraries(${PROJECT_NAME}
 # ==========================================================================
 # Resources
 # ==========================================================================
+
+if(OPENBOARD_ENABLE_API_TEST_HOST)
+    list(APPEND OPENBOARD_QRC_FILE ${PROJECT_SOURCE_DIR}/resources/api/test-host.qrc)
+endif()
 
 if(Qt5_VERSION AND Qt5_VERSION VERSION_LESS "5.15")
     qt5_add_resources(OPENBOARD_RESOURCES ${OPENBOARD_QRC_FILE})

@@ -179,7 +179,7 @@ std::shared_ptr<UBDocument> UBDocumentManager::importFile(const QFile& pFile, co
                 UBDocumentBasedImportAdaptor* importAdaptor = (UBDocumentBasedImportAdaptor*)adaptor;
 
                 document = importAdaptor->importFile(pFile, pGroup);
-                doc = UBDocument::getDocument(document);
+                if (document) doc = UBDocument::getDocument(document);
             }
             else
             {
@@ -201,9 +201,12 @@ std::shared_ptr<UBDocument> UBDocumentManager::importFile(const QFile& pFile, co
                     // create the thumbnail scene before any pages are created
                     doc->thumbnailScene(false);
 
-                    importPages(pFile, doc, importAdaptor);
-
-                    UBApplication::showMessage(tr("Import successful."));
+                    if (importPages(pFile, doc, importAdaptor) > 0) {
+                        UBApplication::showMessage(tr("Import successful."));
+                    } else {
+                        UBPersistenceManager::persistenceManager()->deleteDocument(document);
+                        doc.reset();
+                    }
                 }
             }
 
@@ -249,10 +252,10 @@ int UBDocumentManager::addFilesToDocument(std::shared_ptr<UBDocumentProxy> docum
                 else
                 {
                     UBPageBasedImportAdaptor* importAdaptor = (UBPageBasedImportAdaptor*)adaptor;
-                    importPages(file, doc, importAdaptor);
-
-                    UBApplication::showMessage(tr("Import of file %1 successful.").arg(file.fileName()));
-                    nImportedDocuments++;
+                    if (importPages(file, doc, importAdaptor) > 0) {
+                        UBApplication::showMessage(tr("Import of file %1 successful.").arg(file.fileName()));
+                        nImportedDocuments++;
+                    }
                     break;
                 }
             }
@@ -331,17 +334,33 @@ int UBDocumentManager::importPages(const QFile& file, std::shared_ptr<UBDocument
 
     // NOTE when folderToCopy returns empty string, uuid parameter is not used for import
     QList<UBGraphicsItem*> pages = importAdaptor->import(uuid, filepath);
+    if (pages.isEmpty()) return 0;
     const int startIndex = doc->pageCount();
     int pageIndex = startIndex;
+    bool saved = true;
 
     UBApplication::showMessage(tr("Creating %1 pages. Please wait...").arg(pages.size()), true);
 
     for (UBGraphicsItem* page : pages)
     {
         std::shared_ptr<UBGraphicsScene> scene = doc->createPage(pageIndex, false, false, true, false);
+        if (!scene)
+        {
+            // Imported items which have not entered a scene are still owned here.
+            for (int index = pageIndex - startIndex; index < pages.size(); ++index)
+                delete dynamic_cast<QGraphicsItem*>(pages.at(index));
+            UBApplication::showMessage(tr("Could not create all imported pages."));
+            saved = false;
+            break;
+        }
         importAdaptor->placeImportedItemToScene(scene, page);
-        doc->persistPage(scene, pageIndex, false, false, false, false);
+        saved = UBPersistenceManager::persistenceManager()->persistDocumentSceneImmediately(document, scene, doc->toc()->pageId(pageIndex), false);
         pageIndex++;
+        if (!saved) {
+            for (int index = pageIndex - startIndex; index < pages.size(); ++index)
+                delete dynamic_cast<QGraphicsItem*>(pages.at(index));
+            break;
+        }
     }
 
     UBPersistenceManager::persistenceManager()->persistDocumentMetadata(document);
@@ -352,7 +371,16 @@ int UBDocumentManager::importPages(const QFile& file, std::shared_ptr<UBDocument
         doc->toc()->unsetAssets(index);
     }
 
-    doc->toc()->save();
+    saved = doc->toc()->save() && saved;
+    if (!saved) {
+        // A new document is removed by the caller; preserve existing documents on failure.
+        if (startIndex > 0) {
+            QList<int> added;
+            for (int index = startIndex; index < doc->pageCount(); ++index) added.append(index);
+            if (!added.isEmpty()) doc->deletePages(added, false);
+        }
+        return 0;
+    }
     doc->scanAssets();
 
     return pageIndex - startIndex;

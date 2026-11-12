@@ -25,7 +25,9 @@
  */
 
 
-#include "UBWidgetMessageAPI.h"
+#include "api/widget/UBWidgetMessageAPI.h"
+#include <QJsonArray>
+#include <QJsonDocument>
 
 #include "core/UBApplication.h"
 
@@ -57,12 +59,9 @@ void UBWidgetMessageAPI::onNewMessage(const QString& pTopicName, const QString& 
         if (mGraphicsWidgetItem)
         {
 
-            QString js;
-            js += "if(widget && widget.messages && widget.messages.onmessage)";
-            js += "{widget.messages.onmessage('";
-            js += pMessage + "', '" + pTopicName + "')}";
-
-            mGraphicsWidgetItem->runScript(js);
+            const auto arguments = QJsonDocument(QJsonArray{pMessage, pTopicName}).toJson(QJsonDocument::Compact);
+            mGraphicsWidgetItem->runScript("if (window.sankore && sankore.messages && typeof sankore.messages.onmessage === 'function') "
+                                          "sankore.messages.onmessage.apply(sankore.messages, " + QString::fromUtf8(arguments) + ");");
 
         }
     }

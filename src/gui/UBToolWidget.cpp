@@ -34,8 +34,8 @@
 #include <QWebEngineSettings>
 
 #include "UBToolWidget.h"
-#include "api/UBWidgetUniboardAPI.h"
-#include "api/UBW3CWidgetAPI.h"
+#include "api/widget/UBWidgetUniboardAPI.h"
+#include "api/widget/UBW3CWidgetAPI.h"
 #include "board/UBBoardController.h"
 #include "board/UBDrawingController.h"
 #include "core/UBApplication.h"

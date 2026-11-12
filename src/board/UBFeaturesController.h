@@ -169,6 +169,13 @@ public:
     virtual ~UBFeaturesController();
 
     QList <UBFeature>* getFeatures() const {return featuresList;}
+    bool isReady() const { return mReady; }
+    static QString resourceId(const QUrl& url);
+    UBFeature importResource(const QUrl& source, const QByteArray& data, const QString& name,
+                             const QString& categoryId, const QString& temporaryDirectory = {});
+    void forgetResource(const QUrl& url);
+    bool setFavorite(const QUrl& url, bool favorite, QObject* temporaryOwner = nullptr);
+    void clearTemporaryFavorites(QObject* owner);
 
     const QString& getRootPath()const {return rootPath;}
     void scanFS();
@@ -265,7 +272,8 @@ private:
     static QImage createThumbnail(const QString &path);
     //void addImageToCurrentPage( const QString &path );
     void loadFavoriteList();
-    void saveFavoriteList();
+    bool saveFavoriteList();
+    void refreshFavorite(const QUrl& url, const QString& name = {});
     QString uniqNameForFeature(const UBFeature &feature, const QString &pName = "Imported", const QString &pExtention = "") const;
     QString adjustName(const QString &str);
 
@@ -304,6 +312,8 @@ private:
 
     QSet<QUrl> *favoriteSet;
     QSet<QUrl> recentlyOpenDocuments;
+    QHash<QUrl, QList<QPair<QObject*, bool>>> mTemporaryFavorites;
+    bool mReady = false;
 
 public:
     UBFeature trashElement;

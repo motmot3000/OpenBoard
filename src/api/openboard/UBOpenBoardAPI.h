@@ -1,0 +1,139 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard.
+ *
+ * OpenBoard is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, version 3 of the License,
+ * with a specific linking exception for the OpenSSL project's
+ * "OpenSSL" library (or with modified versions of it that use the
+ * same license as the "OpenSSL" library).
+ *
+ * OpenBoard is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with OpenBoard. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#pragma once
+
+#include "api/core/UBAPIRequestDispatcher.h"
+#include "core/UBNativeChange.h"
+
+#include <QHash>
+#include <QUuid>
+
+#include <memory>
+
+class UBAPIWorkScope;
+class UBDocument;
+class UBGraphicsScene;
+class UBAPIObjectObserver;
+class QGraphicsItem;
+class UBFeaturesController;
+class UBGraphicsWidgetItem;
+
+/**
+ * Native OpenBoard API exposed to a single trusted JavaScript page through QWebChannel.
+ *
+ * The API owns no document by itself: every document, folder, page and export
+ * destination it can touch belongs to the UBAPIWorkScope granted by the native
+ * host. Closing the dispatcher invalidates the scope, which revokes every pending
+ * guard and runs the registered cleanup callbacks (temporary settings, session
+ * library resources, owned cameras).
+ *
+ * Commands are registered in groups implemented by the sibling UBOpenBoard*API.cpp
+ * files. Events are published through eventPublished() with monotonic sequence
+ * numbers, an origin (user, api, system) and a history cause (direct, undo, redo,
+ * load, reset).
+ */
+class UBOpenBoardAPI final : public UBAPIRequestDispatcher
+{
+    Q_OBJECT
+
+public:
+    explicit UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent = nullptr);
+    ~UBOpenBoardAPI() override;
+
+    // Native owners only: allow explicit export destinations for programmatic callers.
+    // File dialogs selected by the user are natively approved without this call.
+    void authorizeDestination(const QString& directory);
+
+signals:
+    void eventPublished(const QJsonObject& event);
+
+private:
+    // Capability and state reads.
+    QJsonObject capabilities() const;
+    QJsonObject state() const;
+    QJsonObject context() const;
+    QJsonObject settings() const;
+    QJsonObject viewState() const;
+    QJsonObject panelState() const;
+    QJsonObject backgroundState() const;
+    QJsonObject toolCapabilities() const;
+    QJsonObject actionCapabilities() const;
+    QJsonArray workFolders() const;
+    // Command groups, one registration function per sibling implementation file.
+    void registerPageCommands();
+    void registerObjectCommands();
+    void registerObjectEdits();
+    bool editStroke(const QString& command, const QString& requestId, const QJsonObject& parameters,
+                    const std::shared_ptr<UBGraphicsScene>& scene);
+    void registerResourceCommands();
+    void registerUICommands();
+    void registerActionCommands();
+    void registerDocumentActions();
+    void registerLibraryActions();
+    void registerIntegrationActions();
+    void registerAction(const QString& name, QJsonObject schema, Handler handler,
+                        QJsonObject result = {}, std::function<QJsonObject()> availability = {});
+    // Shared command helpers.
+    void addResource(const QString& requestId, const QJsonObject& parameters, bool camera = false);
+    void insertNativeTool(const QString& requestId, const QJsonObject& parameters, const QUrl& url,
+                          const QJsonObject& geometry, bool sized);
+    void importLibraryResource(const QString& requestId, const QUrl& source, const QByteArray& bytes,
+                               const QString& name, const QString& categoryId, const QString& persistence);
+    void selectFile(const QString& requestId, bool save, const QString& filter,
+                    const std::function<void(const QString&)>& complete);
+    UBFeaturesController* library() const;
+    QUrl resourceUrl(const QString& resourceId) const;
+    void fetchResource(const QString& requestId, const QUrl& url,
+                       const std::function<void(const QUrl&, const QByteArray&)>& complete);
+    // Identity resolution; each helper reports the request failure before returning empty.
+    std::shared_ptr<UBDocument> requireDocument(const QString& requestId, const QString& documentId);
+    std::shared_ptr<UBGraphicsScene> requireScene(const QString& requestId, const QString& documentId, const QString& pageId,
+                                                bool writable = false);
+    QGraphicsItem* requireObject(const QString& requestId, const std::shared_ptr<UBGraphicsScene>& scene,
+                                const QString& objectId);
+    UBAPIObjectObserver* observeScene(const std::shared_ptr<UBGraphicsScene>& scene);
+    void navigateToPage(const QString& requestId, const std::shared_ptr<UBDocument>& document, const QUuid& pageId);
+    // Event publication.
+    void publish(const QString& type, const QJsonObject& data, const UBNativeChange& change = {},
+                 const QJsonObject& target = {});
+    void publishContextChanged(const UBNativeChange& change);
+    static QString toolName(int tool);
+    static QString modeName();
+
+    quint64 mSequence = 0;              ///< Last published state/event sequence number.
+    std::shared_ptr<UBAPIWorkScope> mScope;  ///< Granted native work context; never null.
+    QHash<UBGraphicsScene*, UBAPIObjectObserver*> mObjectObservers;
+    struct Action
+    {
+        QJsonObject schema;
+        QJsonObject result;
+        std::function<QJsonObject()> availability;
+        Handler handler;
+    };
+    QMap<QString, Action> mActions;               ///< Actions callable through triggerAction.
+    QHash<QString, QJsonObject> mActionRequests;  ///< Request id -> publication target, per running action.
+    QHash<QUuid, QPointer<UBGraphicsWidgetItem>> mCameras;  ///< Camera widgets owned by this connection.
+    QJsonObject mPreviousContext;                 ///< Last published context, for contextChanged diffs.
+    QString mRecordingFile;                       ///< Recording owned by this connection; empty when none.
+    QString mRecordingStopRequest;                ///< Pending recording.stop request id.
+    bool mApiRecordingStart = false;              ///< Suppresses the event of an API-initiated recording start.
+};

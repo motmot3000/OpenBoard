@@ -28,6 +28,7 @@
 
 
 #include "UBFileSystemUtils.h"
+#include "core/UBApplicationProfile.h"
 
 #include <QtGui>
 
@@ -140,13 +141,17 @@ bool UBFileSystemUtils::deleteFile(const QString &path)
 
 QString UBFileSystemUtils::defaultTempDirPath()
 {
+    if (const auto* profile = UBApplicationProfile::current())
+        return profile->path("temporary/" + defaultTempDirName());
     return QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/" + defaultTempDirName();
 }
 
 QString UBFileSystemUtils::createTempDir(const QString& templateString, bool autoDeleteOnExit)
 {
-    QString appTempDir =  QStandardPaths::writableLocation(QStandardPaths::TempLocation)
-                                  + "/" + templateString;
+    const auto* profile = UBApplicationProfile::current();
+    QString appTempDir = (profile ? profile->path("temporary")
+                                 : QStandardPaths::writableLocation(QStandardPaths::TempLocation))
+                        + "/" + templateString;
 
     int index = 0;
     QDir dir;
@@ -210,7 +215,9 @@ void UBFileSystemUtils::deleteAllTempDirCreatedDuringSession()
 
 void UBFileSystemUtils::cleanupGhostTempFolders(const QString& templateString)
 {
-    QDir dir(QStandardPaths::writableLocation(QStandardPaths::TempLocation));
+    const auto* profile = UBApplicationProfile::current();
+    QDir dir(profile ? profile->path("temporary")
+                     : QStandardPaths::writableLocation(QStandardPaths::TempLocation));
     foreach (QFileInfo dirContent, dir.entryInfoList(QDir::Dirs
           | QDir::NoDotAndDotDot | QDir::Hidden , QDir::Name))
     {

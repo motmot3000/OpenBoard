@@ -33,6 +33,7 @@
 #include "gui/UBMainWindow.h"
 #include "board/UBBoardController.h"
 #include "board/UBBoardPaletteManager.h"
+#include "domain/UBGraphicsScene.h"
 #include "frameworks/UBFileSystemUtils.h"
 
 #include "core/memcheck.h"
@@ -79,18 +80,15 @@ void UBAsyncLocalFileDownloader::run()
     if (mDesc.originalSrcUrl.isEmpty())
         mDesc.originalSrcUrl = mDesc.srcUrl;
 
-    UBPersistenceManager::persistenceManager()->addFileToDocument(UBApplication::boardController->selectedDocument(), 
+    const auto document = mDesc.targetDocument.lock();
+    if (document && !m_bAborting)
+        UBPersistenceManager::persistenceManager()->addFileToDocument(document,
         mDesc.srcUrl,
         destDirectory,
         mTo,
         NULL);
 
-    if (m_bAborting)
-    {
-        if (QFile::exists(mTo))
-            QFile::remove(mTo);
-    }
-    else
+    if (!m_bAborting)
         emit signal_asyncCopyFinished(mDesc.id, !mTo.isEmpty(), QUrl::fromLocalFile(mTo), QUrl::fromLocalFile(mDesc.originalSrcUrl), "", NULL, mDesc.pos, mDesc.size, mDesc.isBackground);
 }
 
@@ -151,6 +149,10 @@ void UBDownloadManager::destroy()
  */
 int UBDownloadManager::addFileToDownload(sDownloadFileDesc desc)
 {
+    if (desc.dest == sDownloadFileDesc::board) {
+        const auto scene = UBApplication::boardController->activeScene();
+        if (scene) { desc.targetDocument = scene->document(); desc.targetPage = scene->uuid(); }
+    }
     // Set the ID for this download
     desc.id = mLastID;
     mLastID++;
@@ -290,8 +292,10 @@ void UBDownloadManager::onDownloadFinished(int id, bool pSuccess, QUrl sourceUrl
                 emit downloadFinished(pSuccess, desc, pData);
 
             } else if(desc.dest == sDownloadFileDesc::board) {
-                // The downloaded file is modal so we must put it on the board
-                emit addDownloadedFileToBoard(pSuccess, sourceUrl, contentUrl, pContentTypeHeader, pData, pPos, pSize, isBackground);
+                const auto scene = UBApplication::boardController->activeScene();
+                const bool sameTarget = scene && scene->document() == desc.targetDocument.lock() && scene->uuid() == desc.targetPage;
+                if (contentUrl.isEmpty()) contentUrl = QUrl(desc.originalSrcUrl);
+                emit addDownloadedFileToBoard(pSuccess && sameTarget, sourceUrl, contentUrl, pContentTypeHeader, pData, desc.pos, desc.size, desc.isBackground);
             }
             else
             {
@@ -592,4 +596,3 @@ void UBDownloadHttpFile::onDownloadFinished(bool pSuccess, QUrl sourceUrl, QStri
     // Notify the end of the download
     emit downloadFinished(mId, pSuccess, sourceUrl, sourceUrl, pContentTypeHeader, pData, pPos, pSize, isBackground);
 }
-

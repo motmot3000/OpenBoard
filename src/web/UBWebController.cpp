@@ -59,6 +59,7 @@
 #include "core/UBSettings.h"
 #include "core/UBSetting.h"
 #include "core/UBApplication.h"
+#include "core/UBApplicationProfile.h"
 #include "core/UBApplicationController.h"
 #include "core/UBDisplayManager.h"
 
@@ -85,7 +86,8 @@ UBWebController::UBWebController(UBMainWindow* mainWindow)
     connect(mMainWindow->actionOpenTutorial, SIGNAL(triggered()), this, SLOT(onOpenTutorial()));
     connect(mMainWindow->actionHintsAndTips, SIGNAL(triggered()), this, SLOT(onHintsAndTips()));
 
-    bool privateBrowsing = UBSettings::settings()->webPrivateBrowsing->get().toBool();
+    bool privateBrowsing = UBApplicationProfile::current()
+                           || UBSettings::settings()->webPrivateBrowsing->get().toBool();
     qDebug() << "Private browsing" << privateBrowsing;
 
     if (privateBrowsing)
@@ -428,7 +430,7 @@ void UBWebController::setFeaturePermission(const QUrl &securityOrigin, QWebEngin
 }
 #endif // QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
 
-void UBWebController::injectScripts(QWebEngineView *view)
+bool UBWebController::injectScripts(QWebEngineView *view, bool exposeOpenBoardAPI)
 {
     // inject the QWebChannel interface and initialization script
     QFile js(":/qtwebchannel/qwebchannel.js");
@@ -436,13 +438,25 @@ void UBWebController::injectScripts(QWebEngineView *view)
     if (js.open(QIODevice::ReadOnly))
     {
         qDebug() << "Injecting qwebchannel.js";
-        QString src = js.readAll();
+        QString src;
+        if (exposeOpenBoardAPI)
+        {
+            QFile api(":/api/openboard-api.js");
+            if (!api.open(QIODevice::ReadOnly))
+                return false;
+            src = QString::fromUtf8(api.readAll()) + '\n';
+        }
+        src += QString::fromUtf8(js.readAll()) + '\n';
 
         QFile asyncwrapper(UBPlatformUtils::applicationTemplateDirectory() + "/asyncAPI.js");
 
         if (asyncwrapper.open(QIODevice::ReadOnly))
         {
-            src += asyncwrapper.readAll();
+            src += QString::fromUtf8(asyncwrapper.readAll());
+        }
+        else if (exposeOpenBoardAPI)
+        {
+            return false;
         }
 
         QWebEngineScript script;
@@ -451,7 +465,9 @@ void UBWebController::injectScripts(QWebEngineView *view)
         script.setWorldId(QWebEngineScript::MainWorld);
         script.setSourceCode(src);
         view->page()->scripts().insert(script);
+        return true;
     }
+    return false;
 }
 
 void UBWebController::setSourceWidget(QWidget* pWidget)
@@ -721,9 +737,11 @@ void UBWebController::loadUrl(const QUrl& url)
 
 WebView* UBWebController::createNewTab()
 {
+    if (UBSettings::settings()->webUseExternalBrowser->get().toBool())
+        return nullptr;
+    UBApplication::applicationController->showInternet();
     if (mCurrentWebBrowser)
     {
-        UBApplication::applicationController->showInternet();
         return mCurrentWebBrowser->tabWidget()->createTab();
     }
 

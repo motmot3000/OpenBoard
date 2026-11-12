@@ -943,8 +943,7 @@ void UBGraphicsDelegateFrame::positionHandles()
     setTransform(QTransform::fromTranslate(-center.x(), -center.y()), true);
     //TODO: combine these transforms into one
 
-    QVariant vLocked = delegated()->data(UBGraphicsItemData::ItemLocked);
-    bool isLocked = (vLocked.isValid() && vLocked.toBool());
+    const bool isLocked = UBGraphicsItem::isProtected(delegated());
 
     if (mHasBottomRightResizeGrip)
     {
@@ -1038,7 +1037,7 @@ QGraphicsItem* UBGraphicsDelegateFrame::delegated()
 
 UBGraphicsDelegateFrame::FrameTool UBGraphicsDelegateFrame::toolFromPos(QPointF pos)
 {
-    if(mDelegate->isLocked())
+    if(UBGraphicsItem::isProtected(delegated()))
         return None;
     // check handles in reverse order of creation to account for z order
     else if (mRotateButton && mRotateButton->contains(mRotateButton->mapFromScene(pos)) && mDelegate && mDelegate->testUBFlags(GF_REVOLVABLE))

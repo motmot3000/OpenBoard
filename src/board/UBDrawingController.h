@@ -33,6 +33,7 @@
 #include <QtCore>
 
 #include "core/UB.h"
+#include "core/UBNativeChange.h"
 
 class UBAbstractDrawRuler;
 
@@ -51,6 +52,7 @@ class UBDrawingController : public QObject
 
         int stylusTool();
         int latestDrawingTool();
+        void setStylusTool(int tool, const UBNativeChange& change);
 
         bool isDrawingTool(int tool = -1);
         bool isSnappingTool() const;
@@ -86,6 +88,8 @@ class UBDrawingController : public QObject
 
     signals:
         void stylusToolChanged(int tool, int previousTool = -1);
+        void stylusToolChangedDetailed(int tool, int previousTool, const UBNativeChange& change);
+        void stylusToolActivated(int tool, const UBNativeChange& change);
         void colorPaletteChanged();
 
         void lineWidthIndexChanged(int index);

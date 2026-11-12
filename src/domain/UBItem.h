@@ -36,6 +36,7 @@
 
 class UBGraphicsScene;
 class UBGraphicsItem;
+class UBCoreGraphicsScene;
 
 class UBItem
 {
@@ -45,6 +46,9 @@ class UBItem
 
     public:
         virtual ~UBItem();
+
+        UBItem(const UBItem&) = delete;
+        UBItem& operator=(const UBItem&) = delete;
 
         enum RenderingQuality
         {
@@ -58,14 +62,26 @@ class UBItem
             nbrCacheBehavior
         };
 
+        enum class ClonePurpose
+        {
+            Snapshot,
+            Duplicate
+        };
+
+        static UBItem* clone(const UBItem* source, ClonePurpose purpose);
+
         virtual QUuid uuid() const
         {
                 return mUuid;
         }
 
-        virtual void setUuid(const QUuid& pUuid)
+        virtual void setUuid(const QUuid& pUuid);
+        QUrl sourceUrl() const { return mSourceUrl; }
+        QString sourceResourceId() const { return mSourceResourceId; }
+        void setSource(const QUrl& url, const QString& resourceId = {})
         {
-                mUuid = pUuid;
+            mSourceUrl = url;
+            mSourceResourceId = resourceId;
         }
 
         virtual RenderingQuality renderingQuality() const
@@ -95,10 +111,17 @@ class UBItem
     protected:
 
         QUuid mUuid;
+        QUrl mSourceUrl;
+        QString mSourceResourceId;
 
         RenderingQuality mRenderingQuality;
 
         CacheBehavior mCacheBehavior;
+
+    private:
+        friend class UBCoreGraphicsScene;
+        QPointer<UBCoreGraphicsScene> mRegisteredScene;
+        QGraphicsItem* mRegisteredGraphicsItem = nullptr;
 };
 
 class UBGraphicsItem
@@ -120,6 +143,8 @@ public:
     static bool isRotatable(QGraphicsItem *item);
     static bool isFlippable(QGraphicsItem *item);
     static bool isLocked(QGraphicsItem *item);
+    static bool isProtected(const QGraphicsItem* item);
+    static void detach(QGraphicsItem* item);
     static bool isHiddenOnDisplay(QGraphicsItem *item);
 
     static UBGraphicsItemDelegate *Delegate(QGraphicsItem *pItem);

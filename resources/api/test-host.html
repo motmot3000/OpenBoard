@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+ Copyright (C) 2026 OpenBoard contributors
+
+ This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ linking exception. See the LICENSE file for the full license text.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src qrc:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'">
+    <title>OpenBoard API Development Host</title>
+    <style>
+        body { font: 14px system-ui, sans-serif; margin: 20px; color: #18212b; background: #f6f8fa; }
+        h1 { font-size: 20px; }
+        button, select, textarea { font: inherit; padding: 8px; }
+        button { cursor: pointer; }
+        label { display: block; margin: 12px 0 4px; }
+        textarea { box-sizing: border-box; width: 100%; font-family: monospace; }
+        pre { padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: white; border: 1px solid #c9d1d9; }
+        #status { min-height: 1.5em; }
+    </style>
+    <script src="qrc:/api-test/edit-checks.js" defer></script>
+    <script src="qrc:/api-test/object-checks.js" defer></script>
+    <script src="qrc:/api-test/integration-checks.js" defer></script>
+    <script src="qrc:/api-test/test-host.js" defer></script>
+</head>
+<body>
+    <h1>Native API console</h1>
+    <p id="status" role="status">Connecting to OpenBoard…</p>
+    <form id="command-form">
+        <label for="command">Command</label>
+        <select id="command" disabled></select>
+        <label for="parameters">Parameters (JSON)</label>
+        <textarea id="parameters" rows="4" spellcheck="false">{}</textarea>
+        <button id="execute" disabled>Execute</button>
+        <button id="checks" type="button" disabled>Run integration checks</button>
+    </form>
+    <h2>Results and native events</h2>
+    <pre id="output" aria-label="API log"></pre>
+</body>
+</html>

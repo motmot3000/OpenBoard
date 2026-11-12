@@ -469,9 +469,12 @@ class UBSettings : public QObject
         void setValue (const QString & key,const QVariant & value);
 
         void colorChanged() { emit colorContextChanged(); }
+        void setToolColor(bool marker, const QColor& color);
+        bool sync();
 
     signals:
         void colorContextChanged();
+        void toolSettingsChanged();
 
     private:
 
@@ -479,6 +482,8 @@ class UBSettings : public QObject
         QSettings* mUserSettings;
 
         QHash<QString, QVariant> mSettingsQueue;
+        QColor mPenColorOverride;
+        QColor mMarkerColorOverride;
 
         static const int sDefaultFontPixelSize;
         static const char *sDefaultFontFamily;

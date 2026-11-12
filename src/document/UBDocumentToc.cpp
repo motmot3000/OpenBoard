@@ -24,6 +24,9 @@
 
 #include <QUuid>
 
+#include <algorithm>
+#include <limits>
+
 #include "document/UBTocSerializer.h"
 
 static const QString UUID{"uuid"};
@@ -39,12 +42,20 @@ UBDocumentToc::UBDocumentToc(const UBDocumentToc& other, const QString& document
     : mDocumentPath{documentPath}
     , mVersion{other.mVersion}
     , mToc{other.mToc}
+    , mRevision{documentPath == other.mDocumentPath ? other.mRevision : QUuid::createUuid()}
+    , mNextAvailablePageId{other.mNextAvailablePageId}
+    , mModified{other.mModified || documentPath != other.mDocumentPath}
 {
 }
 
 QVersionNumber UBDocumentToc::version() const
 {
     return mVersion;
+}
+
+QUuid UBDocumentToc::revision() const
+{
+    return mRevision;
 }
 
 int UBDocumentToc::pageCount() const
@@ -57,8 +68,10 @@ int UBDocumentToc::insert(int index)
     if (index >= 0 && index <= mToc.count())
     {
         int pageId = nextAvailablePageId();
+        if (pageId < 0)
+            return -1;
         mToc.insert(index, {{PAGE_ID, pageId}});
-        mModified = true;
+        markStructureChanged();
         return pageId;
     }
 
@@ -67,12 +80,12 @@ int UBDocumentToc::insert(int index)
 
 void UBDocumentToc::move(int fromIndex, int toIndex)
 {
-    if (isValidIndex(fromIndex) && isValidIndex(toIndex))
+    if (isValidIndex(fromIndex) && isValidIndex(toIndex) && fromIndex != toIndex)
     {
         auto entry = mToc.at(fromIndex);
         mToc.removeAt(fromIndex);
         mToc.insert(toIndex, entry);
-        mModified = true;
+        markStructureChanged();
     }
 }
 
@@ -81,7 +94,7 @@ void UBDocumentToc::remove(int index)
     if (isValidIndex(index))
     {
         mToc.remove(index);
-        mModified = true;
+        markStructureChanged();
     }
 }
 
@@ -97,18 +110,22 @@ QUuid UBDocumentToc::uuid(int index) const
 
 void UBDocumentToc::setUuid(int index, const QUuid& uuid)
 {
-    if (index < 0)
+    if (index < 0 || uuid.isNull())
     {
         return;
     }
 
     assureSize(index);
+    if (this->uuid(index) == uuid)
+        return;
     mToc[index][UUID] = uuid;
-    mModified = true;
+    markStructureChanged();
 }
 
 int UBDocumentToc::findUuid(const QUuid& sceneUuid) const
 {
+    if (sceneUuid.isNull())
+        return -1;
     for (int i = 0; i < mToc.size(); ++i)
     {
         if (uuid(i) == sceneUuid)
@@ -130,16 +147,39 @@ int UBDocumentToc::pageId(int index) const
     return -1;
 }
 
+int UBDocumentToc::findPageId(int id) const
+{
+    if (id < 0)
+        return -1;
+    for (int index = 0; index < mToc.size(); ++index)
+    {
+        if (mToc.at(index).contains(PAGE_ID) && pageId(index) == id)
+            return index;
+    }
+    return -1;
+}
+
+void UBDocumentToc::reservePageId(int pageId)
+{
+    if (pageId < 0 || pageId == std::numeric_limits<int>::max() || pageId < mNextAvailablePageId)
+        return;
+    mNextAvailablePageId = pageId + 1;
+    mModified = true;
+}
+
 void UBDocumentToc::setPageId(int index, int pageId)
 {
-    if (index < 0)
+    if (index < 0 || pageId < 0 || pageId == std::numeric_limits<int>::max())
     {
         return;
     }
 
     assureSize(index);
+    reservePageId(pageId);
+    if (mToc[index].contains(PAGE_ID) && this->pageId(index) == pageId)
+        return;
     mToc[index][PAGE_ID] = pageId;
-    mModified = true;
+    markStructureChanged();
 }
 
 QStringList UBDocumentToc::assets(int index) const
@@ -160,15 +200,18 @@ void UBDocumentToc::setAssets(int index, const QStringList& assets)
     }
 
     assureSize(index);
+    if (hasAssetsEntry(index) && this->assets(index) == assets)
+        return;
     mToc[index][ASSETS] = assets;
     mModified = true;
 }
 
 void UBDocumentToc::unsetAssets(int index)
 {
-    if (isValidIndex(index))
+    if (hasAssetsEntry(index))
     {
         mToc[index].remove(ASSETS);
+        mModified = true;
     }
 }
 
@@ -180,29 +223,43 @@ bool UBDocumentToc::hasAssetsEntry(int index) const
 bool UBDocumentToc::load()
 {
     UBTocJsonSerializer serializer(mDocumentPath);
-    const auto ok = serializer.load(mVersion, mToc);
+    QUuid revision;
+    if (!serializer.load(mVersion, mToc, revision, mNextAvailablePageId))
+        return false;
 
-    for (const auto& entry : mToc)
-    {
-        mNextAvailablePageId = std::max(mNextAvailablePageId, entry[PAGE_ID].toInt() + 1);
-    }
-
-    mModified = false;
-    return ok;
+    // Older writers do not preserve revision metadata. Start a new generation.
+    mModified = revision.isNull();
+    mRevision = revision.isNull() ? QUuid::createUuid() : revision;
+    return true;
 }
 
-void UBDocumentToc::save()
+bool UBDocumentToc::save()
 {
     if (mModified)
     {
         UBTocJsonSerializer serializer(mDocumentPath);
-        serializer.save(mVersion, mToc);
+        if (!serializer.save(mVersion, mToc, mRevision, mNextAvailablePageId))
+            return false;
         mModified = false;
     }
+    return true;
+}
+
+void UBDocumentToc::restoreCheckpoint(const UBDocumentToc& checkpoint)
+{
+    Q_ASSERT(mDocumentPath == checkpoint.mDocumentPath);
+    mVersion = checkpoint.mVersion;
+    mToc = checkpoint.mToc;
+    mRevision = checkpoint.mRevision;
+    mNextAvailablePageId = checkpoint.mNextAvailablePageId;
+    mModified = checkpoint.mModified;
 }
 
 int UBDocumentToc::nextAvailablePageId()
 {
+    if (mNextAvailablePageId == std::numeric_limits<int>::max())
+        return -1;
+    mModified = true;
     return mNextAvailablePageId++;
 }
 
@@ -216,5 +273,12 @@ void UBDocumentToc::assureSize(int index)
     if (index >= mToc.count())
     {
         mToc.resize(index + 1);
+        markStructureChanged();
     }
+}
+
+void UBDocumentToc::markStructureChanged()
+{
+    mRevision = QUuid::createUuid();
+    mModified = true;
 }

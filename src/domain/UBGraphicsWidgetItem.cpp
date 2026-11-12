@@ -39,8 +39,8 @@
 #include "UBGraphicsDelegateFrame.h"
 #include "UBWebEngineView.h"
 
-#include "api/UBWidgetUniboardAPI.h"
-#include "api/UBW3CWidgetAPI.h"
+#include "api/widget/UBWidgetUniboardAPI.h"
+#include "api/widget/UBW3CWidgetAPI.h"
 
 #include "board/UBBoardController.h"
 #include "board/UBDrawingController.h"
@@ -360,6 +360,12 @@ void UBGraphicsWidgetItem::runScript(const QString &script)
 {
     if (mWebEngineView->page())
         mWebEngineView->page()->runJavaScript(script);
+}
+
+void UBGraphicsWidgetItem::evaluateScript(const QString& script, const std::function<void(const QVariant&)>& complete)
+{
+    if (mWebEngineView->page()) mWebEngineView->page()->runJavaScript(script, complete);
+    else complete({});
 }
 
 void UBGraphicsWidgetItem::removeScript()
@@ -860,6 +866,7 @@ void UBGraphicsWidgetItem::mainFrameLoadFinished (bool ok)
     // repaint when initial rendering is done
     update();
     updatePosition();
+    emit contentLoaded(ok);
 }
 
 void UBGraphicsWidgetItem::wheelEvent(QGraphicsSceneWheelEvent *event)
@@ -1003,7 +1010,7 @@ UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphi
         }
 
         mMetadatas.name = textForSubElementByLocale(widgetElement, "name", QLocale::system());
-        mMetadatas.description = textForSubElementByLocale(widgetElement, "description ", QLocale::system());
+        mMetadatas.description = textForSubElementByLocale(widgetElement, "description", QLocale::system());
 
         QDomNodeList authorDomList = widgetElement.elementsByTagName("author");
 
@@ -1012,7 +1019,7 @@ UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphi
 
             mMetadatas.author = authorElement.text();
             mMetadatas.authorHref = authorElement.attribute("href", "");
-            mMetadatas.authorEmail = authorElement.attribute("email ", "");
+            mMetadatas.authorEmail = authorElement.attribute("email", "");
         }
 
         QDomNodeList propertiesDomList = widgetElement.elementsByTagName("preference");
@@ -1068,8 +1075,8 @@ UBGraphicsW3CWidgetItem::~UBGraphicsW3CWidgetItem()
 
 UBItem* UBGraphicsW3CWidgetItem::deepCopy() const
 {
-    UBGraphicsW3CWidgetItem *copy = new UBGraphicsW3CWidgetItem(mWidgetUrl, parentItem());
-    copy->setUuid(this->uuid()); // this is OK for now as long as Widgets are imutable
+    UBGraphicsW3CWidgetItem *copy = new UBGraphicsW3CWidgetItem(mWidgetUrl);
+    copy->setUuid(this->uuid());
     copyItemParameters(copy);
 
     return copy;
@@ -1114,71 +1121,37 @@ void UBGraphicsW3CWidgetItem::sendJSLeaveEvent()
 
 QString UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(const QString& html, const QDir& pDir, const QSize& sizeHint, const QString& pName)
 {
+    if (pName.trimmed().isEmpty() || pName == "." || pName == ".." || pName.contains('/') ||
+        pName.contains('\\') || pName.contains(QChar::Null) || !pDir.exists())
+        return {};
     QString widgetPath = pDir.path() + "/" + pName + ".wgt";
     widgetPath = UBFileSystemUtils::nextAvailableFileName(widgetPath);
-    QDir widgetDir(widgetPath);
-
-    if (!widgetDir.exists())
-        widgetDir.mkpath(widgetDir.path());
-
-    QFile configFile(widgetPath + "/" + "config.xml");
-
-    if (configFile.exists())
-        configFile.remove(configFile.fileName());
-
-    if (!configFile.open(QIODevice::WriteOnly)) {
-        qWarning() << "Cannot open file " << configFile.fileName();
-        return "";
+    if (!QDir().mkpath(widgetPath)) return {};
+    QSaveFile config(widgetPath + "/config.xml");
+    QSaveFile content(widgetPath + "/index.html");
+    if (!config.open(QIODevice::WriteOnly) || !content.open(QIODevice::WriteOnly)) {
+        QDir(widgetPath).removeRecursively();
+        return {};
     }
-
-    QTextStream outConfig(&configFile);
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-    outConfig.setCodec("UTF-8");
-#endif
-    outConfig << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" << '\n';
-    outConfig << "<widget xmlns=\"http://www.w3.org/ns/widgets\"" << '\n';
-    outConfig << "    xmlns:ub=\"http://uniboard.mnemis.com/widgets\"" << '\n';
-    outConfig << "    id=\"http://uniboard.mnemis.com/" << pName << "\"" <<'\n';
-
-    outConfig << "    version=\"2.0\"" << '\n';
-    outConfig << "    width=\"" << sizeHint.width() << "\"" << '\n';
-    outConfig << "    height=\"" << sizeHint.height() << "\"" << '\n';
-    outConfig << "    ub:resizable=\"true\">" << '\n';
-
-    outConfig << "  <name>" << pName << "</name>" << '\n';
-    outConfig << "  <content src=\"" << pName << ".html\"/>" << '\n';
-
-    outConfig << "</widget>" << '\n';
-
-    configFile.close();
-
-    const QString fullHtmlFileName = widgetPath + "/" + pName + ".html";
-
-    QFile widgetHtmlFile(fullHtmlFileName);
-    if (widgetHtmlFile.exists())
-        widgetHtmlFile.remove(widgetHtmlFile.fileName());
-    if (!widgetHtmlFile.open(QIODevice::WriteOnly)) {
-        qWarning() << "cannot open file " << widgetHtmlFile.fileName();
-        return QString();
+    QXmlStreamWriter xml(&config);
+    xml.writeStartDocument();
+    xml.writeStartElement("widget");
+    xml.writeDefaultNamespace("http://www.w3.org/ns/widgets");
+    xml.writeNamespace("http://uniboard.mnemis.com/widgets", "ub");
+    xml.writeAttribute("id", "urn:uuid:" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+    xml.writeAttribute("version", "2.0");
+    xml.writeAttribute("width", QString::number(sizeHint.width()));
+    xml.writeAttribute("height", QString::number(sizeHint.height()));
+    xml.writeAttribute("http://uniboard.mnemis.com/widgets", "resizable", "true");
+    xml.writeTextElement("name", pName);
+    xml.writeEmptyElement("content");
+    xml.writeAttribute("src", "index.html");
+    xml.writeEndDocument();
+    const QByteArray page = ("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>" + html + "</body></html>").toUtf8();
+    if (xml.hasError() || content.write(page) != page.size() || !content.commit() || !config.commit()) {
+        QDir(widgetPath).removeRecursively();
+        return {};
     }
-
-    QTextStream outStartFile(&widgetHtmlFile);
-#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-    outStartFile.setCodec("UTF-8");
-#endif
-
-    outStartFile << "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"http://www.w3.org/TR/html4/strict.dtd\">" << '\n';
-    outStartFile << "<html>" << '\n';
-    outStartFile << "<head>" << '\n';
-    outStartFile << "    <meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">" << '\n';
-    outStartFile << "</head>" << '\n';
-    outStartFile << "  <body>" << '\n';
-    outStartFile << html << '\n';
-    outStartFile << "  </body>" << '\n';
-    outStartFile << "</html>" << '\n';
-
-    widgetHtmlFile.close();
-
     return widgetPath;
 }
 
@@ -1262,4 +1235,3 @@ void UBGraphicsW3CWidgetItem::setMediaAsset(const QString& documentPath, const Q
         mMainHtmlUrl.setPath(widgetUrl().path() + "/" + mMainHtmlFileName);
     }
 }
-

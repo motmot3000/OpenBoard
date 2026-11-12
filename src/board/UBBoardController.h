@@ -36,9 +36,11 @@
 #include <QHBoxLayout>
 #include <QPointer>
 #include <QUndoCommand>
+#include <functional>
 
 #include "core/UB.h"
 #include "core/UBApplicationController.h"
+#include "core/UBNativeChange.h"
 #include "document/UBDocumentContainer.h"
 
 class UBMainWindow;
@@ -185,7 +187,9 @@ class UBBoardController : public UBDocumentContainer
 
         void findUniquesItems(const QUndoCommand *parent, QSet<QGraphicsItem *> &items);
         void ClearUndoStack();
-        std::shared_ptr<UBGraphicsScene> setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, int pSceneIndex = 0, bool forceReload = false, bool onImport = false);
+        std::shared_ptr<UBGraphicsScene> setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, int pSceneIndex = 0,
+            bool forceReload = false, bool onImport = false, const UBNativeChange& change = {},
+            const std::function<bool()>& isValid = {});
         std::shared_ptr<UBGraphicsScene> setActiveDocumentScene(int pSceneIndex);
 
         void duplicateScene(int index);
@@ -262,12 +266,13 @@ class UBBoardController : public UBDocumentContainer
         void saveData(SaveFlags fls = sf_none);
 
         void documentSceneDuplicated(UBDocument* document, int index);
-        void documentSceneMoved(UBDocument* document, int fromIndex, int toIndex);
-        void documentSceneDeleted(UBDocument* document, int index);
+        void documentPagesChanged(UBDocument* document, const QString& operation, const QStringList& affectedPageIds, const UBNativeChange& change);
+        void documentPagesRemoved(UBDocument* document, const QHash<QUuid, QUuid>& replacements, const UBNativeChange& change);
 
     signals:
         void newPageAdded();
         void activeSceneChanged();
+        void activeSceneChangedDetailed(const UBNativeChange& change);
         void zoomChanged(qreal pZoomFactor);
         void penColorChanged();
         void controlViewportChanged();
@@ -296,6 +301,8 @@ class UBBoardController : public UBDocumentContainer
         void appMainModeChanged(UBApplicationController::MainMode);
 
     private:
+        UBItem* insertDownloadedContent(bool success, QUrl sourceUrl, QUrl contentUrl, QString contentType,
+                                        QByteArray data, QPointF position, QSize size, bool background, bool internalData);
         void initBackgroundGridSize();
         void updatePageSizeState();
         int autosaveTimeoutFromSettings() const;
@@ -306,6 +313,7 @@ class UBBoardController : public UBDocumentContainer
         UBMainWindow *mMainWindow;
         std::shared_ptr<UBGraphicsScene> mActiveScene;
         int mActiveSceneIndex;
+        quint64 mNavigationGeneration = 0;
         int mSwitchToSceneIndex{-1};
         UBBoardPaletteManager *mPaletteManager;
         UBBackgroundManager* mBgManager{nullptr};

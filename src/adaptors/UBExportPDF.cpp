@@ -77,7 +77,12 @@ bool UBExportPDF::associatedActionactionAvailableFor(const QModelIndex &selected
 
 bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
 {
-    QPdfWriter pdfWriter(filename);
+    if (!pDocumentProxy) return false;
+    QSaveFile output(filename);
+    if (!output.open(QIODevice::WriteOnly)) return false;
+    bool written = false;
+    {
+    QPdfWriter pdfWriter(&output);
 
     qDebug() << "exporting document to PDF" << filename;
 
@@ -103,11 +108,14 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
 
         if (!scene)
         {
-            continue;
+            return false;
         }
 
         UBApplication::showMessage(tr("Exporting page %1 of %2").arg(pageIndex + 1).arg(existingPageCount));
 
+        // Export-only background changes must not reach content observers.
+        const QSignalBlocker blocker(scene.get());
+        const bool wasModified = scene->isModified();
         // set background to white, no crossing for PDF output
         bool isDark = scene->isDarkBackground();
         const auto pageBackground = scene->background();
@@ -136,14 +144,11 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
         pdfWriter.setPageSize(outputPageSize);
 
         // Call begin only once
-        if(painterNeedsBegin)
-            painterNeedsBegin = !pdfPainter.begin(&pdfWriter);
-
-        else if (pageIndex < existingPageCount)
-            pdfWriter.newPage();
+        const bool pageReady = painterNeedsBegin ? pdfPainter.begin(&pdfWriter) : pdfWriter.newPage();
+        painterNeedsBegin = !pdfPainter.isActive();
 
         // Render the scene
-        scene->render(&pdfPainter, QRectF(), scene->normalizedSceneRect());
+        if (pageReady) scene->render(&pdfPainter, QRectF(), scene->normalizedSceneRect());
 
         // Restore screen rendering quality
         scene->setRenderingContext(UBGraphicsScene::Screen);
@@ -151,12 +156,13 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
 
         // Restore background state
         scene->setSceneBackground(isDark, pageBackground);
+        scene->setModified(wasModified);
+        if (!pageReady) return false;
     }
 
-    if(!painterNeedsBegin)
-        pdfPainter.end();
-
-    return true;
+    written = !painterNeedsBegin && pdfPainter.end();
+    }
+    return written && output.error() == QFileDevice::NoError && output.commit();
 }
 
 QString UBExportPDF::exportExtention()

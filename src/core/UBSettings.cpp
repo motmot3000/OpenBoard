@@ -28,6 +28,7 @@
 
 
 #include "UBSettings.h"
+#include "UBApplicationProfile.h"
 
 #include <QtGui>
 
@@ -188,8 +189,15 @@ QSettings* UBSettings::getAppSettings()
         QString tmpSettings = QDir::tempPath() + "/" + qApp->applicationName() + ".config";
         QString appSettings = UBPlatformUtils::applicationEtcDirectory() + "/" + qApp->applicationName() + ".config";
 
+        if (const auto* profile = UBApplicationProfile::current())
+        {
+            QString error;
+            appSettings = profile->prepareSettings(appSettings, &error);
+            if (appSettings.isEmpty())
+                qFatal("Cannot initialize the isolated profile: %s", qPrintable(error));
+        }
         // tmpSettings exists when upgrading Uniboard on Mac (see UBPlatformUtils_mac.mm updater:willInstallUpdate:)
-        if (QFile::exists(tmpSettings))
+        else if (QFile::exists(tmpSettings))
         {
             QFile::rename(tmpSettings, appSettings);
         }
@@ -624,6 +632,7 @@ void UBSettings::setPenWidthIndex(int index)
     if (index != penWidthIndex())
     {
         setValue("Board/PenLineWidthIndex", index);
+        emit toolSettingsChanged();
     }
 }
 
@@ -662,9 +671,11 @@ int UBSettings::penColorIndex()
 
 void UBSettings::setPenColorIndex(int index)
 {
-    if (index != penColorIndex())
+    if (index != penColorIndex() || mPenColorOverride.isValid())
     {
+        mPenColorOverride = {};
         setValue("Board/PenColorIndex", index);
+        emit toolSettingsChanged();
     }
 }
 
@@ -677,6 +688,7 @@ QColor UBSettings::currentPenColor()
 
 QColor UBSettings::penColor(bool onDarkBackground)
 {
+    if (mPenColorOverride.isValid()) return mPenColorOverride;
     QList<QColor> colors = penColors(onDarkBackground);
     int index = qBound(0, penColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -711,6 +723,7 @@ void UBSettings::setMarkerWidthIndex(int index)
     if (index != markerWidthIndex())
     {
         setValue("Board/MarkerLineWidthIndex", index);
+        emit toolSettingsChanged();
     }
 }
 
@@ -749,9 +762,11 @@ int UBSettings::markerColorIndex()
 
 void UBSettings::setMarkerColorIndex(int index)
 {
-    if (index != markerColorIndex())
+    if (index != markerColorIndex() || mMarkerColorOverride.isValid())
     {
+        mMarkerColorOverride = {};
         setValue("Board/MarkerColorIndex", index);
+        emit toolSettingsChanged();
     }
 }
 
@@ -764,6 +779,7 @@ QColor UBSettings::currentMarkerColor()
 
 QColor UBSettings::markerColor(bool onDarkBackground)
 {
+    if (mMarkerColorOverride.isValid()) return mMarkerColorOverride;
     QList<QColor> colors = markerColors(onDarkBackground);
     int index = qBound(0, markerColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -850,7 +866,24 @@ int UBSettings::eraserWidthIndex()
 
 void UBSettings::setEraserWidthIndex(int index)
 {
+    if (index == eraserWidthIndex()) return;
     setValue("Board/EraserCircleWidthIndex", index);
+    emit toolSettingsChanged();
+}
+
+void UBSettings::setToolColor(bool marker, const QColor& color)
+{
+    QColor& value = marker ? mMarkerColorOverride : mPenColorOverride;
+    if (value == color) return;
+    value = color;
+    emit colorContextChanged();
+    emit toolSettingsChanged();
+}
+
+bool UBSettings::sync()
+{
+    save();
+    return mUserSettings->status() == QSettings::NoError;
 }
 
 qreal UBSettings::eraserFineWidth()

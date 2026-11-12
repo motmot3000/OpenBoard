@@ -39,6 +39,7 @@
 #include "frameworks/UBGeometryUtils.h"
 
 class UBGraphicsSvgItem;
+class UBGraphicsShapeItem;
 class UBGraphicsPolygonItem;
 class UBGraphicsPixmapItem;
 class UBGraphicsPDFItem;
@@ -89,7 +90,7 @@ class UBSvgSubsetAdaptor
         static std::shared_ptr<UBGraphicsScene> loadScene(std::shared_ptr<UBDocumentProxy> proxy, const QByteArray& pArray);
         static std::shared_ptr<UBSvgReaderContext> prepareLoadingScene(std::shared_ptr<UBDocumentProxy> proxy, const int pageId, std::optional<QByteArray> xmlContent = {});
 
-        static void persistScene(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> pScene, const int pageId);
+        static bool persistScene(std::shared_ptr<UBDocumentProxy> proxy, std::shared_ptr<UBGraphicsScene> pScene, const int pageId);
 
         static QUuid sceneUuid(std::shared_ptr<UBDocumentProxy> proxy, const int pageId);
         static QUuid sceneUuid(const QString& xmlContent);
@@ -148,6 +149,7 @@ class UBSvgSubsetAdaptor
                 UBGraphicsPixmapItem* pixmapItemFromSvg();
 
                 UBGraphicsSvgItem* svgItemFromSvg();
+                UBGraphicsShapeItem* shapeItemFromSvg();
 
                 UBGraphicsPDFItem* pdfItemFromPDF();
 
@@ -197,6 +199,11 @@ class UBSvgSubsetAdaptor
                 std::shared_ptr<UBGraphicsScene> mScene;
 
                 QHash<QString,UBGraphicsStrokesGroup*> mStrokesList;
+                QHash<QUuid, UBGraphicsStroke*> mLogicalStrokes;
+                QUuid mStrokeUuid;
+                QString mStrokeTool;
+                qreal mStrokeWidth = 0;
+                UBGraphicsStroke* readStroke();
 
                 UBGraphicsStrokesGroup* strokesGroup = nullptr;
                 UBGraphicsStroke* currentStroke = nullptr;
@@ -265,10 +272,11 @@ class UBSvgSubsetAdaptor
 
                 void pixmapItemToLinkedImage(UBGraphicsPixmapItem *pixmapItem);
                 void svgItemToLinkedSvg(UBGraphicsSvgItem *svgItem);
+                bool shapeItemToLinkedSvg(UBGraphicsShapeItem* shapeItem);
                 void pdfItemToLinkedPDF(UBGraphicsPDFItem *pdfItem);
                 void videoItemToLinkedVideo(UBGraphicsVideoItem *videoItem);
                 void audioItemToLinkedAudio(UBGraphicsAudioItem *audioItem);
-                void graphicsItemToSvg(QGraphicsItem *item);
+                void graphicsItemToSvg(QGraphicsItem* item, bool writeGeometry = true);
                 void graphicsW3CWidgetToSvg(UBGraphicsW3CWidgetItem *item);
                 void graphicsWidgetToSvg(UBGraphicsWidgetItem *item);
                 void textItemToSvg(UBGraphicsTextItem *item);

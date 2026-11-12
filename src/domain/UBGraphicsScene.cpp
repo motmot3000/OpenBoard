@@ -64,6 +64,8 @@
 #include "UBGraphicsTextItemUndoCommand.h"
 #include "UBGraphicsPixmapItem.h"
 #include "UBGraphicsSvgItem.h"
+#include "UBGraphicsShapeItem.h"
+#include "UBSceneContentChange.h"
 #include "UBGraphicsPolygonItem.h"
 #include "UBGraphicsMediaItem.h"
 #include "UBGraphicsWidgetItem.h"
@@ -365,10 +367,13 @@ UBGraphicsScene::UBGraphicsScene(std::shared_ptr<UBDocumentProxy> document, bool
     connect(UBApplication::undoStack.data(), SIGNAL(indexChanged(int)), this, SLOT(updateSelectionFrameWrapper(int)));
     connect(UBDrawingController::drawingController(), SIGNAL(stylusToolChanged(int,int)), this, SLOT(stylusToolChanged(int,int)));
     connect(UBApplication::boardController, &UBBoardController::zoomChanged, this, &UBGraphicsScene::zoomChanged);
+    connect(this, &QGraphicsScene::selectionChanged, this, &UBGraphicsScene::notifyContentChange);
 }
 
 UBGraphicsScene::~UBGraphicsScene()
 {
+    // QGraphicsScene can emit selectionChanged while destroying its remaining items.
+    disconnect(this, &QGraphicsScene::selectionChanged, this, &UBGraphicsScene::notifyContentChange);
     // disconnect all consumers of this signal at once to speed-up deletion of scene
     disconnect(this, &UBGraphicsScene::zoomChanged, nullptr, nullptr);
 
@@ -395,7 +400,8 @@ void UBGraphicsScene::selectionChangedProcessing()
     }
 }
 
-bool UBGraphicsScene::inputDevicePress(const QPointF& scenePos, const qreal& pressure, Qt::KeyboardModifiers modifiers)
+bool UBGraphicsScene::inputDevicePress(const QPointF& scenePos, const qreal& pressure,
+                                      Qt::KeyboardModifiers modifiers, const UBNativeChange& change)
 {
     bool accepted = false;
 
@@ -404,9 +410,12 @@ bool UBGraphicsScene::inputDevicePress(const QPointF& scenePos, const qreal& pre
         accepted = inputDeviceMove(scenePos, pressure, modifiers);
     }
     else {
-        mInputDeviceIsPressed = true;
-
         UBStylusTool::Enum currentTool = (UBStylusTool::Enum)UBDrawingController::drawingController()->stylusTool();
+        beginContentChange(change, currentTool == UBStylusTool::Eraser ? ContentGesture::Erase
+                                   : UBDrawingController::drawingController()->isDrawingTool()
+                                       ? ContentGesture::Stroke : ContentGesture::None);
+        mInputContentChange = true;
+        mInputDeviceIsPressed = true;
 
         if (UBDrawingController::drawingController()->isDrawingTool()) {
             // -----------------------------------------------------------------
@@ -796,6 +805,11 @@ bool UBGraphicsScene::inputDeviceRelease(int tool, Qt::KeyboardModifiers modifie
     }
 
     mCurrentStroke = NULL;
+    if (mInputContentChange)
+    {
+        mInputContentChange = false;
+        endContentChange();
+    }
     return accepted;
 }
 
@@ -1051,7 +1065,7 @@ void UBGraphicsScene::eraseLineTo(const QPointF &pEndPoint, const qreal &pWidth)
     for(int i=0; i<collidItems.size(); i++)
     {
         UBGraphicsPolygonItem *pi = qgraphicsitem_cast<UBGraphicsPolygonItem*>(collidItems[i]);
-        if(pi == NULL)
+        if(pi == NULL || UBGraphicsItem::isProtected(pi))
             continue;
 
         QPainterPath itemPainterPath;
@@ -1422,7 +1436,7 @@ std::shared_ptr<UBGraphicsScene> UBGraphicsScene::sceneDeepCopy() const
                     UBItem* childUBItem = dynamic_cast<UBItem*>(childItem);
                     if (childUBItem)
                     {
-                        UBItem* childUBItemCopy = childUBItem->deepCopy();
+                        UBItem* childUBItemCopy = UBItem::clone(childUBItem, UBItem::ClonePurpose::Snapshot);
                         QGraphicsItem* copiedChild = dynamic_cast<QGraphicsItem*>(childUBItemCopy);
                         groupCloned->addToGroup(copiedChild);
                     }
@@ -1441,7 +1455,7 @@ std::shared_ptr<UBGraphicsScene> UBGraphicsScene::sceneDeepCopy() const
             }
             else
             {
-                cloneItem = dynamic_cast<QGraphicsItem*>(ubItem->deepCopy());
+                cloneItem = dynamic_cast<QGraphicsItem*>(UBItem::clone(ubItem, UBItem::ClonePurpose::Snapshot));
             }
 
             if (cloneItem)
@@ -1511,7 +1525,7 @@ void UBGraphicsScene::clearContent(clearCase pCase)
                 break;
             }
 
-            if(shouldDelete) {
+            if(shouldDelete && !UBGraphicsItem::isProtected(item)) {
                 if (itemGroup) {
                     itemGroup->removeFromGroup(item);
 
@@ -1867,6 +1881,15 @@ UBGraphicsSvgItem* UBGraphicsScene::addSvg(const QUrl& pSvgFileUrl, const QPoint
     return svgItem;
 }
 
+void UBGraphicsScene::addContentItem(QGraphicsItem* item)
+{
+    UBSceneContentChange change(this);
+    addItem(item);
+    if (mUndoRedoStackEnabled)
+        UBApplication::undoStack->push(new UBGraphicsItemUndoCommand(shared_from_this(), nullptr, item));
+    setDocumentUpdated();
+}
+
 UBGraphicsTextItem* UBGraphicsScene::addText(const QString& pString, const QPointF& pTopLeft)
 {
     return addTextWithFont(pString, pTopLeft, UBSettings::settings()->fontPixelSize()
@@ -1921,8 +1944,6 @@ UBGraphicsTextItem* UBGraphicsScene::addTextWithFont(const QString& pString, con
         UBApplication::undoStack->push(uc);
     }
 
-    connect(textItem, SIGNAL(textUndoCommandAdded(UBGraphicsTextItem*)), this, SLOT(textUndoCommandAdded(UBGraphicsTextItem*)));
-
     textItem->setSelected(true);
     textItem->setFocus();
 
@@ -1948,8 +1969,6 @@ UBGraphicsTextItem *UBGraphicsScene::addTextHtml(const QString &pString, const Q
         UBApplication::undoStack->push(uc);
     }
 
-    connect(textItem, SIGNAL(textUndoCommandAdded(UBGraphicsTextItem*)), this, SLOT(textUndoCommandAdded(UBGraphicsTextItem*)));
-
     textItem->setFocus();
 
     setDocumentUpdated();
@@ -1961,6 +1980,10 @@ UBGraphicsTextItem *UBGraphicsScene::addTextHtml(const QString &pString, const Q
 void UBGraphicsScene::addItem(QGraphicsItem* item)
 {
     UBCoreGraphicsScene::addItem(item);
+
+    if (auto* text = dynamic_cast<UBGraphicsTextItem*>(item))
+        connect(text, &UBGraphicsTextItem::textUndoCommandAdded, this,
+                &UBGraphicsScene::textUndoCommandAdded, Qt::UniqueConnection);
 
     // the default z value is already set. This is the case when a svg file is read
     if(item->zValue() == DEFAULT_Z_VALUE
@@ -1992,6 +2015,8 @@ void UBGraphicsScene::addItem(QGraphicsItem* item)
     {
         ubitem->Delegate()->sceneChanged(this);
     }
+    if (dynamic_cast<UBItem*>(item))
+        notifyContentChange();
 }
 
 void UBGraphicsScene::addItems(const QSet<QGraphicsItem*>& items)
@@ -2003,6 +2028,7 @@ void UBGraphicsScene::addItems(const QSet<QGraphicsItem*>& items)
 
     mItemCount += items.size();
     setModified(true);
+    notifyContentChange();
 }
 
 void UBGraphicsScene::removeItem(QGraphicsItem* item)
@@ -2016,6 +2042,8 @@ void UBGraphicsScene::removeItem(QGraphicsItem* item)
         --mItemCount;
         setModified(true);
     }
+    if (dynamic_cast<UBItem*>(item))
+        notifyContentChange();
 }
 
 void UBGraphicsScene::removeItems(const QSet<QGraphicsItem*>& items)
@@ -2025,6 +2053,7 @@ void UBGraphicsScene::removeItems(const QSet<QGraphicsItem*>& items)
 
     mItemCount -= items.size();
     setModified(true);
+    notifyContentChange();
 }
 
 void UBGraphicsScene::deselectAllItems()
@@ -2409,8 +2438,9 @@ void UBGraphicsScene::stylusToolChanged(int tool, int previousTool)
         {
             // tool was changed while input device is pressed
             // simulate release and press to terminate previous strokes
+            const auto change = mContentChange;
             inputDeviceRelease(previousTool);
-            inputDevicePress(mCurrentPoint);
+            inputDevicePress(mCurrentPoint, 1.0, Qt::NoModifier, change);
         }
         else if (previousTool >= 0)
         {
@@ -2930,6 +2960,7 @@ void UBGraphicsScene::simplifyCurrentStroke()
 
 void UBGraphicsScene::setDocumentUpdated()
 {
+    notifyContentChange();
     if (document())
     {
         QDateTime now = QDateTime::currentDateTime();
@@ -3094,5 +3125,15 @@ void UBGraphicsScene::setToolCursor(int tool)
 
 void UBGraphicsScene::initStroke()
 {
+    initStroke({});
+}
+
+void UBGraphicsScene::initStroke(const UBNativeChange& change)
+{
+    if (!mInputContentChange)
+    {
+        beginContentChange(change, ContentGesture::Stroke);
+        mInputContentChange = true;
+    }
     mCurrentStroke = new UBGraphicsStroke(shared_from_this());
 }

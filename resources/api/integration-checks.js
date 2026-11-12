@@ -1,0 +1,176 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ * linking exception. See the LICENSE file for the full license text.
+ */
+
+/* Real native services, isolated files and a loopback HTTP fixture. */
+(function () {
+    "use strict";
+    function assert(value, message) { if (!value) throw new Error(message); }
+    async function success(promise) {
+        const result = await promise;
+        assert(result.ok, "Integration command failed: " + JSON.stringify(result));
+        return result.data;
+    }
+    async function error(promise, code) {
+        const result = await promise;
+        assert(!result.ok && result.error.code === code, "Expected " + code + ": " + JSON.stringify(result));
+    }
+    window.runOpenBoardIntegrationChecks = async function (api, fixture, events) {
+        const native = (name, ...args) => new Promise(resolve => fixture[name](...args, resolve));
+        const action = (actionId, parameters) => api.triggerAction({actionId, parameters});
+        const files = await native("prepareIntegrationFixtures");
+        assert(files.image, "Integration fixtures could not be prepared.");
+        const initial = await success(api.getState());
+        const capabilities = await success(api.getCapabilities());
+        assert(capabilities.objectDescriptors.text && capabilities.objectDescriptors.shape, "Object descriptors are incomplete.");
+        assert(capabilities.modes.indexOf("board") >= 0 && capabilities.panels.indexOf("left") >= 0, "Modes or panels are missing.");
+        assert(capabilities.resourceCategories.length >= 4 && capabilities.exportFormats.indexOf("pdf") >= 0,
+            "Resource categories or export formats are missing.");
+        for (const [actionId, descriptor] of Object.entries(capabilities.actions)) {
+            assert(descriptor.parameters && descriptor.result && descriptor.availability,
+                "Action descriptor is incomplete: " + actionId);
+            assert(typeof descriptor.availability.available === "boolean", "Action availability is not explicit: " + actionId);
+            assert(descriptor.availability.available || descriptor.availability.reason,
+                "Unavailable actions must give a reason: " + actionId);
+        }
+        const documentId = initial.documentId;
+        const pages = await success(api.getPages({documentId}));
+        const page = await success(api.insertPage({documentId, index: pages.pages.length, expectedRevision: pages.documentRevision}));
+        assert(events.some(event => event.type === "pagesChanged" && event.data.operation === "insert" && event.data.affectedPageIds.indexOf(page.pageId) >= 0),
+            "The page insertion event is missing its operation or affected page.");
+        const target = {documentId, pageId: page.pageId};
+        await success(api.goToPage(target));
+        const geometry = {x: -100.25, y: -50.5, width: 240, height: 160};
+        const objects = async () => (await success(api.getObjects(target))).objects;
+        const get = async objectId => (await success(api.getObject({...target, objectId}))).object;
+        const add = source => api.addObject({...target, source, geometry});
+        const natural = await success(api.addObject({...target, source: {url: files.image}, geometry: {x: 20, y: 30}}));
+        assert(natural.object.geometry.width > 0 && natural.object.geometry.height > 0 && Math.abs(natural.object.geometry.x - 20) < 0.01,
+            "Omitting dimensions did not use the natural size at the requested position.");
+        assert(natural.resource && natural.resource.resourceId, "The insertion result lost the resource identity.");
+        await error(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0, width: 100}}), "INVALID_ARGUMENT");
+
+        const presetIndex = (initial.toolSettings.pen.presetIndex + 1) % 3;
+        const settings = await success(api.setToolSettings({tool: "pen", settings: {presetIndex, color: {rgb: "#4278A6", opacity: 0.7}}}));
+        assert(settings.presetIndex === presetIndex && settings.color.rgb === "#4278A6", "Tool settings do not reflect native ink settings.");
+        await error(api.setToolSettings({tool: "eraser", settings: {color: {rgb: "#123456", opacity: 1}}}), "UNSUPPORTED");
+        await error(api.setSettings({changes: {toolbarPosition: "top"}}), "INVALID_ARGUMENT");
+        const position = initial.settings.toolbarPosition === "top" ? "bottom" : "top";
+        assert((await success(api.setSettings({changes: {toolbarPosition: position}, persistence: "user"}))).toolbarPosition === position,
+            "The toolbar preference was not applied.");
+        await success(api.setSettings({changes: initial.settings, persistence: "user"}));
+        const background = await success(api.setBackground({...target, dark: !initial.background.dark, ruling: "none"}));
+        assert(background.dark !== initial.background.dark && background.ruling === "none", "The background did not change.");
+        const view = await success(api.setView({...target, zoom: 1.5, center: {x: 50, y: 40}}));
+        assert(Math.abs(view.zoom - 1.5) < 0.001, "Zoom is not absolute.");
+        const panels = (await success(api.getState())).panels;
+        for (const panelId of Object.keys(panels)) {
+            if (panels[panelId].available) {
+                assert((await success(api.setPanel({panelId, visible: true}))).visible, "The dock did not expand.");
+                assert(!(await success(api.setPanel({panelId, visible: false}))).visible, "The dock did not collapse.");
+            }
+        }
+        await success(api.setMode({mode: "documents"}));
+        await success(api.setMode({mode: "board"}));
+        await success(api.goToPage(target));
+
+        const catalog = await success(api.getResources({search: "Worldmap", limit: 10}));
+        assert(catalog.resources.length > 0, "The bundled Worldmap resource is missing.");
+        const map = catalog.resources[0];
+        const cleanup = await native("checkSessionCleanup", map.resourceId, files.image);
+        assert(cleanup.ok, cleanup.message);
+        const vector = (await success(add({resourceId: map.resourceId}))).object;
+        assert(vector.type === "svg" && vector.resourceId === map.resourceId && vector.resourceOrigin === map.url,
+            "Catalog insertion lost its source identity.");
+        const start = events.length;
+        assert(await native("insertNativeResource", map.resourceId), "Native library insertion failed.");
+        const nativeMap = (await objects()).find(object => object.objectId !== vector.objectId && object.resourceId === map.resourceId);
+        assert(nativeMap && events.slice(start).some(event => event.type === "objectCreated" && event.origin === "user"),
+            "Native library insertion lost its identity or user provenance.");
+        let nativeTool = null;
+        for (const category of capabilities.resourceCategories) {
+            const listed = await api.getResources({categoryId: category, limit: 100});
+            if (!listed.ok) continue;
+            nativeTool = listed.data.resources.find(resource => resource.origin === "nativeTool");
+            if (nativeTool) break;
+        }
+        assert(nativeTool && nativeTool.type === "tool" && nativeTool.availability === "available",
+            "Native tools are missing from the resource catalog.");
+        const toolResult = await success(add({resourceId: nativeTool.resourceId}));
+        const tool = toolResult.object;
+        assert(["ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"].indexOf(tool.type) >= 0,
+            "The native tool resource did not create a native tool object.");
+        assert(toolResult.geometry && toolResult.geometry.width > 0 && toolResult.geometry.height > 0,
+            "The native tool insertion did not report its effective geometry.");
+        const image = (await success(add({url: files.image}))).object;
+        assert(image.type === "image", "A raster resource has the wrong type.");
+        await success(add({url: files.remote}));
+        await error(add({url: files.broken}), "UNSUPPORTED");
+        const before = (await objects()).length;
+        const pending = add({url: files.delayed});
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await error(pending, "CONTEXT_CHANGED");
+        await success(api.goToPage(target));
+        assert((await objects()).length === before, "A delayed import left a partial object.");
+        for (let index = 0; index < 2; ++index)
+            await success(api.updateObject({...target, objectId: image.objectId, changes: {geometry: {width: 360}}}));
+        assert(Math.abs((await get(image.objectId)).geometry.width - 360) < 0.01, "Repeated resizing compounds the scale.");
+
+        const imported = await success(action("library.import", {url: files.image, persistence: "user"}));
+        assert((await success(action("library.setFavorite", {resourceId: imported.resourceId, favorite: true, persistence: "user"}))).favorite,
+            "The favorite was not saved.");
+        const saved = await success(action("library.saveObject", {...target, objectId: vector.objectId, name: "Saved map", persistence: "session"}));
+        assert((await success(add({resourceId: saved.resourceId}))).object.type === "svg", "Saved library content cannot be inserted.");
+        const web = await success(action("web.open", {url: files.html}));
+        assert(web.loaded && web.title === "OpenBoard API fixture", "Web completion preceded loading.");
+        await success(api.setMode({mode: "board"}));
+        const application = await success(action("web.addApplication", {url: files.html, name: "Web & test <API>", persistence: "session"}));
+        const widget = (await success(add({resourceId: application.resourceId}))).object;
+        assert(widget.type === "widget", "The web application was not loaded as a native widget.");
+        const audio = (await success(add({url: files.audio}))).object;
+        await success(action("media.play", {...target, objectId: audio.objectId}));
+        await success(action("media.pause", {...target, objectId: audio.objectId}));
+        await success(action("capture.start", {...target, source: "board", selection: "full", destination: "page", geometry}));
+
+        const folderId = initial.folders[0].folderId;
+        const folder = await success(action("folder.create", {folderId, name: "API checks"}));
+        const document = await success(action("document.create", {folderId, name: "API document"}));
+        await error(action("document.move", {documentId: document.documentId, folderId: folder.folderId,
+            expectedFolderId: folder.folderId, expectedRevision: "00000000-0000-0000-0000-000000000000"}), "CONTEXT_CHANGED");
+        await error(action("document.move", {documentId: document.documentId, folderId: initial.folders[0].folderId,
+            expectedFolderId: folder.folderId}), "CONTEXT_CHANGED");
+        const movedPages = await success(api.getPages({documentId: document.documentId}));
+        const moved = await success(action("document.move", {documentId: document.documentId, folderId: folder.folderId,
+            expectedFolderId: initial.folders[0].folderId, expectedRevision: movedPages.documentRevision}));
+        assert(moved.folderId === folder.folderId, "The document move result lost its parent identity.");
+        const unauthorized = new URL("unauthorized.pdf", new URL("../", files.pdf)).toString();
+        await error(action("document.export", {documentId, format: "pdf", url: unauthorized}), "INVALID_ARGUMENT");
+        for (const format of ["pdf", "openboard"]) {
+            const exported = await success(action("document.export", {documentId, format, url: files[format]}));
+            assert(exported.bytes > 100, "Export reported success without a file.");
+            const loaded = await success(action("document.import", {folderId: folder.folderId, url: exported.url}));
+            assert(loaded.documentId !== documentId, "Import reused the source document identity.");
+            assert(loaded.pageIds.length === (await success(api.getPages({documentId}))).pages.length, "Document import lost pages.");
+            for (const original of (await success(api.getPages({documentId}))).pages)
+                await success(api.getObjects({documentId, pageId: original.pageId}));
+        }
+        for (const [actionId, parameters] of [["document.import", {folderId}], ["document.export", {documentId, format: "pdf"}],
+            ["library.import", {persistence: "session"}]]) {
+            assert(await native("armFileDialogCancellation"), "The cancellation fixture was not armed.");
+            await error(action(actionId, parameters), "CANCELLED");
+        }
+        await error(action("unknown.action", {}), "UNSUPPORTED");
+        assert(events.some(event => event.type === "operationFinished" && event.origin === "api" && event.requestId),
+            "Action completion events were not published.");
+        for (const type of ["toolSettingsChanged", "settingsChanged", "backgroundChanged", "viewChanged", "panelChanged"])
+            assert(events.some(event => event.type === type && event.origin === "api"), "Missing native event: " + type);
+        assert(events.some(event => event.type === "contextChanged" && event.data.previous),
+            "Context changes must carry the previous context.");
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        const finalPages = await success(api.getPages({documentId}));
+        await success(api.deletePage({...target, expectedRevision: finalPages.documentRevision, confirmation: "none"}));
+    };
+}());

@@ -30,6 +30,7 @@
 #include "UBBoardController.h"
 
 #include <QtWidgets>
+#include <QScopedValueRollback>
 
 #include "adaptors/UBMetadataDcSubsetAdaptor.h"
 #include "adaptors/UBSvgSubsetAdaptor.h"
@@ -57,6 +58,7 @@
 #include "document/UBDocument.h"
 #include "document/UBDocumentController.h"
 #include "document/UBDocumentProxy.h"
+#include "document/UBDocumentToc.h"
 
 #include "domain/UBGraphicsGroupContainerItem.h"
 #include "domain/UBGraphicsItemUndoCommand.h"
@@ -68,6 +70,7 @@
 #include "domain/UBGraphicsWidgetItem.h"
 #include "domain/UBItem.h"
 #include "domain/UBPageSizeUndoCommand.h"
+#include "domain/UBSceneContentChange.h"
 
 #include "gui/UBBackgroundManager.h"
 #include "gui/UBFeaturesWidget.h"
@@ -151,8 +154,8 @@ void UBBoardController::init()
 
     auto persistenceManager{UBPersistenceManager::persistenceManager()};
     connect(persistenceManager, &UBPersistenceManager::documentSceneDuplicated, this, &UBBoardController::documentSceneDuplicated);
-    connect(persistenceManager, &UBPersistenceManager::documentSceneMoved, this, &UBBoardController::documentSceneMoved);
-    connect(persistenceManager, &UBPersistenceManager::documentSceneDeleted, this, &UBBoardController::documentSceneDeleted);
+    connect(persistenceManager, &UBPersistenceManager::documentPagesChanged, this, &UBBoardController::documentPagesChanged);
+    connect(persistenceManager, &UBPersistenceManager::documentPagesRemoved, this, &UBBoardController::documentPagesRemoved);
 
     std::shared_ptr<UBDocumentProxy> doc = UBPersistenceManager::persistenceManager()->createNewDocument();
 
@@ -521,8 +524,16 @@ void UBBoardController::connectToolbar()
     connect(mMainWindow->actionEraseAnnotations, SIGNAL(triggered()), this, SLOT(clearSceneAnnotation()));
     connect(mMainWindow->actionEraseBackground,SIGNAL(triggered()),this,SLOT(clearSceneBackground()));
 
-    connect(mMainWindow->actionUndo, SIGNAL(triggered()), UBApplication::undoStack, SLOT(undo()));
-    connect(mMainWindow->actionRedo, SIGNAL(triggered()), UBApplication::undoStack, SLOT(redo()));
+    connect(mMainWindow->actionUndo, &QAction::triggered, this, [this]
+    {
+        UBSceneContentChange change(mActiveScene.get(), UBNativeChange::user(UBNativeChange::Cause::Undo));
+        UBApplication::undoStack->undo();
+    });
+    connect(mMainWindow->actionRedo, &QAction::triggered, this, [this]
+    {
+        UBSceneContentChange change(mActiveScene.get(), UBNativeChange::user(UBNativeChange::Cause::Redo));
+        UBApplication::undoStack->redo();
+    });
     connect(mMainWindow->actionRedo, SIGNAL(triggered()), this, SLOT(startScript()));
     connect(mMainWindow->actionBack, SIGNAL( triggered()), this, SLOT(previousScene()));
     connect(mMainWindow->actionForward, SIGNAL(triggered()), this, SLOT(nextScene()));
@@ -574,68 +585,33 @@ void UBBoardController::documentSceneDuplicated(UBDocument* document, int index)
     }
 }
 
-void UBBoardController::documentSceneMoved(UBDocument* document, int fromIndex, int toIndex)
+void UBBoardController::documentPagesChanged(UBDocument* document, const QString& operation, const QStringList& affectedPageIds, const UBNativeChange& change)
 {
-    if (selectedDocument() == document->proxy())
-    {
-        int nextSceneIndex = mActiveSceneIndex;
+    if (!mActiveScene || selectedDocument() != document->proxy())
+        return;
+    const int index = document->toc()->findUuid(mActiveScene->uuid());
+    if (index < 0 || index == mActiveSceneIndex)
+        return;
 
-        if (fromIndex < mActiveSceneIndex && toIndex >= mActiveSceneIndex)
-        {
-            --nextSceneIndex;
-        }
-        else if (fromIndex > mActiveSceneIndex && toIndex <= mActiveSceneIndex)
-        {
-            ++nextSceneIndex;
-        }
-        else if (fromIndex == mActiveSceneIndex)
-        {
-            nextSceneIndex = toIndex;
-        }
-
-        if (nextSceneIndex == mActiveSceneIndex)
-        {
-            // no change
-            return;
-        }
-
-        if (UBApplication::applicationController->displayMode() == UBApplicationController::Board)
-        {
-            // directly change scene
-            setActiveDocumentScene(nextSceneIndex);
-        }
-        else
-        {
-            // just remember for the next time we switch to Board mode
-            mSwitchToSceneIndex = nextSceneIndex;
-        }
-    }
+    // Reordering storage entries does not require reloading the active scene.
+    mActiveSceneIndex = index;
+    mSwitchToSceneIndex = index;
+    selectedDocument()->setLastVisitedSceneIndex(index);
+    document->thumbnailScene()->hightlightItem(index);
+    emit activeSceneChangedDetailed(change);
 }
 
-void UBBoardController::documentSceneDeleted(UBDocument* document, int index)
+void UBBoardController::documentPagesRemoved(UBDocument* document, const QHash<QUuid, QUuid>& replacements,
+                                           const UBNativeChange& change)
 {
-    if (selectedDocument() == document->proxy())
-    {
-        int nextSceneIndex = mActiveSceneIndex;
-
-        if (index < mActiveSceneIndex || (index == mActiveSceneIndex && index == document->pageCount() && index > 0))
-        {
-            --nextSceneIndex;
-        }
-
-        if (UBApplication::applicationController->displayMode() == UBApplicationController::Board)
-        {
-            // directly change scene
-            mDeletingSceneIndex = index;
-            setActiveDocumentScene(nextSceneIndex);
-            mDeletingSceneIndex = -1;
-        }
-        else
-        {
-            // just remember for the next time we switch to Board mode
-            mSwitchToSceneIndex = nextSceneIndex;
-        }
-    }
+    if (!mActiveScene || selectedDocument() != document->proxy() || !replacements.contains(mActiveScene->uuid()))
+        return;
+    const int next = document->toc()->findUuid(replacements.value(mActiveScene->uuid()));
+    if (next < 0)
+        return;
+    QScopedValueRollback<int> deleting(mDeletingSceneIndex, mActiveSceneIndex);
+    setActiveDocumentScene(document->proxy(), next, false, false, change);
+    mSwitchToSceneIndex = next;
 }
 
 void UBBoardController::initToolbarTexts()
@@ -712,7 +688,12 @@ void UBBoardController::addScene()
     persistCurrentScene(false,true);
 
     auto document = UBDocument::getDocument(selectedDocument());
-    document->createPage(mActiveSceneIndex + 1);
+    if (!document->createPage(mActiveSceneIndex + 1))
+    {
+        QApplication::restoreOverrideCursor();
+        UBApplication::showMessage(tr("Could not create the page."));
+        return;
+    }
 
     QDateTime now = QDateTime::currentDateTime();
     selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(now));
@@ -771,6 +752,9 @@ UBGraphicsItem *UBBoardController::duplicateItem(UBItem *item)
 
     QGraphicsItem* commonItem = dynamic_cast<QGraphicsItem*>(item);
 
+    if (!commonItem || !mActiveScene || UBGraphicsItem::isProtected(commonItem))
+        return nullptr;
+
     if (commonItem)
     {
         qreal shifting = UBSettings::settings()->objectFrameWidth;
@@ -787,6 +771,7 @@ UBGraphicsItem *UBBoardController::duplicateItem(UBItem *item)
         QList<QGraphicsItem*> duplicatedItems;
         const QList<QGraphicsItem*> children = groupItem->childItems();
 
+        const bool undoEnabled = mActiveScene->isURStackIsEnabled();
         mActiveScene->setURStackEnable(false);
 
         for (QGraphicsItem* pIt : children)
@@ -814,14 +799,14 @@ UBGraphicsItem *UBBoardController::duplicateItem(UBItem *item)
         mActiveScene->addItem(duplicatedGroup);
         duplicatedGroup->setSelected(true);
 
-        mActiveScene->setURStackEnable(true);
+        mActiveScene->setURStackEnable(undoEnabled);
 
         retItem = duplicatedGroup;
     }
     else
     {
         QGraphicsItem *copiedItem = dynamic_cast<QGraphicsItem*>(item);
-        QGraphicsItem *gitem = dynamic_cast<QGraphicsItem*>(item->deepCopy());
+        QGraphicsItem *gitem = dynamic_cast<QGraphicsItem*>(UBItem::clone(item, UBItem::ClonePurpose::Duplicate));
 
         if (gitem)
         {
@@ -1145,10 +1130,6 @@ void UBBoardController::downloadURL(const QUrl& url, QString contentSourceUrl, c
     QString sUrl = url.toString();
     qDebug() << "something has been dropped on the board! Url is: " << sUrl.left(255);
 
-    QGraphicsItem *oldBackgroundObject = NULL;
-    if (isBackground)
-        oldBackgroundObject = mActiveScene->backgroundObject();
-
     if(url.scheme() == "openboardtool")
     {
         downloadFinished(true, url, QUrl(), "application/openboard-tool", QByteArray(), pPos, pSize, isBackground);
@@ -1168,7 +1149,8 @@ void UBBoardController::downloadURL(const QUrl& url, QString contentSourceUrl, c
             data = file.readAll();
         }
 
-        downloadFinished(true, formedUrl, QUrl(), contentType, data, pPos, pSize, isBackground, internalData);
+        const bool readable = (file.isOpen() && file.error() == QFileDevice::NoError) || QFileInfo(fileName).isDir();
+        downloadFinished(readable, formedUrl, QUrl(contentSourceUrl), contentType, data, pPos, pSize, isBackground, internalData);
         file.close();
     }
     else
@@ -1177,6 +1159,7 @@ void UBBoardController::downloadURL(const QUrl& url, QString contentSourceUrl, c
         sDownloadFileDesc desc;
         desc.modal = true;
         desc.srcUrl = sUrl;
+        desc.originalSrcUrl = contentSourceUrl;
         desc.currentSize = 0;
         desc.name = url.scheme() == "data" ? "Local data" : url.fileName();
         desc.totalSize = 0; // The total size will be retrieved during the download
@@ -1187,21 +1170,30 @@ void UBBoardController::downloadURL(const QUrl& url, QString contentSourceUrl, c
         UBDownloadManager::downloadManager()->addFileToDownload(desc);
     }
 
-    if (isBackground && oldBackgroundObject != mActiveScene->backgroundObject())
-    {
-        if (mActiveScene->isURStackIsEnabled()) { //should be deleted after scene own undo stack implemented
-            UBGraphicsItemUndoCommand* uc = new UBGraphicsItemUndoCommand(mActiveScene, oldBackgroundObject, mActiveScene->backgroundObject());
-            UBApplication::undoStack->push(uc);
-        }
-    }
-
-
 }
 
 
 UBItem *UBBoardController::downloadFinished(bool pSuccess, QUrl sourceUrl, QUrl contentUrl, QString pContentTypeHeader,
                                             QByteArray pData, QPointF pPos, QSize pSize,
                                             bool isBackground, bool internalData)
+{
+    const auto scene = mActiveScene;
+    if (!scene) return nullptr;
+    UBSceneContentChange change(scene.get(), UBNativeChangeScope::current());
+    auto* previousBackground = scene->backgroundObject();
+    auto* item = insertDownloadedContent(pSuccess, sourceUrl, contentUrl, pContentTypeHeader, pData, pPos, pSize, isBackground, internalData);
+    if (item) {
+        const QUrl source = contentUrl.isEmpty() ? sourceUrl : contentUrl;
+        item->setSource(source, UBFeaturesController::resourceId(source));
+        scene->notifyContentChange();
+    }
+    if (isBackground && previousBackground != scene->backgroundObject() && scene->isURStackIsEnabled())
+        UBApplication::undoStack->push(new UBGraphicsItemUndoCommand(scene, previousBackground, scene->backgroundObject()));
+    return item;
+}
+
+UBItem* UBBoardController::insertDownloadedContent(bool pSuccess, QUrl sourceUrl, QUrl contentUrl, QString pContentTypeHeader,
+                                                   QByteArray pData, QPointF pPos, QSize pSize, bool isBackground, bool internalData)
 {
     QString mimeType = pContentTypeHeader;
 
@@ -1519,8 +1511,12 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(int p
     return setActiveDocumentScene(selectedDocument(), pSceneIndex);
 }
 
-std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const int pSceneIndex, bool forceReload, bool onImport)
+std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::shared_ptr<UBDocumentProxy> pDocumentProxy,
+    const int pSceneIndex, bool forceReload, bool onImport, const UBNativeChange& change, const std::function<bool()>& isValid)
 {
+    if (!pDocumentProxy || pSceneIndex < 0 || (isValid && !isValid()))
+        return {};
+    const quint64 navigation = ++mNavigationGeneration;
     UBApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
     persistViewPositionOnCurrentScene();
 
@@ -1532,9 +1528,33 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::
     if (index >= sceneCount && sceneCount > 0)
         index = sceneCount - 1;
 
+    const QUuid targetId = document->toc()->uuid(index);
     std::shared_ptr<UBGraphicsScene> targetScene = document->loadScene(index);
 
+    // Loading may process native events. A newer navigation or an expired caller
+    // must not be overwritten when this older request resumes.
+    if (navigation != mNavigationGeneration || (isValid && !isValid()) ||
+        (!targetId.isNull() && (!targetScene || targetScene->uuid() != targetId || document->toc()->findUuid(targetId) < 0)))
+    {
+        UBApplication::restoreOverrideCursor();
+        return {};
+    }
+    if (!targetId.isNull())
+        index = document->toc()->findUuid(targetId);
+
     bool sceneChange = targetScene != mActiveScene;
+
+    if (targetScene && !sceneChange && !documentChange && !forceReload)
+    {
+        const bool indexChanged = mActiveSceneIndex != index;
+        mActiveSceneIndex = index;
+        pDocumentProxy->setLastVisitedSceneIndex(index);
+        document->thumbnailScene()->hightlightItem(index, true);
+        UBApplication::restoreOverrideCursor();
+        if (indexChanged)
+            emit activeSceneChangedDetailed(change);
+        return targetScene;
+    }
 
     if (targetScene)
     {
@@ -1613,6 +1633,7 @@ std::shared_ptr<UBGraphicsScene> UBBoardController::setActiveDocumentScene(std::
 
         auto document = UBDocument::getDocument(pDocumentProxy);
         document->thumbnailScene()->hightlightItem(mActiveSceneIndex, true);
+        emit activeSceneChangedDetailed(change);
     }
     else
     {
@@ -2383,7 +2404,7 @@ void UBBoardController::cut()
 
         if (ubItem && ubGi && !mActiveScene->tools().contains(gi))
         {
-            selected << ubItem->deepCopy();
+            selected << UBItem::clone(ubItem, UBItem::ClonePurpose::Snapshot);
             ubGi->remove();
         }
     }

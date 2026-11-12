@@ -7,6 +7,8 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBGraphicsGroupContainerItemDelegate.h
     UBGraphicsItemDelegate.cpp
     UBGraphicsItemDelegate.h
+    UBGraphicsItemEditUndoCommand.cpp
+    UBGraphicsItemEditUndoCommand.h
     UBGraphicsItemGroupUndoCommand.cpp
     UBGraphicsItemGroupUndoCommand.h
     UBGraphicsItemTransformUndoCommand.cpp
@@ -27,12 +29,16 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBGraphicsPolygonItem.h
     UBGraphicsScene.cpp
     UBGraphicsScene.h
+    UBGraphicsSceneChanges.cpp
+    UBSceneContentChange.h
     UBGraphicsStroke.cpp
     UBGraphicsStroke.h
     UBGraphicsStrokesGroup.cpp
     UBGraphicsStrokesGroup.h
     UBGraphicsSvgItem.cpp
     UBGraphicsSvgItem.h
+    UBGraphicsShapeItem.cpp
+    UBGraphicsShapeItem.h
     UBGraphicsTextItem.cpp
     UBGraphicsTextItem.h
     UBGraphicsTextItemDelegate.cpp

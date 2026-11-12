@@ -1,0 +1,185 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ * linking exception. See the LICENSE file for the full license text.
+ */
+
+/* Native integration checks; loaded only by the optional development host. */
+(function () {
+    "use strict";
+
+    function assert(condition, message) {
+        if (!condition) throw new Error(message);
+    }
+
+    async function success(result) {
+        const value = await result;
+        assert(value.ok, "Object check failed: " + JSON.stringify(value));
+        return value.data;
+    }
+
+    window.runOpenBoardObjectChecks = async function (api, fixture, events) {
+        const initial = await success(api.getState());
+        const pages = await success(api.getPages({documentId: initial.documentId}));
+        const page = await success(api.insertPage({documentId: initial.documentId, index: pages.pages.length, expectedRevision: pages.documentRevision}));
+        const target = {documentId: initial.documentId, pageId: page.pageId};
+        const rectangle = {shape: "rect", geometry: {x: -12.375, y: -60.125, width: 95.25, height: 59.5}};
+        const inactive = await api.addShape(Object.assign({}, target, rectangle));
+        assert(!inactive.ok && inactive.error.code === "CONTEXT_CHANGED", "Shape insertion must use the active page's native history.");
+        await success(api.goToPage(target));
+        const objects = async function () { return (await success(api.getObjects(target))).objects; };
+        const interaction = async function (name) {
+            const result = await new Promise(function (resolve) { fixture.runContentInteraction(name, resolve); });
+            assert(result, "The native interaction could not run: " + name);
+        };
+        const contentEvents = function (type, start) {
+            return events.slice(start || 0).filter(function (event) { return event.pageId === page.pageId && event.type === type; });
+        };
+
+        assert((await objects()).length === 0, "A blank page exposes internal graphics as objects.");
+        let start = events.length;
+        await interaction("beginPen");
+        const pending = await api.getObjects(target);
+        const pendingState = await api.getState();
+        const pendingShape = await api.addShape(Object.assign({}, target, rectangle));
+        assert(!pendingShape.ok && pendingShape.error.code === "BUSY", "Shape insertion interrupted an unfinished native gesture.");
+        assert(!pending.ok && pending.error.code === "BUSY" && !pendingState.ok && pendingState.error.code === "BUSY", "An unfinished native gesture was exposed as a committed snapshot.");
+        assert(contentEvents("strokeCommitted", start).length === 0, "A stroke was committed before release.");
+        await interaction("finishPen");
+        let drawn = await objects();
+        assert(drawn.length === 1 && drawn[0].type === "stroke" && drawn[0].tool === "pen", "A pen gesture must expose exactly one logical stroke: " + JSON.stringify(drawn));
+        const pen = drawn[0];
+        assert(pen.style.width > 0 && /^#[0-9A-F]{6}$/.test(pen.style.color.rgb), "The native stroke settings are missing.");
+        const committed = contentEvents("strokeCommitted", start);
+        assert(committed.length === 1 && committed[0].origin === "user" && committed[0].requestId === null && committed[0].data.objects[0].objectId === pen.objectId, "The finished gesture lost its native provenance or identity.");
+        const single = await success(api.getObject(Object.assign({objectId: pen.objectId}, target)));
+        assert(JSON.stringify(single.object) === JSON.stringify(pen), "Single-object and page snapshots disagree.");
+        const unknown = await api.getObject(Object.assign({objectId: "00000000-0000-4000-8000-000000000999"}, target));
+        assert(!unknown.ok && unknown.error.code === "NOT_FOUND", "An unknown object was not rejected.");
+
+        await interaction("marker");
+        drawn = await objects();
+        const marker = drawn.find(function (object) { return object.tool === "marker"; });
+        assert(drawn.length === 2 && marker && marker.objectId !== pen.objectId, "Marker and pen identities were merged.");
+        const beforeErase = new Map(drawn.map(function (object) { return [object.objectId, object]; }));
+        start = events.length;
+        await interaction("erase");
+        const erased = await objects();
+        assert(erased.length === 2 && erased.every(function (object) {
+            const original = beforeErase.get(object.objectId);
+            return original && object.contourRevision !== original.contourRevision && JSON.stringify(object.bounds) === JSON.stringify(original.bounds);
+        }), "Partial erasing must retain logical identities and detect changed contours inside unchanged bounds.");
+        assert(contentEvents("eraseCommitted", start).length === 1 && contentEvents("eraseCommitted", start)[0].data.objects.length === 2, "The eraser did not report the affected logical strokes.");
+
+        start = events.length;
+        await interaction("undo");
+        assert((await objects()).every(function (object) { return object.contourRevision === beforeErase.get(object.objectId).contourRevision; }), "Undo did not restore the original stroke contours.");
+        assert(contentEvents("objectChanged", start).every(function (event) { return event.origin === "user" && event.cause === "undo"; }), "Native undo lost its origin or cause.");
+        await interaction("redo");
+        assert(JSON.stringify(await objects()) === JSON.stringify(erased), "Redo did not restore the erased contours and identities.");
+        await interaction("undo");
+        start = events.length;
+        await interaction("undo");
+        drawn = await objects();
+        const removed = contentEvents("objectRemoved", start);
+        assert(drawn.length === 1 && drawn[0].objectId === pen.objectId && removed.length === 1 && removed[0].data.object.objectId === marker.objectId && removed[0].cause === "undo", "Removing a stroke through undo lost its tombstone.");
+        await interaction("redo");
+        assert((await objects()).some(function (object) { return object.objectId === marker.objectId; }), "Redo created a different logical stroke identity.");
+
+        start = events.length;
+        await interaction("selectPen");
+        const selected = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
+        assert(selected.selected && contentEvents("selectionChanged", start).length === 1 && contentEvents("objectChanged", start).length === 0, "Selection was confused with a content edit.");
+        await interaction("movePen");
+        const moved = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
+        assert(Math.abs(moved.bounds.x - pen.bounds.x - 30) < 0.01 && Math.abs(moved.bounds.y - pen.bounds.y - 25) < 0.01, "A native group movement was not reflected in stroke geometry.");
+        await interaction("undo");
+        const restored = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
+        assert(JSON.stringify(restored.bounds) === JSON.stringify(pen.bounds), "Undo did not restore the moved stroke geometry.");
+
+        await window.runOpenBoardEditChecks(api, fixture, target, [pen.objectId, marker.objectId]);
+
+        const beforeShapes = JSON.stringify(await objects());
+        start = events.length;
+        const invalidShapes = [
+            {shape: "triangle", geometry: rectangle.geometry},
+            {shape: "rect", geometry: {x: 0, y: 0, width: 0, height: 20}},
+            {shape: "rect", geometry: {x: 0, y: 0, width: -10, height: 20}},
+            {shape: "ellipse", geometry: {x: 0, y: 0, width: 10}},
+            {shape: "line", geometry: rectangle.geometry},
+            {shape: "arrow", geometry: {x1: 0, y1: 0, x2: 0, y2: 0}},
+            Object.assign({}, rectangle, {geometry: Object.assign({x1: 3}, rectangle.geometry)}),
+            Object.assign({}, rectangle, {style: {thickness: 0}}),
+            Object.assign({}, rectangle, {style: {outline: {rgb: "red", opacity: 1}}}),
+            Object.assign({}, rectangle, {style: {fill: {rgb: "#F2AA37", opacity: 1.1}}}),
+            Object.assign({}, rectangle, {style: {fill: {rgb: "#80F2AA37", opacity: 0.5}}})
+        ];
+        for (const parameters of invalidShapes) {
+            const result = await api.addShape(Object.assign({}, target, parameters));
+            assert(!result.ok && result.error.code === "INVALID_ARGUMENT", "Malformed shape parameters were accepted: " + JSON.stringify(result));
+        }
+        const unsupported = await api.addShape(Object.assign({}, target, {shape: "line", geometry: {x1: 0, y1: 0, x2: 100, y2: 0}, style: {fill: {rgb: "#000000", opacity: 1}}}));
+        assert(!unsupported.ok && unsupported.error.code === "UNSUPPORTED", "Line fill must fail explicitly.");
+        assert(JSON.stringify(await objects()) === beforeShapes && contentEvents("objectCreated", start).length === 0, "A failed insertion changed page content.");
+
+        for (const kind of ["rect", "ellipse", "line", "arrow"]) {
+            const box = kind === "rect" || kind === "ellipse";
+            const geometry = box ? rectangle.geometry : {x1: -12.375, y1: -60.125, x2: 83.875, y2: kind === "line" ? -60.125 : -0.625};
+            const style = {outline: {rgb: "#2356A0", opacity: 0.37193}, thickness: 3.375};
+            if (box) style.fill = {rgb: "#F2AA37", opacity: 0.61427};
+            start = events.length;
+            const result = await api.addShape(Object.assign({}, target, {shape: kind, geometry: geometry, style: style}));
+            assert(result.ok, "Cannot add " + kind + ": " + JSON.stringify(result));
+            const shape = result.data.object;
+            const readShape = async function () { return (await success(api.getObject(Object.assign({objectId: shape.objectId}, target)))).object; };
+            assert(shape.type === "shape" && shape.shape === kind && shape.geometry.coordinateSpace === "local", "Shape readback is incomplete.");
+            assert(Object.keys(geometry).every(function (key) { return shape.geometry[key] === geometry[key]; }), "Shape geometry changed during insertion.");
+            assert(Math.abs(shape.style.outline.opacity - style.outline.opacity) < 0.00002 && shape.style.thickness === style.thickness, "Shape styling was not applied.");
+            assert(JSON.stringify(await readShape()) === JSON.stringify(shape), "Insertion and readback disagree.");
+            const created = contentEvents("objectCreated", start);
+            assert(created.length === 1 && created[0].origin === "api" && created[0].requestId === result.requestId && created[0].data.object.objectId === shape.objectId, "Shape insertion lost its request provenance.");
+            await interaction("undo");
+            const missing = await api.getObject(Object.assign({objectId: shape.objectId}, target));
+            assert(!missing.ok && missing.error.code === "NOT_FOUND", "Native undo did not remove the shape.");
+            await interaction("redo");
+            assert(JSON.stringify(await readShape()) === JSON.stringify(shape), "Native redo changed the shape or its identity.");
+
+            for (const action of ["select", "move", "resize", "rotate"]) {
+                start = events.length;
+                const applied = await new Promise(function (resolve) { fixture.runShapeInteraction(shape.objectId, action, resolve); });
+                assert(applied, "Cannot " + action + " the native " + kind + " shape.");
+                const edited = await readShape();
+                if (action === "select") {
+                    assert(edited.selected && contentEvents("selectionChanged", start).length === 1 && contentEvents("objectChanged", start).length === 0, "Shape selection was confused with editing.");
+                } else {
+                    assert(JSON.stringify(edited.bounds) !== JSON.stringify(shape.bounds), "Native " + action + " did not update the shape bounds.");
+                    const changes = contentEvents("objectChanged", start);
+                    assert(changes.length === 1 && changes[0].origin === "user" && changes[0].requestId === null, "Native shape editing lost its provenance.");
+                    await interaction("undo");
+                    assert(JSON.stringify((await readShape()).bounds) === JSON.stringify(shape.bounds), "Undo did not restore the shape geometry after " + action + '.');
+                    await interaction("redo");
+                    assert(JSON.stringify((await readShape()).bounds) === JSON.stringify(edited.bounds), "Redo did not restore the edited shape.");
+                    await interaction("undo");
+                }
+            }
+        }
+
+        const defaults = (await success(api.addShape(Object.assign({}, target, rectangle)))).object;
+        assert(defaults.style.outline.rgb === "#000000" && defaults.style.outline.opacity === 1 && defaults.style.fill.opacity === 0 && defaults.style.thickness === 2, "Shape defaults are not deterministic.");
+        const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
+        await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
+        await success(api.goToPage(target));
+        const reopened = (await objects()).filter(function (object) { return object.type === "shape"; });
+        assert(reopened.length === savedShapes.length && reopened.every(function (object) {
+            const saved = savedShapes.find(function (candidate) { return candidate.objectId === object.objectId; });
+            return saved && saved.shape === object.shape && JSON.stringify(saved.bounds) === JSON.stringify(object.bounds) && JSON.stringify(saved.style) === JSON.stringify(object.style);
+        }), "Page navigation lost shape content, styles or identities.");
+
+        const state = await success(api.getState());
+        assert(events.every(function (event) { return event.sequence <= state.sequence; }), "Object events exceed the snapshot sequence.");
+        await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
+        const finalPages = await success(api.getPages({documentId: initial.documentId}));
+        await success(api.deletePage(Object.assign({expectedRevision: finalPages.documentRevision, confirmation: "none"}, target)));
+    };
+}());

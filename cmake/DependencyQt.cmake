@@ -9,6 +9,7 @@ set(QT_COMPONENTS
     PrintSupport
     Svg
     UiTools
+    WebChannel
     WebEngineWidgets
     Xml
 )

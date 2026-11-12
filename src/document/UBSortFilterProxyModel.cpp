@@ -7,7 +7,9 @@ UBSortFilterProxyModel::UBSortFilterProxyModel():
     setDynamicSortFilter(false);
     setSortCaseSensitivity(Qt::CaseInsensitive);
     setRecursiveFilteringEnabled(true);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     setAutoAcceptChildRows(true);
+#endif
 }
 
 bool UBSortFilterProxyModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
@@ -29,5 +31,11 @@ bool UBSortFilterProxyModel::lessThan(const QModelIndex &left, const QModelIndex
 bool UBSortFilterProxyModel::filterAcceptsRow(int sourceRow,
                                               const QModelIndex &sourceParent) const
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Qt 5 has no autoAcceptChildRows property. Keep descendants of matching folders.
+    for (QModelIndex ancestor = sourceParent; ancestor.isValid(); ancestor = ancestor.parent())
+        if (QSortFilterProxyModel::filterAcceptsRow(ancestor.row(), ancestor.parent()))
+            return true;
+#endif
     return QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent);
 }

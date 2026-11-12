@@ -29,6 +29,7 @@
 
 #include <QGraphicsItem>
 #include <QPointF>
+#include <QSaveFile>
 #include <QtGui>
 
 #include "UBFeaturesController.h"
@@ -368,6 +369,7 @@ UBFeaturesController::UBFeaturesController(QWidget *pParentWidget) :
     connect(&mCThread, SIGNAL(featureSent()), this, SIGNAL(featureAddedFromThread()));
     connect(&mCThread, SIGNAL(scanStarted()), this, SIGNAL(scanStarted()));
     connect(&mCThread, SIGNAL(scanFinished()), this, SIGNAL(scanFinished()));
+    connect(&mCThread, &UBFeaturesComputingThread::scanFinished, this, [this] { mReady = true; });
     connect(&mCThread, SIGNAL(maxFilesCountEvaluated(int)), this, SIGNAL(maxFilesCountEvaluated(int)));
     connect(&mCThread, SIGNAL(scanCategory(QString)), this, SIGNAL(scanCategory(QString)));
     connect(&mCThread, SIGNAL(scanPath(QString)), this, SIGNAL(scanPath(QString)));
@@ -508,7 +510,8 @@ int UBFeaturesController::featuresCount(const QUrl &currPath)
 
 bool UBFeaturesController::isInFavoriteList(QUrl url)
 {
-    return favoriteSet->contains(url);
+    const auto overrides = mTemporaryFavorites.value(url);
+    return overrides.isEmpty() ? favoriteSet->contains(url) : overrides.last().second;
 }
 
 bool UBFeaturesController::isDocumentInFavoriteList(QString documentFolderName)
@@ -566,25 +569,14 @@ void UBFeaturesController::loadFavoriteList()
     }
 }
 
-void UBFeaturesController::saveFavoriteList()
+bool UBFeaturesController::saveFavoriteList()
 {
-    QFile file( UBSettings::userDataDirectory() + "/favorites.dat" );
-    file.resize(0);
-    if (file.open(QIODevice::WriteOnly))
-    {
-        QDataStream out(&file);
-        int elementsNumber = favoriteSet->size();
-        out << elementsNumber;
-        for ( QSet<QUrl>::iterator it = favoriteSet->begin(); it != favoriteSet->end(); ++it )
-        {
-            out << (*it);
-        }
-        file.close();
-    }
-    else
-    {
-        qDebug() << "Could not write favorites list";
-    }
+    QSaveFile file(UBSettings::userDataDirectory() + "/favorites.dat");
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    QDataStream out(&file);
+    out << static_cast<int>(favoriteSet->size());
+    for (const QUrl& url : *favoriteSet) out << url;
+    return out.status() == QDataStream::Ok && file.commit();
 }
 
 QString UBFeaturesController::uniqNameForFeature(const UBFeature &feature, const QString &pName, const QString &pExtention) const
@@ -713,6 +705,7 @@ void UBFeaturesController::addToFavorite(const QUrl &path, const QString &name ,
             featuresModel->addItem( elem );
         }
     }
+    refreshFavorite(path, name);
 }
 
 void UBFeaturesController::removeFromFavorite( const QUrl &path, bool deleteManualy)
@@ -727,6 +720,85 @@ void UBFeaturesController::removeFromFavorite( const QUrl &path, bool deleteManu
     if (deleteManualy) {
         featuresModel->deleteFavoriteItem(path.toString());
     }
+    refreshFavorite(path);
+}
+
+bool UBFeaturesController::setFavorite(const QUrl& url, bool favorite, QObject* owner)
+{
+    if (owner) {
+        auto& overrides = mTemporaryFavorites[url];
+        for (int index = overrides.size() - 1; index >= 0; --index)
+            if (overrides[index].first == owner) overrides.removeAt(index);
+        overrides.append({owner, favorite});
+        connect(owner, &QObject::destroyed, this, [this, owner] { clearTemporaryFavorites(owner); });
+    } else {
+        const bool previous = favoriteSet->contains(url);
+        if (favorite) favoriteSet->insert(url); else favoriteSet->remove(url);
+        if (!saveFavoriteList()) {
+            if (previous) favoriteSet->insert(url); else favoriteSet->remove(url);
+            return false;
+        }
+    }
+    refreshFavorite(url);
+    return true;
+}
+
+void UBFeaturesController::clearTemporaryFavorites(QObject* owner)
+{
+    for (const QUrl& url : mTemporaryFavorites.keys()) {
+        auto& overrides = mTemporaryFavorites[url];
+        for (int index = overrides.size() - 1; index >= 0; --index)
+            if (overrides[index].first == owner) overrides.removeAt(index);
+        if (overrides.isEmpty()) mTemporaryFavorites.remove(url);
+        refreshFavorite(url);
+    }
+}
+
+void UBFeaturesController::refreshFavorite(const QUrl& url, const QString& name)
+{
+    featuresModel->deleteFavoriteItem(url.toString());
+    if (!isInFavoriteList(url) && !recentlyOpenDocuments.contains(url)) return;
+    const QString file = fileNameFromUrl(url);
+    const QString title = name.isEmpty() ? QFileInfo(file).fileName() : name;
+    const auto type = fileTypeFromUrl(file);
+    featuresModel->addItem(UBFeature(favoritePath + "/" + title, getIcon(file, type), title, url, type));
+}
+
+QString UBFeaturesController::resourceId(const QUrl& url)
+{
+    return QUuid::createUuidV5(QUuid("{71824d52-f34e-4e2b-987c-0c510a12e917}"), url.toEncoded()).toString(QUuid::WithoutBraces);
+}
+
+UBFeature UBFeaturesController::importResource(const QUrl& source, const QByteArray& data, const QString& name,
+                                               const QString& categoryId, const QString& temporaryDirectory)
+{
+    // Only writable user-library categories are destinations; application resources are read-only.
+    const QMap<QString, QUrl> destinations{{picturesPath, mUserPicturesDirectoryPath}, {audiosPath, mUserAudioDirectoryPath},
+        {moviesPath, mUserVideoDirectoryPath}, {appPath, mUserInteractiveDirectoryPath}};
+    if (!destinations.contains(categoryId) || name.trimmed().isEmpty() || name.contains('/') || name.contains('\\')
+        || name == "." || name == ".." || name.contains(QChar::Null)) return {};
+    const QString root = temporaryDirectory.isEmpty() ? destinations.value(categoryId).toLocalFile() : temporaryDirectory;
+    if (!QDir().mkpath(root)) return {};
+    const QFileInfo named(name);
+    QString path = QDir(root).filePath(name);
+    for (int index = 1; QFileInfo::exists(path); ++index)
+        path = QDir(root).filePath(named.completeBaseName() + "-" + QString::number(index) + "." + named.suffix());
+    if (source.isLocalFile() && QFileInfo(source.toLocalFile()).isDir()) {
+        if (!UBFileSystemUtils::copyDir(source.toLocalFile(), path)) { QDir(path).removeRecursively(); return {}; }
+    } else {
+        QSaveFile output(path);
+        if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) return {};
+    }
+    const auto type = fileTypeFromUrl(path);
+    UBFeature resource(categoryId + "/" + QFileInfo(path).fileName(), getIcon(path, type), name, QUrl::fromLocalFile(path), type);
+    featuresModel->addItem(resource);
+    return resource;
+}
+
+void UBFeaturesController::forgetResource(const QUrl& url)
+{
+    featuresModel->deleteFavoriteItem(url.toString());
+    featuresModel->deleteItem(url.toString());
 }
 
 void UBFeaturesController::addUserWidgetToLibrary(const QString &url, const QString &name)
@@ -1177,8 +1249,8 @@ UBFeature UBFeaturesController::copyItemToFolder( const QUrl &url, const UBFeatu
     QString destPath = dest.getFullPath().toLocalFile();
     QString destVirtualPath = dest.getFullVirtualPath();
     QString newFullPath = destPath + "/" + name;
-    if (!sourcePath.compare(newFullPath, Qt::CaseInsensitive))
-        QFile(sourcePath).copy(newFullPath);
+    if (sourcePath.compare(newFullPath, Qt::CaseInsensitive) && !UBFileSystemUtils::copy(sourcePath, newFullPath))
+        return {};
 
     QImage thumb = getIcon(newFullPath);
 
@@ -1312,5 +1384,4 @@ void UBFeaturesController::assignPathListView(UBFeaturesListView *pList)
     pathItemDelegate = new UBFeaturesPathItemDelegate(this);
     pList->setItemDelegate(pathItemDelegate);
 }
-
 

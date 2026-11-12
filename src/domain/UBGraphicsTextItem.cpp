@@ -30,6 +30,7 @@
 #include <QtGui>
 #include "UBGraphicsGroupContainerItem.h"
 #include "UBGraphicsTextItem.h"
+#include "UBSceneContentChange.h"
 #include "UBGraphicsTextItemDelegate.h"
 #include "UBGraphicsScene.h"
 #include "UBGraphicsDelegateFrame.h"
@@ -284,6 +285,9 @@ void UBGraphicsTextItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 
 void UBGraphicsTextItem::keyPressEvent(QKeyEvent *event)
 {
+    const auto cause = event->matches(QKeySequence::Undo) ? UBNativeChange::Cause::Undo
+                     : event->matches(QKeySequence::Redo) ? UBNativeChange::Cause::Redo : UBNativeChange::Cause::Direct;
+    UBSceneContentChange contentChange(scene().get(), UBNativeChange::user(cause));
     if (Delegate() && !Delegate()->keyPressEvent(event)) {
         qDebug() << "UBGraphicsTextItem::keyPressEvent(QKeyEvent *event) has been rejected by delegate. Don't call base class method";
         return;
@@ -462,6 +466,7 @@ void UBGraphicsTextItem::contentsChanged()
     if (scene())
     {
         scene()->setModified(true);
+        scene()->notifyContentChange();
     }
 }
 

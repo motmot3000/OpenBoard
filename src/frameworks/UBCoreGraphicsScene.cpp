@@ -42,20 +42,24 @@ UBCoreGraphicsScene::UBCoreGraphicsScene(QObject * parent)
 
 UBCoreGraphicsScene::~UBCoreGraphicsScene()
 {
-    //we must delete removed items that are no more in any scene
-    //at groups deleting some items can be added to mItemsToDelete, so we need to use iterators.
-    foreach(QGraphicsItem* item, mItemsToDelete)
+    for (auto* item : mItemsByUuid)
     {
-        if (item)
-        {
-            if (item->scene() == NULL || item->scene() == this)
-            {
-                delete item;
-                item = NULL;
-            }
-        }
+        item->mRegisteredScene.clear();
+        item->mRegisteredGraphicsItem = nullptr;
+    }
+    mItemsByUuid.clear();
+
+    // Qt owns attached items and their children. Only detached roots need manual cleanup.
+    QSet<QGraphicsItem*> detachedRoots;
+    for (auto* item : mItemsToDelete)
+    {
+        while (item->parentItem())
+            item = item->parentItem();
+        if (!item->scene())
+            detachedRoots.insert(item);
     }
     mItemsToDelete.clear();
+    qDeleteAll(detachedRoots);
 }
 
 void UBCoreGraphicsScene::addItem(QGraphicsItem* item)
@@ -71,23 +75,13 @@ void UBCoreGraphicsScene::addItem(QGraphicsItem* item)
     if (item->scene() != this)
         QGraphicsScene::addItem(item);
 
-    UBItem* ubitem = dynamic_cast<UBItem*>(item);
-
-    if (ubitem)
-    {
-        mItemsByUuid[ubitem->uuid()] = item;
-    }
+    registerItemIdentity(item);
 }
 
 
 void UBCoreGraphicsScene::removeItem(QGraphicsItem* item, bool forceDelete)
 {
-    UBItem* ubitem = dynamic_cast<UBItem*>(item);
-
-    if (ubitem)
-    {
-        mItemsByUuid.remove(ubitem->uuid());
-    }
+    unregisterItemTree(item);
 
     QGraphicsScene::removeItem(item);
     if (forceDelete)
@@ -100,7 +94,8 @@ bool UBCoreGraphicsScene::deleteItem(QGraphicsItem* item)
 {
     if(mItemsToDelete.contains(item))
     {
-        mItemsToDelete.remove(item);
+        for (auto it = mItemsToDelete.begin(); it != mItemsToDelete.end();)
+            it = (*it == item || item->isAncestorOf(*it)) ? mItemsToDelete.erase(it) : ++it;
         delete item;
         item = NULL;
         return true;
@@ -125,5 +120,45 @@ void UBCoreGraphicsScene::addItemToDeletion(QGraphicsItem *item)
 
 QGraphicsItem* UBCoreGraphicsScene::itemForUuid(const QUuid& uuid) const
 {
-    return mItemsByUuid.value(uuid, nullptr);
+    QGraphicsItem* result = nullptr;
+    for (auto* item : mItemsByUuid.values(uuid))
+    {
+        auto* graphics = item->mRegisteredGraphicsItem;
+        if (graphics && graphics->scene() == this)
+        {
+            if (result && result != graphics)
+                return nullptr;
+            result = graphics;
+        }
+    }
+    return result;
+}
+
+void UBCoreGraphicsScene::registerItemIdentity(QGraphicsItem* graphics)
+{
+    if (auto* item = dynamic_cast<UBItem*>(graphics))
+    {
+        if (item->mRegisteredScene)
+            item->mRegisteredScene->unregisterItemIdentity(item);
+        item->mRegisteredScene = this;
+        item->mRegisteredGraphicsItem = graphics;
+        mItemsByUuid.insert(item->uuid(), item);
+    }
+    for (auto* child : graphics->childItems())
+        registerItemIdentity(child);
+}
+
+void UBCoreGraphicsScene::unregisterItemIdentity(UBItem* item)
+{
+    mItemsByUuid.remove(item->uuid(), item);
+    item->mRegisteredScene.clear();
+    item->mRegisteredGraphicsItem = nullptr;
+}
+
+void UBCoreGraphicsScene::unregisterItemTree(QGraphicsItem* graphics)
+{
+    if (auto* item = dynamic_cast<UBItem*>(graphics); item && item->mRegisteredScene == this)
+        unregisterItemIdentity(item);
+    for (auto* child : graphics->childItems())
+        unregisterItemTree(child);
 }

@@ -1,6 +1,11 @@
 target_sources(${PROJECT_NAME} PRIVATE
     UBDocument.cpp
     UBDocument.h
+    UBDocumentPageCopy.cpp
+    UBDocumentPageCopy.h
+    UBDocumentPageDeletion.cpp
+    UBDocumentPageRemoval.cpp
+    UBDocumentPageRemoval.h
     UBDocumentContainer.cpp
     UBDocumentContainer.h
     UBDocumentController.cpp
@@ -9,6 +14,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBDocumentProxy.h
     UBDocumentToc.cpp
     UBDocumentToc.h
+    UBPageMutationOptions.h
     UBSortFilterProxyModel.cpp
     UBSortFilterProxyModel.h
     UBTocSerializer.cpp

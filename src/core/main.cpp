@@ -32,6 +32,7 @@
 #include "frameworks/UBFileSystemUtils.h"
 
 #include "UBApplication.h"
+#include "UBApplicationProfile.h"
 #include "UBSettings.h"
 #ifdef QT_DEBUG
 #include "UBWidgetInspector.h"
@@ -134,7 +135,33 @@ int main(int argc, char *argv[])
         argc++;
     }
 
-    UBApplication app("OpenBoard", argc, argv);
+    bool apiTestRequested = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        apiTestRequested = apiTestRequested || argument == "--api-test" || argument == "--api-test-smoke";
+    }
+
+    // The API test host runs on a disposable profile so that no user document
+    // or setting is touched.
+    // This owner must outlive the application, including persistence and WebEngine teardown.
+    std::unique_ptr<UBApplicationProfile> profile;
+    if (apiTestRequested)
+    {
+#ifndef OPENBOARD_ENABLE_API_TEST_HOST
+        qCritical() << "This build does not include the API test host.";
+        return EXIT_FAILURE;
+#endif
+        QString error;
+        profile = UBApplicationProfile::createTemporary(&error);
+        if (!profile)
+        {
+            qCritical() << "Cannot create the temporary profile:" << error;
+            return EXIT_FAILURE;
+        }
+    }
+
+    UBApplication app("OpenBoard", argc, argv, profile ? profile->rootPath() : QString());
 
 #ifdef QT_DEBUG
     app.installEventFilter(new UBWidgetInspector(&app));

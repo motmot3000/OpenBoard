@@ -230,6 +230,7 @@ void UBSelectionFrame::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 
     foreach (UBGraphicsItemDelegate *curDelegate, mEnclosedtems)
     {
+        if (UBGraphicsItem::isProtected(curDelegate->delegated())) continue;
         switch (static_cast<int>(mOperationMode)) {
         case om_moving : {
             QGraphicsItem *item = curDelegate->delegated();
@@ -585,5 +586,4 @@ QList<QGraphicsItem*> UBSelectionFrame::enclosedGraphicsItems()
 
     return result;
 }
-
 
