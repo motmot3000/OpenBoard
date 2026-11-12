@@ -38,10 +38,11 @@
 #include <QUndoCommand>
 #include <functional>
 
-#include "core/UB.h"
 #include "core/UBApplicationController.h"
 #include "core/UBNativeChange.h"
 #include "document/UBDocumentContainer.h"
+
+#include "domain/shapes/UBShapeFactory.h"
 
 class UBMainWindow;
 class UBApplication;
@@ -67,6 +68,7 @@ class UBItem;
 class UBGraphicsItem;
 class UBToolbarButtonGroup;
 class UBColorPreferencesDialog;
+class UBStylePalette;
 
 
 class UBBoardController : public UBDocumentContainer
@@ -181,6 +183,8 @@ class UBBoardController : public UBDocumentContainer
             return mPaletteManager;
         }
 
+        UBShapeFactory& shapeFactory();
+
         void notifyCache(bool visible);
         void notifyPageChanged();
         void displayMetaData(QMap<QString, QString> metadatas);
@@ -204,6 +208,8 @@ class UBBoardController : public UBDocumentContainer
         {
             return mInitialDocumentScene;
         }
+
+        UBStylePalette* stylePalette() const;
 
     public slots:
         void showDocumentsDialog();
@@ -344,8 +350,11 @@ class UBBoardController : public UBDocumentContainer
         QList<std::shared_ptr<UBDocument>> mRecentDocuments;
         QList<QAction*> mColorActions;
         UBToolbarButtonGroup* mColorChoice{nullptr};
+        UBStylePalette* mStylePalette{nullptr};
 
         QTimer *mAutosaveTimer;
+
+        UBShapeFactory mShapeFactory;
 
     private slots:
         void stylusToolDoubleClicked(int tool);

@@ -292,6 +292,12 @@ QJsonObject UBOpenBoardAPI::capabilities() const
 
 QString UBOpenBoardAPI::toolName(int tool)
 {
+#if __has_include("domain/shapes/UBShapeFactory.h")
+    // The shapes palette draws with a tool of its own. It is reported but
+    // cannot be selected through setTool: a shape kind would be missing.
+    if (tool == UBStylusTool::Drawing)
+        return QStringLiteral("shape");
+#endif
     return tool >= 0 && tool < toolNames.size() ? toolNames.at(tool) : QString();
 }
 

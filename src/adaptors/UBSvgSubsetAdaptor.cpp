@@ -103,6 +103,8 @@ const QString tStrokeGroup = "strokeGroup";
 const QString tGroups = "groups";
 const QString aId = "id";
 
+UBSvgSubsetAdaptor::UBSvgAdaptorExtension* UBSvgSubsetAdaptor::sAdaptorExtension = nullptr;
+
 
 QString UBSvgSubsetAdaptor::toSvgTransform(const QTransform& matrix)
 {
@@ -370,6 +372,10 @@ QVersionNumber UBSvgSubsetAdaptor::sceneVersion(const QString& xmlContent)
     return QVersionNumber::fromString(xmlContent.mid(quoteStartIndex + 1, quoteEndIndex - quoteStartIndex - 1));
 }
 
+void UBSvgSubsetAdaptor::registerAdapterExtension(UBSvgSubsetAdaptor::UBSvgAdaptorExtension* extension)
+{
+    sAdaptorExtension = extension;
+}
 
 std::shared_ptr<UBGraphicsScene> UBSvgSubsetAdaptor::loadScene(std::shared_ptr<UBDocumentProxy> proxy, const QByteArray& pArray)
 {
@@ -391,7 +397,10 @@ UBSvgSubsetAdaptor::UBSvgSubsetReader::UBSvgSubsetReader(std::shared_ptr<UBDocum
     , mDocumentPath(pProxy->persistencePath())
     , mGroupHasInfo(false)
 {
-    // NOOP
+    if (UBSvgSubsetAdaptor::sAdaptorExtension)
+    {
+        mReaderExtension = std::unique_ptr<UBSvgReaderExtension>(sAdaptorExtension->createSvgReaderExtension(mXmlReader));
+    }
 }
 
 
@@ -656,6 +665,26 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             mStrokeTool = mXmlReader.attributes().value(mNamespaceUri, "stroke-tool").toString();
             mStrokeWidth = mXmlReader.attributes().value(mNamespaceUri, "stroke-width").toDouble();
             currentStroke = nullptr;
+
+            auto role = mXmlReader.attributes().value(mNamespaceUri, "role");
+
+            if (!role.isNull())
+            {
+                currentStroke = readStroke();
+
+                if (role.toString() == "outline")
+                {
+                    currentStroke->setRole(UBGraphicsStroke::OUTLINE);
+                }
+                else if (role.toString() == "fill")
+                {
+                    currentStroke->setRole(UBGraphicsStroke::FILL);
+                }
+                else if (role.toString() == "marker")
+                {
+                    currentStroke->setRole(UBGraphicsStroke::MARKER);
+                }
+            }
         }
         else if (name == "polygon" || name == "line")
         {
@@ -1029,6 +1058,10 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             //considering groups section at the end of the document
             readGroupRoot();
         }
+        else if (mReaderExtension)
+        {
+            mReaderExtension->readerExtension(scene());
+        }
         else
         {
             // NOOP
@@ -1256,7 +1289,10 @@ UBSvgSubsetAdaptor::UBSvgSubsetWriter::UBSvgSubsetWriter(std::shared_ptr<UBDocum
     , mPageId(pageId)
 
 {
-    // NOOP
+    if (UBSvgSubsetAdaptor::sAdaptorExtension)
+    {
+        mWriterExtension = std::unique_ptr<UBSvgWriterExtension>(sAdaptorExtension->createSvgWriterExtension(mXmlWriter));
+    }
 }
 
 
@@ -1421,19 +1457,19 @@ bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::persistScene(std::shared_ptr<UBDocum
 
                         groupHoldsInfo = true;
                     }
-                }
 
-                if (stroke && !stroke->hasPressure())
-                {
-
-                    strokeToSvgPolyline(stroke, groupHoldsInfo);
-
-                    //we can dequeue all polygons belonging to that stroke
-                    foreach(UBGraphicsPolygonItem* gi, stroke->polygons())
+                    if (stroke->role() == UBGraphicsStroke::OUTLINE)
                     {
-                        items.removeOne(gi);
+                        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "role", "outline");
                     }
-                    continue;
+                    else if (stroke->role() == UBGraphicsStroke::FILL)
+                    {
+                        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "role", "fill");
+                    }
+                    else if (stroke->role() == UBGraphicsStroke::MARKER)
+                    {
+                        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "role", "marker");
+                    }
                 }
             }
 
@@ -1579,6 +1615,11 @@ bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::persistScene(std::shared_ptr<UBDocum
         {
             persistGroupToDom(groupItem, &groupRoot, &groupDomDocument);
             continue;
+        }
+
+        if (mWriterExtension)
+        {
+            mWriterExtension->writerExtension(item);
         }
     }
 
@@ -1728,81 +1769,6 @@ void UBSvgSubsetAdaptor::UBSvgSubsetWriter::polygonItemToSvgLine(UBGraphicsPolyg
 
 }
 
-
-void UBSvgSubsetAdaptor::UBSvgSubsetWriter::strokeToSvgPolyline(UBGraphicsStroke* stroke, bool groupHoldsInfo)
-{
-    QList<UBGraphicsPolygonItem*> pols = stroke->polygons();
-
-    if (pols.length() > 0)
-    {
-        mXmlWriter.writeStartElement("polyline");
-        QVector<QPointF> points;
-
-        foreach(UBGraphicsPolygonItem* polygon, pols)
-        {
-            points << polygon->originalLine().p1();
-        }
-
-        points << pols.last()->originalLine().p2();
-
-        // SVG renderers (Chrome) do not like line withe where x1/y1 == x2/y2
-        if (points.size() == 2 && (points.at(0) == points.at(1)))
-        {
-            points[1] = QPointF(points[1].x() + 0.01, points[1].y());
-        }
-
-        QString svgPoints = pointsToSvgPointsAttribute(points);
-        mXmlWriter.writeAttribute("points", svgPoints);
-
-        UBGraphicsPolygonItem* firstPolygonItem = pols.at(0);
-
-        mXmlWriter.writeAttribute("fill", "none");
-        mXmlWriter.writeAttribute("stroke-width", QString::number(firstPolygonItem->originalWidth(), 'f', 2));
-        mXmlWriter.writeAttribute("stroke", firstPolygonItem->brush().color().name());
-        mXmlWriter.writeAttribute("stroke-opacity", QString("%1").arg(firstPolygonItem->brush().color().alphaF()));
-        mXmlWriter.writeAttribute("stroke-linecap", "round");
-
-        if (!groupHoldsInfo)
-        {
-
-            mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "z-value", QString("%1").arg(firstPolygonItem->zValue()));
-
-            mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri
-                                      , "fill-on-dark-background", firstPolygonItem->colorOnDarkBackground().name());
-            mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri
-                                      , "fill-on-light-background", firstPolygonItem->colorOnLightBackground().name());
-        }
-
-        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "uuid", UBStringUtils::toCanonicalUuid(firstPolygonItem->uuid()));
-        if (firstPolygonItem->parentItem()) {
-            mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "parent", firstPolygonItem->strokesGroup()->uuid().toString(QUuid::WithoutBraces));
-        }
-
-        mXmlWriter.writeEndElement();
-    }
-}
-
-
-void UBSvgSubsetAdaptor::UBSvgSubsetWriter::strokeToSvgPolygon(UBGraphicsStroke* stroke, bool groupHoldsInfo)
-{
-    QList<UBGraphicsPolygonItem*> pis = stroke->polygons();
-
-    if (pis.length() > 0)
-    {
-        QPolygonF united;
-
-        foreach(UBGraphicsPolygonItem* pi, pis)
-        {
-            united = united.united(pi->polygon());
-        }
-
-
-        QScopedPointer<UBGraphicsPolygonItem> clone(static_cast<UBGraphicsPolygonItem*>(pis.at(0)->deepCopy()));
-        clone->setPolygon(united);
-
-        polygonItemToSvgPolygon(clone.get(), groupHoldsInfo);
-    }
-}
 
 void UBSvgSubsetAdaptor::UBSvgSubsetWriter::polygonItemToSvgPolygon(UBGraphicsPolygonItem* polygonItem, bool groupHoldsInfo)
 {
@@ -2098,6 +2064,109 @@ UBGraphicsPolygonItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::polygonItemFromLin
     return polygonItem;
 }
 
+
+void UBSvgSubsetAdaptor::UBSvgSubsetWriter::pixmapItemToLinkedImage(UBGraphicsPixmapItem* pixmapItem)
+{
+    if (!pixmapItem->mediaAssets().isEmpty())
+    {
+        mXmlWriter.writeStartElement("image");
+
+        QString fileName = pixmapItem->mediaAssets().at(0);
+
+        mXmlWriter.writeAttribute(nsXLink, "href", fileName);
+
+        graphicsItemToSvg(pixmapItem);
+
+        mXmlWriter.writeEndElement();
+    }
+}
+
+
+UBGraphicsPixmapItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::pixmapItemFromSvg()
+{
+    UBGraphicsPixmapItem* pixmapItem = nullptr;
+
+    auto imageHref = mXmlReader.attributes().value(nsXLink, "href");
+
+    if (!imageHref.isNull())
+    {
+        pixmapItem = new UBGraphicsPixmapItem();
+        QString href = imageHref.toString();
+        const auto asset = UBFileSystemUtils::normalizeFilePath(href);
+        QImageReader rdr(mDocumentPath + "/" + asset);
+        rdr.setAutoTransform(true);
+        QImage img = rdr.read();
+        QPixmap pix = QPixmap::fromImage(img);
+        pixmapItem->setPixmap(pix);
+        pixmapItem->setMediaAsset(mDocumentPath, asset);
+        graphicsItemFromSvg(pixmapItem);
+    }
+    else
+    {
+        qWarning() << "cannot make sense of image href value";
+    }
+
+    return pixmapItem;
+}
+
+
+void UBSvgSubsetAdaptor::UBSvgSubsetWriter::svgItemToLinkedSvg(UBGraphicsSvgItem* svgItem)
+{
+
+    mXmlWriter.writeStartElement("image");
+
+    QString fileName = svgItem->mediaAssets().at(0);
+
+
+    mXmlWriter.writeAttribute(nsXLink, "href", fileName);
+
+    graphicsItemToSvg(svgItem);
+
+    mXmlWriter.writeEndElement();
+}
+
+
+bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::shapeItemToLinkedSvg(UBGraphicsShapeItem* item)
+{
+    if (!item->sceneTransform().isAffine() || !item->persistAsset(mDocumentPath))
+        return false;
+
+    const auto& definition = item->definition();
+    const auto attribute = [this](const QString& name, const QString& value)
+    {
+        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "shape-" + name, value);
+    };
+    const auto numeric = [&attribute](const QString& name, qreal value)
+    {
+        attribute(name, QString::number(value, 'g', 17));
+    };
+    mXmlWriter.writeStartElement("image");
+    mXmlWriter.writeAttribute(nsXLink, "href", item->mediaAssets().first());
+    mXmlWriter.writeAttribute("x", "0");
+    mXmlWriter.writeAttribute("y", "0");
+    mXmlWriter.writeAttribute("width", QString::number(item->svgSize().width()));
+    mXmlWriter.writeAttribute("height", QString::number(item->svgSize().height()));
+    const QPointF origin = item->boundingRect().topLeft();
+    const QTransform fallback = QTransform::fromTranslate(origin.x(), origin.y()) * item->sceneTransform();
+    mXmlWriter.writeAttribute("transform", toSvgTransform(fallback));
+    attribute("version", "1");
+    attribute("kind", UBGraphicsShapeItem::kindName(definition.kind));
+    numeric("x1", definition.first.x());
+    numeric("y1", definition.first.y());
+    numeric("x2", definition.second.x());
+    numeric("y2", definition.second.y());
+    numeric("thickness", definition.thickness);
+    numeric("opacity", item->opacity());
+    attribute("outline", definition.outline.name(QColor::HexRgb));
+    numeric("outline-opacity", definition.outline.alphaF());
+    attribute("fill", definition.fill.name(QColor::HexRgb));
+    numeric("fill-opacity", definition.fill.alphaF());
+    attribute("transform", toSvgTransform(item->sceneTransform()));
+    graphicsItemToSvg(item, false);
+    mXmlWriter.writeEndElement();
+    return true;
+}
+
 QList<UBGraphicsPolygonItem*> UBSvgSubsetAdaptor::UBSvgSubsetReader::polygonItemsFromPolylineSvg(const QColor& pDefaultColor)
 {
     auto strokeWidth = mXmlReader.attributes().value("stroke-width");
@@ -2227,111 +2296,6 @@ QList<UBGraphicsPolygonItem*> UBSvgSubsetAdaptor::UBSvgSubsetReader::polygonItem
     }
 
     return polygonItems;
-}
-
-
-
-
-void UBSvgSubsetAdaptor::UBSvgSubsetWriter::pixmapItemToLinkedImage(UBGraphicsPixmapItem* pixmapItem)
-{
-    if (!pixmapItem->mediaAssets().isEmpty())
-    {
-        mXmlWriter.writeStartElement("image");
-
-        QString fileName = pixmapItem->mediaAssets().at(0);
-
-        mXmlWriter.writeAttribute(nsXLink, "href", fileName);
-
-        graphicsItemToSvg(pixmapItem);
-
-        mXmlWriter.writeEndElement();
-    }
-}
-
-
-UBGraphicsPixmapItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::pixmapItemFromSvg()
-{
-    UBGraphicsPixmapItem* pixmapItem = nullptr;
-
-    auto imageHref = mXmlReader.attributes().value(nsXLink, "href");
-
-    if (!imageHref.isNull())
-    {
-        pixmapItem = new UBGraphicsPixmapItem();
-        QString href = imageHref.toString();
-        const auto asset = UBFileSystemUtils::normalizeFilePath(href);
-        QImageReader rdr(mDocumentPath + "/" + asset);
-        rdr.setAutoTransform(true);
-        QImage img = rdr.read();
-        QPixmap pix = QPixmap::fromImage(img);
-        pixmapItem->setPixmap(pix);
-        pixmapItem->setMediaAsset(mDocumentPath, asset);
-        graphicsItemFromSvg(pixmapItem);
-    }
-    else
-    {
-        qWarning() << "cannot make sense of image href value";
-    }
-
-    return pixmapItem;
-}
-
-
-void UBSvgSubsetAdaptor::UBSvgSubsetWriter::svgItemToLinkedSvg(UBGraphicsSvgItem* svgItem)
-{
-
-    mXmlWriter.writeStartElement("image");
-
-    QString fileName = svgItem->mediaAssets().at(0);
-
-
-    mXmlWriter.writeAttribute(nsXLink, "href", fileName);
-
-    graphicsItemToSvg(svgItem);
-
-    mXmlWriter.writeEndElement();
-}
-
-
-bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::shapeItemToLinkedSvg(UBGraphicsShapeItem* item)
-{
-    if (!item->sceneTransform().isAffine() || !item->persistAsset(mDocumentPath))
-        return false;
-
-    const auto& definition = item->definition();
-    const auto attribute = [this](const QString& name, const QString& value)
-    {
-        mXmlWriter.writeAttribute(UBSettings::uniboardDocumentNamespaceUri, "shape-" + name, value);
-    };
-    const auto numeric = [&attribute](const QString& name, qreal value)
-    {
-        attribute(name, QString::number(value, 'g', 17));
-    };
-    mXmlWriter.writeStartElement("image");
-    mXmlWriter.writeAttribute(nsXLink, "href", item->mediaAssets().first());
-    mXmlWriter.writeAttribute("x", "0");
-    mXmlWriter.writeAttribute("y", "0");
-    mXmlWriter.writeAttribute("width", QString::number(item->svgSize().width()));
-    mXmlWriter.writeAttribute("height", QString::number(item->svgSize().height()));
-    const QPointF origin = item->boundingRect().topLeft();
-    const QTransform fallback = QTransform::fromTranslate(origin.x(), origin.y()) * item->sceneTransform();
-    mXmlWriter.writeAttribute("transform", toSvgTransform(fallback));
-    attribute("version", "1");
-    attribute("kind", UBGraphicsShapeItem::kindName(definition.kind));
-    numeric("x1", definition.first.x());
-    numeric("y1", definition.first.y());
-    numeric("x2", definition.second.x());
-    numeric("y2", definition.second.y());
-    numeric("thickness", definition.thickness);
-    numeric("opacity", item->opacity());
-    attribute("outline", definition.outline.name(QColor::HexRgb));
-    numeric("outline-opacity", definition.outline.alphaF());
-    attribute("fill", definition.fill.name(QColor::HexRgb));
-    numeric("fill-opacity", definition.fill.alphaF());
-    attribute("transform", toSvgTransform(item->sceneTransform()));
-    graphicsItemToSvg(item, false);
-    mXmlWriter.writeEndElement();
-    return true;
 }
 
 UBGraphicsShapeItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::shapeItemFromSvg()

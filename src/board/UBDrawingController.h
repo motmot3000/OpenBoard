@@ -90,7 +90,7 @@ class UBDrawingController : public QObject
         void stylusToolChanged(int tool, int previousTool = -1);
         void stylusToolChangedDetailed(int tool, int previousTool, const UBNativeChange& change);
         void stylusToolActivated(int tool, const UBNativeChange& change);
-        void colorPaletteChanged();
+        void colorPaletteChanged(UBStylusTool::Enum tool);
 
         void lineWidthIndexChanged(int index);
         void colorIndexChanged(int index);

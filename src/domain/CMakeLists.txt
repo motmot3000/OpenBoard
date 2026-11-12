@@ -51,6 +51,10 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBGraphicsWidgetItemDelegate.h
     UBItem.cpp
     UBItem.h
+    UBItemStyle.cpp
+    UBItemStyle.h
+    UBItemStyleUndoCommand.cpp
+    UBItemStyleUndoCommand.h
     UBMediaAssetItem.cpp
     UBMediaAssetItem.h
     UBPageSizeUndoCommand.cpp
@@ -59,8 +63,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     UBResizableGraphicsItem.h
     UBSelectionFrame.cpp
     UBSelectionFrame.h
+    UBStyledItem.cpp
+    UBStyledItem.h
     UBUndoCommand.cpp
     UBUndoCommand.h
     UBWebEngineView.cpp
     UBWebEngineView.h
 )
+
+add_subdirectory(shapes)

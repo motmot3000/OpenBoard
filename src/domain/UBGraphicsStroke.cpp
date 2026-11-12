@@ -204,6 +204,7 @@ UBGraphicsStroke* UBGraphicsStroke::deepCopy()
     clone->mReceivedPoints = mReceivedPoints;
     clone->mDrawnPoints = mDrawnPoints;
     clone->mAntiScaleRatio = mAntiScaleRatio;
+    clone->setRole(role());
     return clone;
 }
 
@@ -352,4 +353,14 @@ UBGraphicsStroke* UBGraphicsStroke::simplify()
     //qDebug() << "After: " << points.size() << " points and " << newStroke->polygons().size() << " polygons";
 
     return newStroke;
+}
+
+void UBGraphicsStroke::setRole(Role role)
+{
+    mRole = role;
+}
+
+UBGraphicsStroke::Role UBGraphicsStroke::role() const
+{
+    return mRole;
 }

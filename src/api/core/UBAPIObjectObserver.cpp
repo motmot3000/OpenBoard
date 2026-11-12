@@ -39,6 +39,17 @@
 #include "domain/UBGraphicsStroke.h"
 #include "domain/UBGraphicsTextItem.h"
 #include "domain/UBMediaAssetItem.h"
+// Shapes drawn with the shapes palette, in builds that include it.
+#if __has_include("domain/shapes/UBShapeFactory.h")
+#define UB_API_DRAWN_SHAPES 1
+#include "domain/shapes/UB1HEditableGraphicsCircleItem.h"
+#include "domain/shapes/UB1HEditableGraphicsSquareItem.h"
+#include "domain/shapes/UB3HEditableGraphicsEllipseItem.h"
+#include "domain/shapes/UB3HEditableGraphicsRectItem.h"
+#include "domain/shapes/UBEditableGraphicsLineItem.h"
+#include "domain/shapes/UBEditableGraphicsPolygonItem.h"
+#include "domain/shapes/UBEditableGraphicsRegularShapeItem.h"
+#endif
 
 namespace
 {
@@ -68,9 +79,29 @@ namespace
             case UBGraphicsItemType::AxesItemType: return "axes";
             case UBGraphicsItemType::cacheItemType: return "mask";
             case UBGraphicsItemType::MagnifierItemType: return "magnifier";
+#ifdef UB_API_DRAWN_SHAPES
+            case UBGraphicsItemType::GraphicsShapeItemType:
+            case UBGraphicsItemType::GraphicsPathItemType:
+            case UBGraphicsItemType::GraphicsRegularPathItemType: return "drawnShape";
+#endif
             default: return {};
         }
     }
+
+#ifdef UB_API_DRAWN_SHAPES
+    // Shapes drawn with the shapes palette, as opposed to API shapes.
+    QString drawnShapeKind(const QGraphicsItem& item)
+    {
+        if (dynamic_cast<const UBEditableGraphicsLineItem*>(&item)) return "line";
+        if (dynamic_cast<const UBEditableGraphicsRegularShapeItem*>(&item)) return "regularPolygon";
+        if (dynamic_cast<const UBEditableGraphicsPolygonItem*>(&item)) return "polygon";
+        if (dynamic_cast<const UB1HEditableGraphicsCircleItem*>(&item)) return "circle";
+        if (dynamic_cast<const UB1HEditableGraphicsSquareItem*>(&item)) return "square";
+        if (dynamic_cast<const UB3HEditableGraphicsEllipseItem*>(&item)) return "ellipse";
+        if (dynamic_cast<const UB3HEditableGraphicsRectItem*>(&item)) return "rectangle";
+        return "other";
+    }
+#endif
 
     bool selected(const QGraphicsItem& item)
     {
@@ -119,8 +150,12 @@ UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>&
 
 QStringList UBAPIObjectObserver::objectTypes()
 {
-    return {"image", "svg", "shape", "pdf", "text", "audio", "video", "widget", "group", "stroke",
-            "curtain", "ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+    QStringList types{"image", "svg", "shape", "pdf", "text", "audio", "video", "widget", "group", "stroke",
+                      "curtain", "ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+#ifdef UB_API_DRAWN_SHAPES
+    types.insert(3, "drawnShape");
+#endif
+    return types;
 }
 
 UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene& scene)
@@ -206,6 +241,10 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             editable.append("style.outline");
             editable.append("style.thickness");
         }
+#ifdef UB_API_DRAWN_SHAPES
+        if (type == "drawnShape")
+            object.insert("shape", drawnShapeKind(*graphics));
+#endif
         if (const auto* text = dynamic_cast<const UBGraphicsTextItem*>(graphics))
         {
             QTextCursor cursor(text->document());
