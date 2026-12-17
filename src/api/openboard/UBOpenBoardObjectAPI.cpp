@@ -100,7 +100,7 @@ void UBOpenBoardAPI::registerObjectCommands()
                 data.insert("objects", objects);
             }
             finish(id, data);
-        });
+        }, UBAPIProfiles::Board);
     }
 
     const QJsonObject number{{"type", "number"}};
@@ -184,7 +184,7 @@ void UBOpenBoardAPI::registerObjectCommands()
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
-    });
+    }, UBAPIProfiles::Board);
     registerObjectEdits();
 }
 

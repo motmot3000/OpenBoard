@@ -22,13 +22,17 @@
 #pragma once
 
 #include "api/core/UBAPIRequestDispatcher.h"
+#include "api/core/UBAPIWidgetHost.h"
 #include "core/UBNativeChange.h"
 
 #include <QHash>
+#include <QList>
 #include <QUuid>
 
 #include <memory>
 
+class QGraphicsSceneDragDropEvent;
+class QMimeData;
 class UBAPIWorkScope;
 class UBDocument;
 class UBGraphicsScene;
@@ -36,6 +40,7 @@ class UBAPIObjectObserver;
 class QGraphicsItem;
 class UBFeaturesController;
 class UBGraphicsWidgetItem;
+struct sDownloadFileDesc;
 
 /**
  * Native OpenBoard API exposed to a single trusted JavaScript page through QWebChannel.
@@ -64,6 +69,43 @@ public:
     // File dialogs selected by the user are natively approved without this call.
     void authorizeDestination(const QString& directory);
 
+    /**
+     * @brief Bind the native widget host (item, active web view, placement) to this bridge.
+     */
+    void setWidgetHost(UBAPIWidgetHost host);
+
+    /**
+     * @brief Return the current widget context snapshot for preload or inspection.
+     */
+    QJsonObject widgetContext() const;
+
+    /**
+     * @brief Return the current widget preference map for preload or inspection.
+     */
+    QJsonObject widgetData() const;
+
+    /**
+     * @brief Return the current exposed settings snapshot (including language and theme).
+     */
+    QJsonObject settings() const;
+
+    /**
+     * @brief Process a file/HTML drop onto a widget when processFileDrop is enabled.
+     */
+    bool processWidgetDropEvent(QGraphicsSceneDragDropEvent* event);
+
+    /**
+     * @brief Return true if the dropped mime data carries a supported image, audio, or video.
+     */
+    bool isDropableWidgetData(const QMimeData* mimeData) const;
+
+    /**
+     * @brief Publish widget lifecycle events scoped exclusively to this bridge instance.
+     */
+    void notifyWidgetEntered();
+    void notifyWidgetLeft();
+    void notifyWidgetRemoving();
+
 signals:
     void eventPublished(const QJsonObject& event);
 
@@ -72,7 +114,6 @@ private:
     QJsonObject capabilities() const;
     QJsonObject state() const;
     QJsonObject context() const;
-    QJsonObject settings() const;
     QJsonObject viewState() const;
     QJsonObject panelState() const;
     QJsonObject backgroundState() const;
@@ -88,9 +129,12 @@ private:
     void registerResourceCommands();
     void registerUICommands();
     void registerActionCommands();
+    void registerWidgetCommands();
     void registerDocumentActions();
     void registerLibraryActions();
     void registerIntegrationActions();
+    void registerWidgetActions();
+    void onWidgetDownloadFinished(bool success, sDownloadFileDesc desc, QByteArray data);
     void registerAction(const QString& name, QJsonObject schema, Handler handler,
                         QJsonObject result = {}, std::function<QJsonObject()> availability = {},
                         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::Internal);
@@ -139,4 +183,7 @@ private:
     QString mRecordingFile;                       ///< Recording owned by this connection; empty when none.
     QString mRecordingStopRequest;                ///< Pending recording.stop request id.
     bool mApiRecordingStart = false;              ///< Suppresses the event of an API-initiated recording start.
+    UBAPIWidgetHost mWidgetHost;                  ///< Bound widget item and view (empty for non-widget hosts).
+    bool mWidgetProcessFileDrop = false;          ///< Whether dropped files are copied/downloaded into widget objects/.
+    QList<int> mWidgetDownloadIds;                ///< Pending UBDownloadManager IDs for dropped remote widget assets.
 };

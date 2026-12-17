@@ -76,6 +76,7 @@ void UBOpenBoardAPI::registerActionCommands()
     registerDocumentActions();
     registerLibraryActions();
     registerIntegrationActions();
+    registerWidgetActions();
     registerCommand("triggerAction", objectSchema({{"actionId", UBAPIValue::string()},
         {"parameters", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}}, {"actionId", "parameters"}),
         [this](const QString& id, const QJsonObject& args) {
@@ -105,7 +106,7 @@ void UBOpenBoardAPI::registerActionCommands()
         mActionRequests.insert(id, target);
         UBNativeChangeScope origin(UBNativeChange::api(id));
         action.handler(id, parameters);
-    });
+    }, UBAPIProfiles::Metadata);
     connect(this, &UBAPIRequestDispatcher::requestFinished, this, [this](const QString& id, const QJsonObject& result) {
         if (!mActionRequests.contains(id)) return;
         auto target = mActionRequests.take(id);

@@ -41,6 +41,21 @@ bool UBAPIWorkScope::adoptDocument(const std::shared_ptr<UBDocument>& document)
     return true;
 }
 
+void UBAPIWorkScope::setScopedDocument(const std::shared_ptr<UBDocument>& document)
+{
+    if (!mValid)
+    {
+        return;
+    }
+
+    mDocuments.clear();
+
+    if (document && document->proxy() && !document->proxy()->uuid().isNull())
+    {
+        mDocuments.insert(document->proxy()->uuid(), document);
+    }
+}
+
 std::shared_ptr<UBDocument> UBAPIWorkScope::document(const QUuid& id) const
 {
     if (!mValid || id.isNull())

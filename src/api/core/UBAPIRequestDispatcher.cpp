@@ -85,14 +85,14 @@ bool UBAPIRequestDispatcher::isClosed() const
 }
 
 bool UBAPIRequestDispatcher::registerCommand(const QString& name, const QJsonObject& schema, Handler handler,
-                                             UBAPIHostProfiles allowedProfiles)
+                                             UBAPIHostProfiles allowedProfiles, int maxParametersBytes)
 {
     if (mStarted || mClosed || name.isEmpty() || name.size() > MaximumCommandNameLength
-        || mCommands.contains(name) || !handler)
+        || mCommands.contains(name) || !handler || maxParametersBytes <= 0)
     {
         return false;
     }
-    mCommands.insert(name, {schema, std::move(handler), allowedProfiles});
+    mCommands.insert(name, {schema, std::move(handler), allowedProfiles, maxParametersBytes});
     return true;
 }
 
@@ -106,6 +106,9 @@ bool UBAPIRequestDispatcher::validate(const QJsonValue& value, const QJsonObject
 {
     if (depth > MaximumSchemaDepth)
         return false;
+
+    if (value.isNull())
+        return schema.value("nullable").toBool(false);
 
     const QString type = schema.value("type").toString();
     if (type == "object")
@@ -235,7 +238,7 @@ void UBAPIRequestDispatcher::execute(const QString& requestId, const QString& co
     }
 
     const QJsonValue value = QJsonValue::fromVariant(parameters);
-    if (!value.isObject() || QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact).size() > MaximumParametersBytes
+    if (!value.isObject() || QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact).size() > it.value().maxParametersBytes
         || !validate(value, it.value().schema))
     {
         fail(requestId, "INVALID_ARGUMENT", "Parameters do not match the command schema.", {{"command", command}});

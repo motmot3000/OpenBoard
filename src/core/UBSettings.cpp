@@ -244,6 +244,12 @@ static QString systemConfigDirectory()
 // first, then next to OpenBoard.config, once the application name is known
 static QSettings* openOptionalSettings(QPointer<QSettings>& settings, bool& loaded, const QString& fileSuffix, const char* description)
 {
+    // Isolated application profiles (tests, API smoke runs) must not inherit system admin/policy overrides.
+    if (UBApplicationProfile::current())
+    {
+        return nullptr;
+    }
+
     if (loaded || qApp->applicationName().isEmpty())
     {
         return settings;

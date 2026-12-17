@@ -26,6 +26,7 @@
 #include "board/UBBoardController.h"
 #include "board/UBBoardPaletteManager.h"
 #include "board/UBFeaturesController.h"
+#include "core/UB.h"
 #include "core/UBApplication.h"
 #include "core/UBNativeChange.h"
 #include "core/UBPersistenceManager.h"
@@ -56,6 +57,7 @@
 
 namespace {
 constexpr qint64 maximumBytes = 64 * 1024 * 1024;
+constexpr int maximumAddObjectParametersBytes = 8 * 1024 * 1024;
 
 QString resourceId(const QUrl& url)
 {
@@ -110,6 +112,40 @@ QUrl UBOpenBoardAPI::resourceUrl(const QString& id) const
 void UBOpenBoardAPI::fetchResource(const QString& id, const QUrl& url,
                                  const std::function<void(const QUrl&, const QByteArray&)>& complete)
 {
+    if (url.scheme() == QLatin1String("data"))
+    {
+        const QString raw = url.toString(QUrl::FullyEncoded);
+        const int comma = raw.indexOf(QLatin1Char(','));
+        if (comma < 5)
+        {
+            fail(id, "INVALID_ARGUMENT", "Malformed data URL.");
+            return;
+        }
+        const QString header = raw.mid(5, comma - 5);
+        const QStringList headerParts = header.split(QLatin1Char(';'), UB::SplitBehavior::SkipEmptyParts);
+        const QString mimeType = headerParts.isEmpty() ? QString() : headerParts.constFirst().trimmed().toLower();
+        if (!mimeType.startsWith(QLatin1String("image/")))
+        {
+            fail(id, "UNSUPPORTED", "Only image data URLs are supported.");
+            return;
+        }
+        const bool isBase64 = headerParts.size() > 1
+                              && headerParts.constLast().trimmed().compare(QLatin1String("base64"), Qt::CaseInsensitive) == 0;
+        const QByteArray payload = raw.mid(comma + 1).toLatin1();
+        if (payload.isEmpty() || payload.size() > maximumAddObjectParametersBytes)
+        {
+            fail(id, "INVALID_ARGUMENT", "Data URL payload is empty or exceeds the size limit.");
+            return;
+        }
+        const QByteArray decoded = isBase64 ? QByteArray::fromBase64(payload) : QByteArray::fromPercentEncoding(payload);
+        if (decoded.isEmpty() || decoded.size() > maximumBytes)
+        {
+            fail(id, "INVALID_ARGUMENT", "Data URL payload could not be decoded.");
+            return;
+        }
+        complete(url, decoded);
+        return;
+    }
     if (url.isLocalFile()) {
         // Reject UNC network share paths (file://server/share) as local files.
         if (!url.host().isEmpty()) {
@@ -224,11 +260,14 @@ void UBOpenBoardAPI::registerResourceCommands()
         for (const auto& entry : categories) categoryList.append(entry);
         finish(id, QJsonObject{{"resources", list}, {"categories", categoryList}, {"offset", offset},
             {"total", resources.size()}, {"sequence", static_cast<double>(mSequence)}});
-    });
+    }, UBAPIProfiles::Board);
 
     registerCommand("addObject", objectSchema({{"documentId", string()}, {"pageId", string()},
-        {"source", objectSchema({{"resourceId", string()}, {"url", string()}})}, {"geometry", naturalFrameSchema()}},
-        {"documentId", "pageId", "source", "geometry"}), [this](const QString& id, const QJsonObject& args) { addResource(id, args); });
+        {"source", objectSchema({{"resourceId", string()}, {"url", string()}})}, {"geometry", naturalFrameSchema()},
+        {"background", boolean()}},
+        {"documentId", "pageId", "source", "geometry"}),
+        [this](const QString& id, const QJsonObject& args) { addResource(id, args); },
+        UBAPIProfiles::Board, maximumAddObjectParametersBytes);
 }
 
 void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, bool camera)
@@ -338,14 +377,22 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             item->setFlag(QGraphicsItem::ItemIsMovable);
             item->setFlag(QGraphicsItem::ItemIsSelectable);
             auto* native = dynamic_cast<UBItem*>(item);
-            native->setSource(url, sourceId.isEmpty() ? resourceId(url) : sourceId);
+            const bool isDataUrl = url.scheme() == QLatin1String("data");
+            const QUrl storedSource = isDataUrl ? QUrl() : url;
+            const QString storedResourceId = sourceId.isEmpty() ? (isDataUrl ? QString() : resourceId(url)) : sourceId;
+            native->setSource(storedSource, storedResourceId);
             const QString objectId = native->uuid().toString(QUuid::WithoutBraces);
+            const bool asBackground = args.value("background").toBool(false);
             QPointer<UBOpenBoardAPI> guard(this);
             QJsonObject object;
             {
                 UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
                 scene->addContentItem(prepared->item.release());
                 prepared->committed = true;
+                if (asBackground)
+                {
+                    scene->setAsBackgroundObject(item, dynamic_cast<UBGraphicsPixmapItem*>(item) != nullptr);
+                }
                 if (auto* media = dynamic_cast<UBGraphicsMediaItem*>(item))
                     connect(UBApplication::boardController, &UBBoardController::activeSceneChanged, media, &UBGraphicsMediaItem::activeSceneChanged);
                 object = UBAPIObjectObserver::capture(*scene).objects.value(objectId);
@@ -363,8 +410,8 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
                 }
                 finish(id, QJsonObject{{"object", object}, {"sequence", static_cast<double>(mSequence)},
                                        {"geometry", effective},
-                                       {"resource", QJsonObject{{"url", url.toString()},
-                                                                {"resourceId", sourceId.isEmpty() ? resourceId(url) : sourceId}}}});
+                                       {"resource", QJsonObject{{"url", storedSource.toString()},
+                                                                {"resourceId", storedResourceId}}}});
             }
         };
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);

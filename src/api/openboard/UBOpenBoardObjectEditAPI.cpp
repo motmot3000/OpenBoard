@@ -144,7 +144,7 @@ void UBOpenBoardAPI::registerObjectEdits()
                 result.insert("sequence", static_cast<double>(mSequence));
                 finish(id, result);
             }
-        });
+        }, UBAPIProfiles::Board);
 
     registerCommand("addText", objectSchema({{"documentId", string()}, {"pageId", string()}, {"text", string()},
         {"geometry", frameSchema()}, {"style", textStyleSchema(true)}}, {"documentId", "pageId", "text", "geometry"}),
@@ -191,7 +191,7 @@ void UBOpenBoardAPI::registerObjectEdits()
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
-    });
+    }, UBAPIProfiles::Board);
 
     QJsonObject editTarget = target;
     editTarget.insert("changes", QJsonObject{{"type", "object"}, {"additionalProperties", true}});
@@ -347,5 +347,5 @@ void UBOpenBoardAPI::registerObjectEdits()
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
-    });
+    }, UBAPIProfiles::Board);
 }

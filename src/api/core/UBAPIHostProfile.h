@@ -37,7 +37,9 @@ enum class UBAPIHostProfile : unsigned int
     Tutorial = 1u << 1,
     WidgetPage = 1u << 2,
     WidgetTool = 1u << 3,
-    WidgetHtml = 1u << 4
+    WidgetHtml = 1u << 4,
+    StartupHints = 1u << 5,
+    LibrarySearch = 1u << 6
 };
 
 Q_DECLARE_FLAGS(UBAPIHostProfiles, UBAPIHostProfile)
@@ -46,6 +48,15 @@ Q_DECLARE_OPERATORS_FOR_FLAGS(UBAPIHostProfiles)
 namespace UBAPIProfiles
 {
     inline constexpr UBAPIHostProfiles All =
+        UBAPIHostProfiles(UBAPIHostProfile::TestHost)
+        | UBAPIHostProfile::Tutorial
+        | UBAPIHostProfile::WidgetPage
+        | UBAPIHostProfile::WidgetTool
+        | UBAPIHostProfile::WidgetHtml
+        | UBAPIHostProfile::StartupHints
+        | UBAPIHostProfile::LibrarySearch;
+
+    inline constexpr UBAPIHostProfiles Board =
         UBAPIHostProfiles(UBAPIHostProfile::TestHost)
         | UBAPIHostProfile::Tutorial
         | UBAPIHostProfile::WidgetPage
@@ -61,6 +72,16 @@ namespace UBAPIProfiles
         | UBAPIHostProfile::WidgetTool
         | UBAPIHostProfile::WidgetHtml;
 
+    inline constexpr UBAPIHostProfiles WidgetCapable =
+        Widgets | UBAPIHostProfile::TestHost;
+
+    inline constexpr UBAPIHostProfiles Metadata =
+        Board | UBAPIHostProfile::LibrarySearch;
+
+    inline constexpr UBAPIHostProfiles WebOverlay =
+        UBAPIHostProfiles(UBAPIHostProfile::WidgetHtml)
+        | UBAPIHostProfile::TestHost;
+
     inline QString name(UBAPIHostProfile profile)
     {
         switch (profile)
@@ -75,6 +96,10 @@ namespace UBAPIProfiles
                 return QStringLiteral("widget-tool");
             case UBAPIHostProfile::WidgetHtml:
                 return QStringLiteral("widget-html");
+            case UBAPIHostProfile::StartupHints:
+                return QStringLiteral("startup-hints");
+            case UBAPIHostProfile::LibrarySearch:
+                return QStringLiteral("library-search");
         }
         return {};
     }

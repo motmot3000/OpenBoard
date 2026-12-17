@@ -39,6 +39,7 @@ class UBAPIWorkScope final : public std::enable_shared_from_this<UBAPIWorkScope>
 public:
     ~UBAPIWorkScope() { invalidate(); }
     bool adoptDocument(const std::shared_ptr<UBDocument>& document);
+    void setScopedDocument(const std::shared_ptr<UBDocument>& document);
     QString adoptFolder(const QModelIndex& folder);
     QModelIndex folder(const QString& id) const;
     QHash<QString, QPersistentModelIndex> folders() const { return mValid ? mFolders : QHash<QString, QPersistentModelIndex>{}; }

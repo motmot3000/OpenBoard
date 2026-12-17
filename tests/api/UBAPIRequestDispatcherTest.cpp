@@ -201,6 +201,29 @@ private slots:
         const QString oversized(UBAPIRequestDispatcher::MaximumCommandNameLength + 1, QLatin1Char('a'));
         widgetDispatcher.execute(requestId(widgetDispatcher, 3), oversized, QVariantMap{});
         QCOMPARE(errorCode(result(replies)), QString("INVALID_ARGUMENT"));
+
+        // Verify minimal profiles (StartupHints, LibrarySearch) and nullable/custom-size schemas.
+        UBAPIRequestDispatcher hintsDispatcher(nullptr, UBAPIHostProfile::StartupHints);
+        QSignalSpy hintsReplies(&hintsDispatcher, &UBAPIRequestDispatcher::requestFinished);
+        QVERIFY(hintsDispatcher.registerCommand("boardOnly", UBAPIRequestDispatcher::objectSchema(),
+            [&](const QString& id, const QJsonObject&) { hintsDispatcher.finish(id, QJsonObject{}); },
+            UBAPIProfiles::Board));
+        QVERIFY(hintsDispatcher.registerCommand("nullablePayload",
+            UBAPIRequestDispatcher::objectSchema({{"value", QJsonObject{{"type", "string"}, {"nullable", true}}}}, {"value"}),
+            [&](const QString& id, const QJsonObject& args) { hintsDispatcher.finish(id, args); },
+            UBAPIProfiles::All, 128 * 1024));
+
+        QVERIFY(!hintsDispatcher.commandNames().contains("boardOnly"));
+        hintsDispatcher.execute(requestId(hintsDispatcher, 1), "boardOnly", QVariantMap{});
+        QCOMPARE(errorCode(result(hintsReplies)), QString("PERMISSION_DENIED"));
+
+        hintsDispatcher.execute(requestId(hintsDispatcher, 2), "nullablePayload", QVariantMap{{"value", QVariant()}});
+        QVERIFY(result(hintsReplies).value("ok").toBool());
+        QVERIFY(result(hintsReplies).value("data").toObject().value("value").isNull());
+
+        const QString largeValue(80 * 1024, QLatin1Char('x'));
+        hintsDispatcher.execute(requestId(hintsDispatcher, 3), "nullablePayload", QVariantMap{{"value", largeValue}});
+        QVERIFY(result(hintsReplies).value("ok").toBool());
     }
 };
 

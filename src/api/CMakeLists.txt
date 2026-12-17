@@ -6,11 +6,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     core/UBAPIRequestDispatcher.cpp
     core/UBAPIRequestDispatcher.h
     core/UBAPIValue.h
+    core/UBAPIWidgetHost.h
     core/UBAPIWorkScope.cpp
     core/UBAPIWorkScope.h
 )
 
-# OpenBoard facade (documents, pages, objects, UI, actions).
+# OpenBoard facade (documents, pages, objects, UI, actions, widget services).
 target_sources(${PROJECT_NAME} PRIVATE
     openboard/UBOpenBoardAPI.cpp
     openboard/UBOpenBoardAPI.h
@@ -24,6 +25,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     openboard/UBOpenBoardResourceAPI.cpp
     openboard/UBOpenBoardStrokeAPI.cpp
     openboard/UBOpenBoardUIAPI.cpp
+    openboard/UBOpenBoardWidgetAPI.cpp
 )
 
 # Legacy W3C widget bridges.

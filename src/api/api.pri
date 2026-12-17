@@ -3,6 +3,7 @@ HEADERS      += src/api/core/UBAPIHostProfile.h \
                 src/api/core/UBAPIObjectObserver.h \
                 src/api/core/UBAPIRequestDispatcher.h \
                 src/api/core/UBAPIValue.h \
+                src/api/core/UBAPIWidgetHost.h \
                 src/api/core/UBAPIWorkScope.h \
                 src/api/openboard/UBOpenBoardAPI.h \
                 src/api/widget/UBW3CWidgetAPI.h \
@@ -23,6 +24,7 @@ SOURCES      += src/api/core/UBAPIObjectObserver.cpp \
                 src/api/openboard/UBOpenBoardResourceAPI.cpp \
                 src/api/openboard/UBOpenBoardStrokeAPI.cpp \
                 src/api/openboard/UBOpenBoardUIAPI.cpp \
+                src/api/openboard/UBOpenBoardWidgetAPI.cpp \
                 src/api/widget/UBW3CWidgetAPI.cpp \
                 src/api/widget/UBWidgetMessageAPI.cpp \
                 src/api/widget/UBWidgetUniboardAPI.cpp

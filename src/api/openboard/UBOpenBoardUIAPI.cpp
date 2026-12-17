@@ -87,11 +87,14 @@ void UBOpenBoardAPI::registerUICommands()
 {
     using namespace UBAPIValue;
     auto* preferences = UBSettings::settings();
-    QPointer<QObject> owner(this);
-    mScope->onCleanup([owner, setting = QPointer<UBSetting>(preferences->appToolBarPositionedAtTop)] {
-        UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
-        if (setting && owner) setting->clearTemporary(owner);
-    });
+    if (UBAPIProfiles::Internal.testFlag(hostProfile()))
+    {
+        QPointer<QObject> owner(this);
+        mScope->onCleanup([owner, setting = QPointer<UBSetting>(preferences->appToolBarPositionedAtTop)] {
+            UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
+            if (setting && owner) setting->clearTemporary(owner);
+        });
+    }
     registerCommand("setSettings", objectSchema({{"changes", objectSchema({{"toolbarPosition", enumeration({"top", "bottom"})}}, {"toolbarPosition"})},
         {"persistence", enumeration({"session", "user"})}}, {"changes", "persistence"}),
         [this, preferences](const QString& id, const QJsonObject& args) {
@@ -131,11 +134,14 @@ void UBOpenBoardAPI::registerUICommands()
         if (!guard || isClosed()) return;
         if (changes.contains("color")) preferences->setToolColor(tool == "marker", color(changes.value("color")));
         if (guard && !isClosed()) finish(id, state().value("toolSettings").toObject().value(tool));
-    });
+    }, UBAPIProfiles::Board);
 
     QJsonArray rulings{"none"};
-    for (const auto* ruling : UBApplication::boardController->backgroundManager()->backgrounds())
-        rulings.append(ruling->uuid().toString(QUuid::WithoutBraces));
+    if (UBApplication::boardController && UBApplication::boardController->backgroundManager())
+    {
+        for (const auto* ruling : UBApplication::boardController->backgroundManager()->backgrounds())
+            rulings.append(ruling->uuid().toString(QUuid::WithoutBraces));
+    }
     registerCommand("setBackground", objectSchema({{"documentId", string()}, {"pageId", string()}, {"dark", boolean()},
         {"ruling", QJsonObject{{"type", "string"}, {"enum", rulings}}}}, {"documentId", "pageId", "dark", "ruling"}),
         [this](const QString& id, const QJsonObject& args) {
@@ -147,7 +153,7 @@ void UBOpenBoardAPI::registerUICommands()
         QPointer<UBOpenBoardAPI> guard(this);
         { UBSceneContentChange change(scene.get(), UBNativeChange::api(id)); board->setBackground(args.value("dark").toBool(), ruling); }
         if (guard && !isClosed()) finish(id, backgroundState());
-    });
+    }, UBAPIProfiles::Board);
 
     registerCommand("setView", objectSchema({{"documentId", string()}, {"pageId", string()},
         {"zoom", QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"maximum", 20}}},
@@ -171,7 +177,7 @@ void UBOpenBoardAPI::registerUICommands()
         if (UBApplication::applicationController)
             UBApplication::applicationController->adjustDisplayView();
         if (guard && !isClosed()) finish(id, viewState());
-    });
+    }, UBAPIProfiles::Board);
     registerCommand("setMode", objectSchema({{"mode", enumeration({"board", "documents", "desktop", "web"})}}, {"mode"}),
         [this](const QString& id, const QJsonObject& args) {
         if (!mScope->isValid()) { fail(id, "CONTEXT_CHANGED", "The work scope is closed."); return; }
@@ -200,18 +206,43 @@ void UBOpenBoardAPI::registerUICommands()
         if (guard && !isClosed()) finish(id, panelState().value(panelId));
     }, UBAPIProfiles::Internal);
 
+    if (!UBAPIProfiles::Board.testFlag(hostProfile()))
+    {
+        return;
+    }
+
     connect(preferences, &UBSettings::toolSettingsChanged, this, [this] {
         publish("toolSettingsChanged", state().value("toolSettings").toObject(), UBNativeChangeScope::current());
     });
     auto* board = UBApplication::boardController;
+    if (!board)
+    {
+        return;
+    }
     connect(board, &UBBoardController::backgroundChanged, this, [this] {
         publish("backgroundChanged", backgroundState(), UBNativeChangeScope::current());
     });
     connect(board, &UBBoardController::controlViewportChanged, this, [this] {
         publish("viewChanged", viewState(), UBNativeChangeScope::current());
     });
-    for (auto* bar : {board->controlView()->horizontalScrollBar(), board->controlView()->verticalScrollBar()})
-        connect(bar, &QScrollBar::valueChanged, this, [this] { publish("viewChanged", viewState(), UBNativeChangeScope::current()); });
-    for (UBDockPalette* panel : QList<UBDockPalette*>{board->paletteManager()->leftPalette(), board->paletteManager()->rightPalette()})
-        connect(panel, &UBDockPalette::panelChanged, this, [this] { publish("panelChanged", panelState(), UBNativeChangeScope::current()); });
+    if (auto* view = board->controlView())
+    {
+        for (auto* bar : {view->horizontalScrollBar(), view->verticalScrollBar()})
+        {
+            if (bar)
+            {
+                connect(bar, &QScrollBar::valueChanged, this, [this] { publish("viewChanged", viewState(), UBNativeChangeScope::current()); });
+            }
+        }
+    }
+    if (auto* manager = board->paletteManager())
+    {
+        for (UBDockPalette* panel : QList<UBDockPalette*>{manager->leftPalette(), manager->rightPalette()})
+        {
+            if (panel)
+            {
+                connect(panel, &UBDockPalette::panelChanged, this, [this] { publish("panelChanged", panelState(), UBNativeChangeScope::current()); });
+            }
+        }
+    }
 }

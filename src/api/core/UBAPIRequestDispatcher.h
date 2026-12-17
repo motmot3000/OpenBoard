@@ -58,7 +58,8 @@ public:
 
     // Registration is complete before the object is published through QWebChannel.
     bool registerCommand(const QString& name, const QJsonObject& schema, Handler handler,
-                         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::All);
+                         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::All,
+                         int maxParametersBytes = MaximumParametersBytes);
     bool finish(const QString& requestId, const QJsonValue& data);
     bool fail(const QString& requestId, const QString& code, const QString& message,
               const QJsonObject& details = {});
@@ -91,6 +92,7 @@ private:
         QJsonObject schema;
         Handler handler;
         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::All;
+        int maxParametersBytes = MaximumParametersBytes;
     };
 
     bool complete(const QString& requestId, const QJsonObject& result);

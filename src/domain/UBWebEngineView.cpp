@@ -32,15 +32,83 @@
 #include <QContextMenuEvent>
 #include <QMainWindow>
 #include <QMenu>
+#include <QResizeEvent>
+#include <QUrl>
 
 #include "core/UBApplication.h"
 #include "core/UBApplicationController.h"
 #include "core/UBDisplayManager.h"
+#include "web/simplebrowser/webpage.h"
 
 UBWebEngineView::UBWebEngineView(QWidget *parent) : QWebEngineView(parent)
   , mInspectorWindow(nullptr)
 {
 
+}
+
+UBWebEngineView::~UBWebEngineView()
+{
+    hideWebPage();
+    closeInspector();
+}
+
+bool UBWebEngineView::showWebPage(const QUrl& url, const QRect& area)
+{
+    const QRect clampedArea = area.intersected(rect());
+
+    if (clampedArea.isEmpty())
+    {
+        return false;
+    }
+
+    if (!mWebPageView)
+    {
+        // Child view uses a plain WebPage without QWebChannel or API scripts.
+        mWebPageView = new UBWebEngineView(this);
+        mWebPageView->setAcceptDrops(acceptDrops());
+        mWebPageView->setPage(new WebPage(page()->profile(), mWebPageView));
+    }
+
+    setWebPageArea(clampedArea);
+    mWebPageView->load(url);
+    mWebPageView->show();
+    mWebPageView->raise();
+    return true;
+}
+
+bool UBWebEngineView::setWebPageArea(const QRect& area)
+{
+    if (!mWebPageView)
+    {
+        return false;
+    }
+
+    const QRect clampedArea = area.intersected(rect());
+
+    if (clampedArea.isEmpty())
+    {
+        return false;
+    }
+
+    // Preserve distances to the borders of this view across subsequent resizes.
+    mWebPageMargins = QMargins(clampedArea.left(), clampedArea.top(),
+                               rect().right() - clampedArea.right(),
+                               rect().bottom() - clampedArea.bottom());
+
+    mWebPageView->setGeometry(clampedArea);
+    return true;
+}
+
+void UBWebEngineView::hideWebPage()
+{
+    if (mWebPageView)
+    {
+        // Delete rather than merely hiding so active scripts/media stop running.
+        mWebPageView->closeInspector();
+        mWebPageView->hide();
+        mWebPageView->deleteLater();
+        mWebPageView = nullptr;
+    }
 }
 
 void UBWebEngineView::inspectPage()
@@ -74,9 +142,17 @@ void UBWebEngineView::inspectPage()
 
 void UBWebEngineView::closeInspector()
 {
+    if (mWebPageView)
+    {
+        mWebPageView->closeInspector();
+    }
+
     if (mInspectorWindow)
     {
         page()->setDevToolsPage(nullptr);
+        // The window is deleted later: disconnect first so deferred deletion
+        // cannot clear a new inspector opened in the meantime.
+        mInspectorWindow->disconnect(this);
         mInspectorWindow->close();
         mInspectorWindow->deleteLater();
         mInspectorWindow = nullptr;
@@ -148,4 +224,23 @@ QWebEngineView *UBWebEngineView::createWindow(QWebEnginePage::WebWindowType type
     }
 
     return nullptr;
+}
+
+void UBWebEngineView::resizeEvent(QResizeEvent* event)
+{
+    QWebEngineView::resizeEvent(event);
+
+    if (mWebPageView)
+    {
+        const QRect area = rect().marginsRemoved(mWebPageMargins);
+
+        if (area.isValid())
+        {
+            mWebPageView->setGeometry(area);
+        }
+        else
+        {
+            mWebPageView->setGeometry(QRect(area.topLeft(), QSize(0, 0)));
+        }
+    }
 }
