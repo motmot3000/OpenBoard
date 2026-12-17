@@ -79,6 +79,13 @@ void UBOpenBoardAPI::registerPageCommands()
         registerCommand(multiple ? "deletePages" : "deletePage", schema,
                         [this, multiple, key](const QString& id, const QJsonObject& parameters)
         {
+            const bool askConfirmation = parameters.value("confirmation").toString("ask") == "ask";
+            if (!askConfirmation && hostProfile() != UBAPIHostProfile::TestHost)
+            {
+                fail(id, "PERMISSION_DENIED", "Unconfirmed page deletion is restricted to the test host.",
+                     {{"hostProfile", UBAPIProfiles::name(hostProfile())}});
+                return;
+            }
             const auto document = requireDocument(id, parameters.value("documentId").toString());
             if (!document)
                 return;
@@ -124,7 +131,7 @@ void UBOpenBoardAPI::registerPageCommands()
             const auto documentIsValid = mScope->documentGuard(document->proxy()->uuid());
             const auto isValid = [guard, documentIsValid] { return guard && !guard->isClosed() && documentIsValid(); };
             const UBPageMutationOptions options{revision, UBNativeChange::api(id), isValid};
-            const auto result = document->deletePages(indexes, options, parameters.value("confirmation").toString("ask") == "ask");
+            const auto result = document->deletePages(indexes, options, askConfirmation);
             if (!guard)
                 return;
             using Result = UBDocument::PageDeletionResult;
@@ -151,7 +158,7 @@ void UBOpenBoardAPI::registerPageCommands()
             if (!multiple)
                 data.insert("pageId", pageIds.first());
             finish(id, data);
-        });
+        }, UBAPIProfiles::Internal);
     }
 
     for (const auto& command : QStringList{"insertPage", "movePage", "copyPage"})
@@ -252,7 +259,7 @@ void UBOpenBoardAPI::registerPageCommands()
                 result.insert("objectIdMap", mapping);
             }
             finish(id, result);
-        });
+        }, UBAPIProfiles::Internal);
     }
 
     registerCommand("getPages", documentSchema, [this](const QString& id, const QJsonObject& parameters)
@@ -275,7 +282,7 @@ void UBOpenBoardAPI::registerPageCommands()
         }
         finish(id, QJsonObject{{"sequence", static_cast<double>(mSequence)},
                               {"documentRevision", document->toc()->revision().toString(QUuid::WithoutBraces)}, {"pages", pages}});
-    });
+    }, UBAPIProfiles::Internal);
 
     registerCommand("getPageThumbnail", pageSchema, [this](const QString& id, const QJsonObject& parameters)
     {
@@ -298,14 +305,14 @@ void UBOpenBoardAPI::registerPageCommands()
             return;
         }
         finish(id, QJsonObject{{"url", "data:image/png;base64," + QString::fromLatin1(bytes.toBase64())}});
-    });
+    }, UBAPIProfiles::Internal);
 
     registerCommand("goToPage", pageSchema, [this](const QString& id, const QJsonObject& parameters)
     {
         const auto document = requireDocument(id, parameters.value("documentId").toString());
         if (document)
             navigateToPage(id, document, QUuid(parameters.value("pageId").toString()));
-    });
+    }, UBAPIProfiles::Internal);
 
     const QJsonObject adjacentSchema = objectSchema({{"documentId", identifier}, {"fromPageId", identifier}},
                                                     {"documentId", "fromPageId"});
@@ -336,7 +343,7 @@ void UBOpenBoardAPI::registerPageCommands()
                 return;
             }
             navigateToPage(id, document, document->toc()->uuid(index + offset));
-        });
+        }, UBAPIProfiles::Internal);
     }
 }
 

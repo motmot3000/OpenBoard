@@ -103,14 +103,58 @@ void UBAPIWorkScope::authorizeDestination(const QString& directory)
 
 bool UBAPIWorkScope::isDestinationAuthorized(const QString& filePath) const
 {
-    if (!mValid || filePath.isEmpty()) return false;
-    const QFileInfo info(QDir::cleanPath(filePath));
-    const QString canonical = info.canonicalFilePath();
-    const QString candidate = canonical.isEmpty() ? info.absoluteFilePath() : canonical;
-    for (const QString& directory : mAuthorizedDestinations)
+    if (!mValid || filePath.isEmpty() || filePath.contains(QChar::Null))
     {
-        if (candidate == directory || candidate.startsWith(directory + QLatin1Char('/')))
-            return true;
+        return false;
+    }
+
+    const QString cleaned = QDir::cleanPath(filePath);
+    const QFileInfo targetInfo(cleaned);
+    if (targetInfo.isSymLink())
+    {
+        return false;
+    }
+
+    // Walk up to the nearest existing ancestor so symlinks in parent directories
+    // cannot escape an authorized root when the target file does not yet exist.
+    QString current = targetInfo.absoluteFilePath();
+    QStringList tail;
+    while (!current.isEmpty())
+    {
+        const QFileInfo currentInfo(current);
+        if (currentInfo.isSymLink())
+        {
+            return false;
+        }
+        if (currentInfo.exists())
+        {
+            const QString canonical = currentInfo.canonicalFilePath();
+            if (canonical.isEmpty())
+            {
+                return false;
+            }
+            QString candidate = canonical;
+            for (auto it = tail.crbegin(); it != tail.crend(); ++it)
+            {
+                candidate += QLatin1Char('/') + *it;
+            }
+            for (const QString& directory : mAuthorizedDestinations)
+            {
+                if (candidate == directory || candidate.startsWith(directory + QLatin1Char('/')))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const QString fileName = currentInfo.fileName();
+        const QString parent = currentInfo.absolutePath();
+        if (fileName.isEmpty() || parent == current)
+        {
+            break;
+        }
+        tail.append(fileName);
+        current = parent;
     }
     return false;
 }

@@ -165,6 +165,43 @@ private slots:
         dispatcher->close();
         QVERIFY(dispatcher.isNull());
     }
+
+    void enforcesHostProfilePermissionsAndCommandBounds()
+    {
+        UBAPIRequestDispatcher widgetDispatcher(nullptr, UBAPIHostProfile::WidgetPage);
+        QSignalSpy replies(&widgetDispatcher, &UBAPIRequestDispatcher::requestFinished);
+        int internalCalls = 0;
+        int sharedCalls = 0;
+        QVERIFY(widgetDispatcher.registerCommand("internalOnly", UBAPIRequestDispatcher::objectSchema(),
+            [&](const QString& id, const QJsonObject&)
+            {
+                ++internalCalls;
+                widgetDispatcher.finish(id, QJsonObject{});
+            }, UBAPIProfiles::Internal));
+        QVERIFY(widgetDispatcher.registerCommand("sharedCommand", UBAPIRequestDispatcher::objectSchema(),
+            [&](const QString& id, const QJsonObject&)
+            {
+                ++sharedCalls;
+                widgetDispatcher.finish(id, QJsonObject{});
+            }, UBAPIProfiles::All));
+
+        QVERIFY(!widgetDispatcher.commandNames().contains("internalOnly"));
+        QVERIFY(!widgetDispatcher.commandSchemas().contains("internalOnly"));
+        QVERIFY(widgetDispatcher.commandNames().contains("sharedCommand"));
+        QVERIFY(widgetDispatcher.commandSchemas().contains("sharedCommand"));
+
+        widgetDispatcher.execute(requestId(widgetDispatcher, 1), "internalOnly", QVariantMap{});
+        QCOMPARE(errorCode(result(replies)), QString("PERMISSION_DENIED"));
+        QCOMPARE(internalCalls, 0);
+
+        widgetDispatcher.execute(requestId(widgetDispatcher, 2), "sharedCommand", QVariantMap{});
+        QVERIFY(result(replies).value("ok").toBool());
+        QCOMPARE(sharedCalls, 1);
+
+        const QString oversized(UBAPIRequestDispatcher::MaximumCommandNameLength + 1, QLatin1Char('a'));
+        widgetDispatcher.execute(requestId(widgetDispatcher, 3), oversized, QVariantMap{});
+        QCOMPARE(errorCode(result(replies)), QString("INVALID_ARGUMENT"));
+    }
 };
 
 QTEST_GUILESS_MAIN(UBAPIRequestDispatcherTest)

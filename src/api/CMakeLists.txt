@@ -1,5 +1,6 @@
-# Core infrastructure (dispatcher, value, work scope, observer).
+# Core infrastructure (dispatcher, host profiles, value, work scope, observer).
 target_sources(${PROJECT_NAME} PRIVATE
+    core/UBAPIHostProfile.h
     core/UBAPIObjectObserver.cpp
     core/UBAPIObjectObserver.h
     core/UBAPIRequestDispatcher.cpp

@@ -107,7 +107,7 @@ void UBOpenBoardAPI::registerUICommands()
             if (!preferences->sync()) { fail(id, "IO_ERROR", "The user settings could not be saved."); return; }
         }
         if (guard && !isClosed()) finish(id, settings());
-    });
+    }, UBAPIProfiles::Internal);
 
     registerCommand("setToolSettings", objectSchema({{"tool", enumeration({"pen", "marker", "eraser"})},
         {"settings", objectSchema({{"color", colorSchema()}, {"presetIndex", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}}})}},
@@ -186,7 +186,7 @@ void UBOpenBoardAPI::registerUICommands()
         if (!guard || isClosed()) return;
         if (modeName() != mode) fail(id, "UNAVAILABLE", "The requested mode is unavailable.");
         else finish(id, QJsonObject{{"mode", modeName()}});
-    });
+    }, UBAPIProfiles::Internal);
     registerCommand("setPanel", objectSchema({{"panelId", enumeration({"left", "right"})}, {"visible", boolean()}}, {"panelId", "visible"}),
         [this](const QString& id, const QJsonObject& args) {
         if (!mScope->isValid()) { fail(id, "CONTEXT_CHANGED", "The work scope is closed."); return; }
@@ -198,7 +198,7 @@ void UBOpenBoardAPI::registerUICommands()
         QPointer<UBOpenBoardAPI> guard(this);
         panel->setExpanded(args.value("visible").toBool());
         if (guard && !isClosed()) finish(id, panelState().value(panelId));
-    });
+    }, UBAPIProfiles::Internal);
 
     connect(preferences, &UBSettings::toolSettingsChanged, this, [this] {
         publish("toolSettingsChanged", state().value("toolSettings").toObject(), UBNativeChangeScope::current());

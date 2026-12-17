@@ -319,7 +319,7 @@ void UBAPITestHost::resetBridge()
     scope->adoptDocument(UBApplication::boardController->activeDocument());
     auto* model = UBPersistenceManager::persistenceManager()->mDocumentTreeStructureModel;
     scope->adoptFolder(model->indexForProxy(UBApplication::boardController->selectedDocument()).parent());
-    mBridge = new UBOpenBoardAPI(std::move(scope), mChannel);
+    mBridge = new UBOpenBoardAPI(std::move(scope), mChannel, UBAPIHostProfile::TestHost);
     auto* fixture = new UBAPITestBridge(mSmokeMode, mChannel);
     fixture->setApi(mBridge);
     connect(fixture, &UBAPITestBridge::reported, this, &UBAPITestHost::report);

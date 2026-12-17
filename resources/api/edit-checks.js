@@ -80,6 +80,7 @@
         await history("redo");
         await history("undo");
         await native([shape.objectId], "lock");
+        assert((await read(shape.objectId)).editableProperties.length === 0, "A locked object must not advertise editable properties.");
         for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
             const result = await api[method](Object.assign({objectId: shape.objectId}, target, method === "updateObject" ? {changes: {geometry: {width: 30}}} : {}));
             assert(!result.ok && result.error.code === "PROTECTED_CONTENT", "Protection was bypassed by " + method);

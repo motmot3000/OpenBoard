@@ -50,6 +50,10 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
+
 namespace {
 constexpr qint64 maximumBytes = 64 * 1024 * 1024;
 
@@ -107,13 +111,40 @@ void UBOpenBoardAPI::fetchResource(const QString& id, const QUrl& url,
                                  const std::function<void(const QUrl&, const QByteArray&)>& complete)
 {
     if (url.isLocalFile()) {
-        if (QFileInfo(url.toLocalFile()).isDir()) { complete(url, {}); return; }
-        QFile file(url.toLocalFile());
-        if (!file.open(QIODevice::ReadOnly) || file.size() > maximumBytes) {
-            fail(id, "IO_ERROR", "The source file cannot be read or exceeds 64 MiB."); return;
+        // Reject UNC network share paths (file://server/share) as local files.
+        if (!url.host().isEmpty()) {
+            fail(id, "INVALID_ARGUMENT", "Network share file URLs are not supported."); return;
         }
-        const QByteArray bytes = file.readAll();
-        if (file.error() != QFile::NoError) { fail(id, "IO_ERROR", file.errorString()); return; }
+        const QString localPath = url.toLocalFile();
+        if (localPath.isEmpty() || localPath.contains(QChar::Null)) {
+            fail(id, "INVALID_ARGUMENT", "The local file path is invalid."); return;
+        }
+        const QFileInfo info(localPath);
+        if (info.isDir()) { complete(url, {}); return; }
+        if (!info.exists() || !info.isFile()) {
+            fail(id, "IO_ERROR", "The source file does not exist or is not a regular file."); return;
+        }
+#ifdef Q_OS_UNIX
+        struct stat st {};
+        if (::stat(QFile::encodeName(localPath).constData(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            fail(id, "IO_ERROR", "Only regular local files can be read."); return;
+        }
+#endif
+        QFile file(localPath);
+        if (!file.open(QIODevice::ReadOnly) || file.isSequential()) {
+            fail(id, "IO_ERROR", "The source file cannot be opened as a regular file."); return;
+        }
+        QByteArray bytes;
+        while (!file.atEnd()) {
+            const qint64 remaining = maximumBytes + 1 - bytes.size();
+            const QByteArray chunk = file.read(qMin<qint64>(65536, remaining));
+            if (file.error() != QFile::NoError) { fail(id, "IO_ERROR", file.errorString()); return; }
+            if (chunk.isEmpty()) break;
+            bytes.append(chunk);
+            if (bytes.size() > maximumBytes) {
+                fail(id, "IO_ERROR", "The source file exceeds 64 MiB."); return;
+            }
+        }
         complete(url, bytes);
         return;
     }
@@ -293,7 +324,11 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             operation->deleteLater();
             if (isClosed()) return;
             if (!loaded) { fail(id, camera ? "UNAVAILABLE" : "IO_ERROR", camera ? "No camera stream is available. Check the device and its permission." : "The resource could not be loaded."); return; }
-            if (requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true) != scene) return;
+            const auto currentScene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
+            if (!currentScene) return;
+            if (currentScene != scene) {
+                fail(id, "CONTEXT_CHANGED", "The target page was reloaded during resource loading."); return;
+            }
             auto* item = prepared->item.get();
             const QRectF frame = item->boundingRect();
             if (frame.isEmpty()) { fail(id, "INVALID_ARGUMENT", "The resource has an empty frame."); return; }

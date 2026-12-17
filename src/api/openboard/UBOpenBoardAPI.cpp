@@ -85,7 +85,7 @@ namespace
             else if (type == "stroke")
             {
                 typeReadable << "tool" << "contourRevision";
-                typeEditable << "style.color";
+                typeEditable = QStringList{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.color"};
             }
             else if (type == "audio" || type == "video")
             {
@@ -98,8 +98,8 @@ namespace
     }
 }
 
-UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent)
-    : UBAPIRequestDispatcher(parent)
+UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent, UBAPIHostProfile profile)
+    : UBAPIRequestDispatcher(parent, profile)
     , mScope(std::move(scope))
 {
     Q_ASSERT(mScope);
@@ -167,6 +167,10 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
             [this](UBDocument* document, const QString& operation, const QStringList& affectedPageIds,
                    const UBNativeChange& change)
     {
+        if (!document || !document->proxy() || !mScope->document(document->proxy()->uuid()))
+        {
+            return;
+        }
         QJsonArray pages;
         for (int index = 0; index < document->pageCount(); ++index)
             pages.append(document->toc()->uuid(index).toString(QUuid::WithoutBraces));
@@ -261,12 +265,14 @@ void UBOpenBoardAPI::authorizeDestination(const QString& directory)
 
 UBOpenBoardAPI::~UBOpenBoardAPI()
 {
+    close();
     mScope->invalidate();
 }
 
 QJsonObject UBOpenBoardAPI::capabilities() const
 {
     return {{"apiVersion", "2.0.0"}, {"openboardVersion", QCoreApplication::applicationVersion()},
+            {"hostProfile", UBAPIProfiles::name(hostProfile())},
             {"methods", QJsonArray::fromStringList(commandNames())}, {"commandSchemas", commandSchemas()},
             {"events", QJsonArray{"contextChanged", "pagesChanged", "toolChanged", "toolActivated", "historyChanged", "settingsChanged",
                                   "objectCreated", "objectChanged", "objectRemoved", "selectionChanged", "strokeCommitted", "eraseCommitted",

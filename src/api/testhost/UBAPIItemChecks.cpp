@@ -72,8 +72,13 @@ namespace
 
     QSet<QUuid> strokeIds(const std::shared_ptr<UBGraphicsScene>& scene)
     {
+        QSet<QUuid> result;
         const auto ids = strokes(scene).keys();
-        return QSet<QUuid>(ids.cbegin(), ids.cend());
+        for (const QUuid& id : ids)
+        {
+            result.insert(id);
+        }
+        return result;
     }
 
     QImage renderItem(QGraphicsItem* item, const QRectF& bounds)
@@ -211,6 +216,8 @@ QJsonObject UBAPITestBridge::checkItemIdentity()
     const auto secondLoad = UBSvgSubsetAdaptor::loadScene(proxy, legacy.toUtf8());
     if (!firstLoad || !secondLoad || strokeIds(firstLoad) != strokeIds(secondLoad))
         return failure("Legacy stroke migration assigned unstable identities.");
+    if (firstLoad->isModified())
+        return failure("Legacy stroke migration marked an unmodified document as dirty on open.");
     for (auto* stroke : strokes(firstLoad))
     {
         if (!stroke->drawingTool().isEmpty())

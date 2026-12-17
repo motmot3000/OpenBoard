@@ -76,8 +76,11 @@ UBDocument::PageDeletionResult UBDocument::deletePages(QList<int> indexes,
         return PageDeletionResult::ContextChanged;
     if (indexes.first() < 0 || indexes.last() >= pageCount())
         return PageDeletionResult::OutOfRange;
-    if (indexes.first() == 0 || indexes.size() >= pageCount())
+    if ((options.change.origin == UBNativeChange::Origin::API && indexes.first() == 0)
+        || indexes.size() >= pageCount())
+    {
         return PageDeletionResult::ProtectedContent;
+    }
 
     if (approve)
     {

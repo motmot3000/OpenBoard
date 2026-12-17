@@ -56,7 +56,8 @@ class UBOpenBoardAPI final : public UBAPIRequestDispatcher
     Q_OBJECT
 
 public:
-    explicit UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent = nullptr);
+    explicit UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent = nullptr,
+                            UBAPIHostProfile profile = UBAPIHostProfile::Tutorial);
     ~UBOpenBoardAPI() override;
 
     // Native owners only: allow explicit export destinations for programmatic callers.
@@ -91,7 +92,8 @@ private:
     void registerLibraryActions();
     void registerIntegrationActions();
     void registerAction(const QString& name, QJsonObject schema, Handler handler,
-                        QJsonObject result = {}, std::function<QJsonObject()> availability = {});
+                        QJsonObject result = {}, std::function<QJsonObject()> availability = {},
+                        UBAPIHostProfiles allowedProfiles = UBAPIProfiles::Internal);
     // Shared command helpers.
     void addResource(const QString& requestId, const QJsonObject& parameters, bool camera = false);
     void insertNativeTool(const QString& requestId, const QJsonObject& parameters, const QUrl& url,
@@ -128,6 +130,7 @@ private:
         QJsonObject result;
         std::function<QJsonObject()> availability;
         Handler handler;
+        UBAPIHostProfiles allowedProfiles = UBAPIProfiles::Internal;
     };
     QMap<QString, Action> mActions;               ///< Actions callable through triggerAction.
     QHash<QString, QJsonObject> mActionRequests;  ///< Request id -> publication target, per running action.

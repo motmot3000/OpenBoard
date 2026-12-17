@@ -1,5 +1,6 @@
 
-HEADERS      += src/api/core/UBAPIObjectObserver.h \
+HEADERS      += src/api/core/UBAPIHostProfile.h \
+                src/api/core/UBAPIObjectObserver.h \
                 src/api/core/UBAPIRequestDispatcher.h \
                 src/api/core/UBAPIValue.h \
                 src/api/core/UBAPIWorkScope.h \

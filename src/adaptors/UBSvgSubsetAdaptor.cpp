@@ -636,8 +636,8 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             QUuid groupUuid(ubUuid.toString());
             if (groupUuid.isNull())
             {
+                // Deterministic v5 UUIDs stay stable across reloads without dirtying legacy documents on open.
                 groupUuid = QUuid::createUuidV5(mScene->uuid(), QByteArray("group:") + offset);
-                saveSceneAfterLoading = true;
             }
             strokesGroup->setUuid(groupUuid);
             const QString groupKey = groupUuid.toString(QUuid::WithoutBraces);
@@ -653,7 +653,6 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             if (mStrokeUuid.isNull())
             {
                 mStrokeUuid = QUuid::createUuidV5(mScene->uuid(), QByteArray("stroke:") + offset);
-                saveSceneAfterLoading = true;
             }
             mStrokeTool = mXmlReader.attributes().value(mNamespaceUri, "stroke-tool").toString();
             mStrokeWidth = mXmlReader.attributes().value(mNamespaceUri, "stroke-width").toDouble();

@@ -29,9 +29,10 @@
 
 #include <cmath>
 
-UBAPIRequestDispatcher::UBAPIRequestDispatcher(QObject* parent)
+UBAPIRequestDispatcher::UBAPIRequestDispatcher(QObject* parent, UBAPIHostProfile profile)
     : QObject(parent)
     , mConnectionId(QUuid::createUuid().toString(QUuid::WithoutBraces))
+    , mProfile(profile)
 {
     registerCommand("getRequestStatus",
                     objectSchema({{"requestId", QJsonObject{{"type", "string"}}}}, {"requestId"}),
@@ -46,9 +47,21 @@ QString UBAPIRequestDispatcher::connectionId() const
     return mConnectionId;
 }
 
+UBAPIHostProfile UBAPIRequestDispatcher::hostProfile() const
+{
+    return mProfile;
+}
+
 QStringList UBAPIRequestDispatcher::commandNames() const
 {
-    QStringList names = mCommands.keys();
+    QStringList names;
+    for (auto it = mCommands.cbegin(); it != mCommands.cend(); ++it)
+    {
+        if (it.value().allowedProfiles.testFlag(mProfile))
+        {
+            names.append(it.key());
+        }
+    }
     names.sort();
     return names;
 }
@@ -57,7 +70,12 @@ QJsonObject UBAPIRequestDispatcher::commandSchemas() const
 {
     QJsonObject schemas;
     for (auto it = mCommands.cbegin(); it != mCommands.cend(); ++it)
-        schemas.insert(it.key(), it.value().schema);
+    {
+        if (it.value().allowedProfiles.testFlag(mProfile))
+        {
+            schemas.insert(it.key(), it.value().schema);
+        }
+    }
     return schemas;
 }
 
@@ -66,11 +84,15 @@ bool UBAPIRequestDispatcher::isClosed() const
     return mClosed;
 }
 
-bool UBAPIRequestDispatcher::registerCommand(const QString& name, const QJsonObject& schema, Handler handler)
+bool UBAPIRequestDispatcher::registerCommand(const QString& name, const QJsonObject& schema, Handler handler,
+                                             UBAPIHostProfiles allowedProfiles)
 {
-    if (mStarted || mClosed || name.isEmpty() || mCommands.contains(name) || !handler)
+    if (mStarted || mClosed || name.isEmpty() || name.size() > MaximumCommandNameLength
+        || mCommands.contains(name) || !handler)
+    {
         return false;
-    mCommands.insert(name, {schema, std::move(handler)});
+    }
+    mCommands.insert(name, {schema, std::move(handler), allowedProfiles});
     return true;
 }
 
@@ -193,10 +215,22 @@ void UBAPIRequestDispatcher::execute(const QString& requestId, const QString& co
         return;
     }
 
+    if (command.isEmpty() || command.size() > MaximumCommandNameLength)
+    {
+        fail(requestId, "INVALID_ARGUMENT", "Command name is empty or exceeds the maximum length.");
+        return;
+    }
+
     const auto it = mCommands.constFind(command);
     if (it == mCommands.cend())
     {
         fail(requestId, "UNSUPPORTED", "Unknown API command.", {{"command", command}});
+        return;
+    }
+    if (!it.value().allowedProfiles.testFlag(mProfile))
+    {
+        fail(requestId, "PERMISSION_DENIED", "This host profile is not allowed to call that command.",
+             {{"command", command}, {"hostProfile", UBAPIProfiles::name(mProfile)}});
         return;
     }
 

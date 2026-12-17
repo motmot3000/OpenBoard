@@ -763,79 +763,138 @@ bool UBFileSystemUtils::expandZipToDir(const QFile& pZipFile, const QDir& pTarge
 
     QString documentRootFolder = pTargetDir.absolutePath();
 
-    if(!pTargetDir.exists())
-        pTargetDir.mkpath(documentRootFolder);
+    if (!pTargetDir.exists() && !QDir().mkpath(documentRootFolder))
+    {
+        qWarning() << "ZIP expand failed. Cause: cannot create target directory:" << documentRootFolder;
+        return false;
+    }
+
+    const QString canonicalRoot = QDir(documentRootFolder).canonicalPath();
+    if (canonicalRoot.isEmpty())
+    {
+        qWarning() << "ZIP expand failed. Cause: cannot resolve target directory:" << documentRootFolder;
+        return false;
+    }
 
     QFile out;
-    char c;
-    for(bool more = zip.goToFirstFile(); more; more = zip.goToNextFile())
+    for (bool more = zip.goToFirstFile(); more; more = zip.goToNextFile())
     {
-        if(!zip.getCurrentFileInfo(&info))
+        if (!zip.getCurrentFileInfo(&info))
         {
-            //TOD UB 4.3 O display error to user or use crash reporter
             qWarning() << "ZIP expand failed. Cause: getCurrentFileInfo(): " << zip.getZipError();
             return false;
         }
 
-        if(!file.open(QIODevice::ReadOnly))
+        // Reject symbolic links stored in Unix attributes.
+        if (((info.externalAttr >> 16) & 0170000u) == 0120000u)
+        {
+            qWarning() << "ZIP expand failed. Cause: refusing symlink entry:" << info.name;
+            return false;
+        }
+
+        const QString rawName = QString(info.name).replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const QString cleanName = QDir::cleanPath(rawName);
+        if (cleanName.isEmpty() || cleanName == QLatin1String(".")
+            || QDir::isAbsolutePath(cleanName) || cleanName == QLatin1String("..")
+            || cleanName.startsWith(QLatin1String("../"))
+            || cleanName.contains(QLatin1Char(':')) || cleanName.contains(QChar::Null))
+        {
+            qWarning() << "ZIP expand failed. Cause: unsafe archive entry path:" << info.name;
+            return false;
+        }
+
+        const QString newFileName = QDir(canonicalRoot).filePath(cleanName);
+        const QFileInfo newFileInfo(newFileName);
+
+        if (rawName.endsWith(QLatin1Char('/')))
+        {
+            if (!QDir().mkpath(newFileName))
+            {
+                qWarning() << "ZIP expand failed. Cause: cannot create directory:" << newFileName;
+                return false;
+            }
+            const QString canonicalDir = QDir(newFileName).canonicalPath();
+            if (canonicalDir != canonicalRoot && !canonicalDir.startsWith(canonicalRoot + QLatin1Char('/')))
+            {
+                qWarning() << "ZIP expand failed. Cause: directory escapes target root:" << info.name;
+                return false;
+            }
+            continue;
+        }
+
+        if (!QDir().mkpath(newFileInfo.absolutePath()))
+        {
+            qWarning() << "ZIP expand failed. Cause: cannot create parent directory:" << newFileInfo.absolutePath();
+            return false;
+        }
+
+        const QString canonicalParent = QDir(newFileInfo.absolutePath()).canonicalPath();
+        if (canonicalParent != canonicalRoot && !canonicalParent.startsWith(canonicalRoot + QLatin1Char('/')))
+        {
+            qWarning() << "ZIP expand failed. Cause: entry escapes target root:" << info.name;
+            return false;
+        }
+        if (newFileInfo.isSymLink())
+        {
+            qWarning() << "ZIP expand failed. Cause: target path is a symlink:" << newFileName;
+            return false;
+        }
+
+        if (!file.open(QIODevice::ReadOnly))
         {
             qWarning() << "ZIP expand failed. Cause: file.open(): " << zip.getZipError();
             return false;
         }
 
-        if(file.getZipError()!= UNZ_OK)
+        if (file.getZipError() != UNZ_OK)
         {
             qWarning() << "ZIP expand failed. Cause: file.getFileName(): " << zip.getZipError();
             return false;
         }
 
-        QString newFileName = documentRootFolder + "/" + file.getActualFileName();
-        QFileInfo newFileInfo(newFileName);
-        QDir root(documentRootFolder);
-        root.mkpath(newFileInfo.absolutePath());
-
         out.setFileName(newFileName);
         if (!out.open(QIODevice::WriteOnly))
         {
             qWarning() << "ZIP write failed. Cause: file.open(): " << out.fileName();
+            file.close();
             return false;
         }
 
-        // Slow like hell (on GNU/Linux at least), but it is not my fault.
-        // Not ZIP/UNZIP package's fault either.
-        // The slowest thing here is out.putChar(c).
-        QByteArray outFileContent = file.readAll();
-        if (out.write(outFileContent) == -1)
+        while (!file.atEnd())
         {
-            // qWarning() << "ZIP expand failed. Cause: Unable to write file";
-            // this may happen if we are decompressing a directory
+            const QByteArray chunk = file.read(65536);
+            if (file.getZipError() != UNZ_OK || out.write(chunk) != chunk.size())
+            {
+                qWarning() << "ZIP expand failed. Cause: write error for" << out.fileName();
+                out.close();
+                file.close();
+                return false;
+            }
         }
-
-        while(file.getChar(&c))
-            out.putChar(c);
 
         out.close();
 
-        if(file.getZipError()!= UNZ_OK)
+        if (file.getZipError() != UNZ_OK)
         {
             qWarning() << "ZIP expand failed. Cause: " << zip.getZipError();
+            file.close();
             return false;
         }
 
-        if(!file.atEnd())
+        if (!file.atEnd())
         {
             qWarning() << "ZIP expand failed. Cause: read all but not EOF";
+            file.close();
             return false;
         }
 
         file.close();
 
-        if(file.getZipError()!= UNZ_OK)
+        if (file.getZipError() != UNZ_OK)
         {
-            qWarning() << "ZIP expand failed. Cause: file.close(): " <<  file.getZipError();
+            qWarning() << "ZIP expand failed. Cause: file.close(): " << file.getZipError();
             return false;
         }
-
     }
 
     zip.close();

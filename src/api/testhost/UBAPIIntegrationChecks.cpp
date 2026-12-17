@@ -30,6 +30,7 @@
 #include "core/UBSettings.h"
 #include "document/UBDocument.h"
 #include "domain/UBGraphicsScene.h"
+#include "frameworks/UBFileSystemUtils.h"
 #include "gui/UBFeaturesWidget.h"
 
 #include <QBuffer>
@@ -38,11 +39,20 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QImage>
+#include <QJsonArray>
 #include <QSaveFile>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
+
+#ifdef Q_OS_WIN
+#include <quazip.h>
+#include <quazipfile.h>
+#else
+#include "quazip.h"
+#include "quazipfile.h"
+#endif
 
 QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
 {
@@ -165,7 +175,99 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         {"url", sourceUrl}, {"persistence", "session"}}}});
     const auto path = QUrl(imported.value("data").toObject().value("url").toString()).toLocalFile();
     ok &= imported.value("ok").toBool() && QFileInfo::exists(path);
+    const auto tutorialCaps = call("getCapabilities", {});
+    ok &= tutorialCaps.value("ok").toBool() && tutorialCaps.value("data").toObject().value("hostProfile").toString() == "tutorial";
+    const auto silentDelete = call("deletePage", {{"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
+        {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
+        {"expectedRevision", "00000000-0000-0000-0000-000000000000"}, {"confirmation", "none"}});
+    ok &= !silentDelete.value("ok").toBool()
+        && silentDelete.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+
+    const auto widgetScope = std::make_shared<UBAPIWorkScope>();
+    widgetScope->adoptDocument(UBDocument::getDocument(board->selectedDocument()));
+    UBOpenBoardAPI widgetApi(widgetScope, nullptr, UBAPIHostProfile::WidgetPage);
+    QJsonObject widgetResult;
+    connect(&widgetApi, &UBAPIRequestDispatcher::requestFinished, &widgetApi,
+            [&widgetResult](const QString&, const QJsonObject& value) { widgetResult = value; });
+    int widgetSerial = 0;
+    const auto callWidget = [&](const QString& method, const QJsonObject& args) {
+        widgetResult = {};
+        widgetApi.execute(widgetApi.connectionId() + ":" + QString::number(++widgetSerial), method, args.toVariantMap());
+        return widgetResult;
+    };
+    const auto widgetCaps = callWidget("getCapabilities", {});
+    const auto widgetCapsData = widgetCaps.value("data").toObject();
+    ok &= widgetCaps.value("ok").toBool()
+        && widgetCapsData.value("hostProfile").toString() == "widget-page"
+        && !widgetCapsData.value("methods").toArray().contains("deletePage")
+        && widgetCapsData.value("actions").toObject().isEmpty();
+    const auto deniedMode = callWidget("setMode", {{"mode", "documents"}});
+    ok &= !deniedMode.value("ok").toBool()
+        && deniedMode.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+    const auto deniedAction = callWidget("triggerAction", {{"actionId", "document.create"}, {"parameters", QJsonObject{}}});
+    ok &= !deniedAction.value("ok").toBool()
+        && deniedAction.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+    widgetApi.close();
+
+    // Verify S1 (zip-slip), S2 (UNC and special device files) and symlink export confinement.
+    QTemporaryDir securityDir(UBApplicationProfile::current()->path("temporary/security-XXXXXX"));
+    if (securityDir.isValid())
+    {
+        const QString zipPath = securityDir.filePath("slip.wgt");
+        QuaZip zip(zipPath);
+        bool zipCreated = zip.open(QuaZip::mdCreate);
+        if (zipCreated)
+        {
+            QuaZipFile entry(&zip);
+            zipCreated = entry.open(QIODevice::WriteOnly, QuaZipNewInfo("../escaped.txt"));
+            if (zipCreated)
+            {
+                entry.write("blocked");
+                entry.close();
+            }
+            zip.close();
+        }
+        const QDir targetDir(securityDir.filePath("extract"));
+        ok &= zipCreated
+            && !UBFileSystemUtils::expandZipToDir(QFile(zipPath), targetDir)
+            && !QFileInfo::exists(securityDir.filePath("escaped.txt"));
+
+        const QString authorizedDir = securityDir.filePath("authorized");
+        const QString outsideDir = securityDir.filePath("outside");
+        ok &= QDir().mkpath(authorizedDir) && QDir().mkpath(outsideDir);
+        UBAPIWorkScope exportScope;
+        exportScope.authorizeDestination(authorizedDir);
+        ok &= exportScope.isDestinationAuthorized(authorizedDir + "/ok.pdf");
+#ifdef Q_OS_UNIX
+        const QString escapeLink = authorizedDir + "/link";
+        if (QFile::link(outsideDir, escapeLink))
+        {
+            ok &= !exportScope.isDestinationAuthorized(escapeLink + "/escaped.pdf");
+        }
+        const auto specialRead = call("addObject", {
+            {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
+            {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
+            {"source", QJsonObject{{"url", "file:///dev/zero"}}},
+            {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
+        });
+        ok &= !specialRead.value("ok").toBool()
+            && specialRead.value("error").toObject().value("code").toString() == "IO_ERROR";
+#endif
+        const auto uncRead = call("addObject", {
+            {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
+            {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
+            {"source", QJsonObject{{"url", "file://server/share/image.png"}}},
+            {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
+        });
+        ok &= !uncRead.value("ok").toBool()
+            && uncRead.value("error").toObject().value("code").toString() == "INVALID_ARGUMENT";
+    }
+    else
+    {
+        ok = false;
+    }
+
     api.close();
     ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path);
-    return {{"ok", ok}, {"message", "Session overlays or temporary library resources were not cleaned up correctly."}};
+    return {{"ok", ok}, {"message", "Session overlays, host profile permissions or temporary library resources failed."}};
 }

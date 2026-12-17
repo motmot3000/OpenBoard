@@ -21,6 +21,8 @@
 
 #pragma once
 
+#include "api/core/UBAPIHostProfile.h"
+
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
@@ -45,15 +47,18 @@ class UBAPIRequestDispatcher : public QObject
 public:
     using Handler = std::function<void(const QString&, const QJsonObject&)>;
 
-    explicit UBAPIRequestDispatcher(QObject* parent = nullptr);
+    explicit UBAPIRequestDispatcher(QObject* parent = nullptr,
+                                    UBAPIHostProfile profile = UBAPIHostProfile::Tutorial);
 
     QString connectionId() const;
+    UBAPIHostProfile hostProfile() const;
     QStringList commandNames() const;
     QJsonObject commandSchemas() const;
     bool isClosed() const;
 
     // Registration is complete before the object is published through QWebChannel.
-    bool registerCommand(const QString& name, const QJsonObject& schema, Handler handler);
+    bool registerCommand(const QString& name, const QJsonObject& schema, Handler handler,
+                         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::All);
     bool finish(const QString& requestId, const QJsonValue& data);
     bool fail(const QString& requestId, const QString& code, const QString& message,
               const QJsonObject& details = {});
@@ -67,6 +72,7 @@ public:
     static constexpr int RetainedResults = 256;
     // Payloads are bounded so a page cannot stall the GUI thread with oversized documents.
     static constexpr int MaximumParametersBytes = 65536;
+    static constexpr int MaximumCommandNameLength = 128;
     // Native schemas are only a few levels deep; deeper nesting is rejected.
     static constexpr int MaximumSchemaDepth = 16;
     // 2^53 - 1: request serials must remain exact JavaScript numbers.
@@ -84,6 +90,7 @@ private:
     {
         QJsonObject schema;
         Handler handler;
+        UBAPIHostProfiles allowedProfiles = UBAPIProfiles::All;
     };
 
     bool complete(const QString& requestId, const QJsonObject& result);
@@ -92,6 +99,7 @@ private:
                                    const QString& message, const QJsonObject& details = {});
 
     const QString mConnectionId;
+    const UBAPIHostProfile mProfile;
     QHash<QString, Command> mCommands;
     QHash<QString, QJsonObject> mRequests;
     QQueue<QString> mFinishedRequests;

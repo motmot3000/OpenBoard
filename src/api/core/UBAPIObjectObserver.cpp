@@ -228,7 +228,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
                 {"position", static_cast<double>(media->mediaPosition())},
                 {"duration", static_cast<double>(media->mediaDuration())}});
         result.objects.insert(id, object);
-        result.objects[id].insert("editableProperties", editable);
+        result.objects[id].insert("editableProperties", locked(*graphics) ? QJsonArray{} : editable);
     }
 
     for (auto it = strokes.begin(); it != strokes.end(); ++it)
@@ -260,7 +260,9 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         geometry.insert("coordinateSpace", "scene");
         geometry.insert("extent", rectangle(bounds));
         object.insert("geometry", geometry);
-        object.insert("editableProperties", QJsonArray{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.color"});
+        object.insert("editableProperties", locked(*first)
+                      ? QJsonArray{}
+                      : QJsonArray{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.color"});
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));
