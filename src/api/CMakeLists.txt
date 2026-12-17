@@ -28,16 +28,6 @@ target_sources(${PROJECT_NAME} PRIVATE
     openboard/UBOpenBoardWidgetAPI.cpp
 )
 
-# Legacy W3C widget bridges.
-target_sources(${PROJECT_NAME} PRIVATE
-    widget/UBW3CWidgetAPI.cpp
-    widget/UBW3CWidgetAPI.h
-    widget/UBWidgetMessageAPI.cpp
-    widget/UBWidgetMessageAPI.h
-    widget/UBWidgetUniboardAPI.cpp
-    widget/UBWidgetUniboardAPI.h
-)
-
 # Development-only API test host and self checks.
 if(OPENBOARD_ENABLE_API_TEST_HOST)
     target_sources(${PROJECT_NAME} PRIVATE
