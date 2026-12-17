@@ -282,6 +282,11 @@
             assert(events.every(function (event, index) { return event.sequence > initial.data.sequence && (index === 0 || event.sequence > events[index - 1].sequence); }), "Event sequences are not strictly increasing.");
             assert(events.every(function (event) { return event.sequence <= userState.data.sequence; }), "The snapshot sequence is behind its native events.");
 
+            assert(window.channel === undefined, "Legacy window.channel global must not be exposed.");
+            const settings = await api.getSettings();
+            assert(settings.ok && typeof settings.data.language === "string"
+                && (settings.data.theme === "light" || settings.data.theme === "dark"),
+                "getSettings did not expose language and theme.");
             const request = await api.getRequestStatus({requestId: changed.requestId});
             assert(request.ok && request.data.status === "finished" && request.data.result.ok, "The completed request cannot be inspected.");
             await pageChecks(api, nativeHost, events);
@@ -296,7 +301,7 @@
             const count = events.length;
             await api.setTool({tool: "pen"});
             assert(events.length === count, "Unsubscription is not effective.");
-            log({checks: "passed", connectionId: window.channel.openboardBridge.connectionId});
+            log({checks: "passed", connectionId: changed.requestId.split(":")[0]});
             nativeHost.report(true, "Transport, shapes, native editing, identities, persistence, failure recovery and lifecycle checks passed.");
         } catch (error) {
             log({checks: "failed", message: error.message});
@@ -332,9 +337,9 @@
                 log({error: error.message, code: error.code, requestId: error.requestId});
             }
         });
-        document.getElementById("checks").addEventListener("click", function () { checks(api, window.channel.testHost); });
-        if (window.channel.testHost.smokeMode) {
-            await checks(api, window.channel.testHost);
+        document.getElementById("checks").addEventListener("click", function () { checks(api, window.__openboardTestHost); });
+        if (window.__openboardTestHost && window.__openboardTestHost.smokeMode) {
+            await checks(api, window.__openboardTestHost);
         }
     }).catch(function (error) {
         status.textContent = error.message;

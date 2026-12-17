@@ -90,6 +90,11 @@ public:
     QJsonObject settings() const;
 
     /**
+     * @brief Build the synchronous preload snapshot injected for sankore-compat.js.
+     */
+    QJsonObject buildLegacyPreload() const;
+
+    /**
      * @brief Process a file/HTML drop onto a widget when processFileDrop is enabled.
      */
     bool processWidgetDropEvent(QGraphicsSceneDragDropEvent* event);

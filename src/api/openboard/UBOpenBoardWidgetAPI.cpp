@@ -241,6 +241,25 @@ QJsonObject UBOpenBoardAPI::widgetData() const
     return entries;
 }
 
+QJsonObject UBOpenBoardAPI::buildLegacyPreload() const
+{
+    const QJsonObject currentSettings = settings();
+    const bool hasWidget = !mWidgetHost.widgetItem.isNull();
+    QJsonObject preload{
+        {"language", currentSettings.value("language").toString()},
+        {"theme", currentSettings.value("theme").toString()},
+        {"hasWidget", hasWidget},
+        {"allowWebOverlay", UBAPIProfiles::WebOverlay.testFlag(hostProfile())}
+    };
+    if (hasWidget)
+    {
+        preload.insert("widgetContext", widgetContext());
+        preload.insert("widgetData", widgetData());
+        preload.insert("widgetRootUrl", mWidgetHost.widgetItem->getOwnFolder().toString());
+    }
+    return preload;
+}
+
 void UBOpenBoardAPI::notifyWidgetEntered()
 {
     if (!mWidgetHost.widgetItem)

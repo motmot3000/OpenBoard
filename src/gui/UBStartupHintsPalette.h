@@ -36,8 +36,9 @@ class QHBoxLayout;
 #include <QWebEngineView>
 
 #include "UBFloatingPalette.h"
-#include "api/widget/UBWidgetUniboardAPI.h"
 #include "domain/UBWebEngineView.h"
+
+class UBOpenBoardAPI;
 
 class UBStartupHintsPalette : public UBFloatingPalette
 {
@@ -60,7 +61,7 @@ private:
     QCheckBox* mShowNextTime;
     QVBoxLayout* mLayout;
     QHBoxLayout* mButtonLayout;
-    UBWidgetUniboardAPI *mpSankoreAPI;
+    UBOpenBoardAPI* mOpenBoardAPI;
     UBWebEngineView* mpWebView;
 
 private slots:

@@ -34,8 +34,10 @@
 #include <QWebEngineSettings>
 
 #include "UBToolWidget.h"
-#include "api/widget/UBWidgetUniboardAPI.h"
-#include "api/widget/UBW3CWidgetAPI.h"
+#include "api/core/UBAPIHostProfile.h"
+#include "api/core/UBAPIWidgetHost.h"
+#include "api/core/UBAPIWorkScope.h"
+#include "api/openboard/UBOpenBoardAPI.h"
 #include "board/UBBoardController.h"
 #include "board/UBDrawingController.h"
 #include "core/UBApplication.h"
@@ -64,11 +66,19 @@ UBToolWidget::UBToolWidget(UBGraphicsWidgetItem *pWidget, QWidget *pParent)
 {
     initialize();
     registerAPI();
+    mWebView->load(mToolWidget->mainHtml());
 }
 
 UBToolWidget::~UBToolWidget()
 {
-    // NOOP
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->close();
+    }
+    if (mWebView && mWebView->page())
+    {
+        mWebView->page()->setWebChannel(nullptr);
+    }
 }
 
 void UBToolWidget::initialize()
@@ -104,8 +114,6 @@ void UBToolWidget::initialize()
     layout()->addWidget(mWebView);
 
     setFixedSize(mToolWidget->boundingRect().width() + mContentMargin * 2, mToolWidget->boundingRect().height() + mContentMargin * 2);
-
-    mWebView->load(mToolWidget->mainHtml());
 
     mWebView->setAcceptDrops(false);
     mWebView->settings()->setAttribute(QWebEngineSettings::PluginsEnabled, true);
@@ -184,9 +192,9 @@ void UBToolWidget::enterEvent(UB::EnterEvent *event)
     const int tool = UBDrawingController::drawingController()->stylusTool();
     const bool isPointing = tool == UBStylusTool::Selector || tool == UBStylusTool::Play;
 
-    if (mWidgetAPI && isPointing)
+    if (mOpenBoardAPI && isPointing)
     {
-        emit mWidgetAPI->onenter();
+        mOpenBoardAPI->notifyWidgetEntered();
     }
 }
 
@@ -197,9 +205,9 @@ void UBToolWidget::leaveEvent(QEvent* event)
     auto pos = mapFromGlobal(QCursor::pos());
 
     // only send leave event if cursor is actually outside of widget
-    if (mWidgetAPI && !rect().contains(pos))
+    if (mOpenBoardAPI && !rect().contains(pos))
     {
-        emit mWidgetAPI->onleave();
+        mOpenBoardAPI->notifyWidgetLeft();
     }
 }
 
@@ -230,24 +238,46 @@ void UBToolWidget::paintEvent(QPaintEvent *event)
 
 void UBToolWidget::registerAPI()
 {
-    UBWebController::injectScripts(mWebView);
-
-    QWebChannel* channel = new QWebChannel(this);
+    QWebChannel* channel = new QWebChannel(mWebView->page());
     mWebView->page()->setWebChannel(channel);
-    mUniboardAPI = new UBWidgetUniboardAPI(UBApplication::boardController->activeScene(), mToolWidget);
 
-    channel->registerObject("sankore", mUniboardAPI);
-
-    UBGraphicsW3CWidgetItem *graphicsW3cWidgetItem = dynamic_cast<UBGraphicsW3CWidgetItem*>(mToolWidget);
-    if (graphicsW3cWidgetItem)
+    mApiScope = std::make_shared<UBAPIWorkScope>();
+    if (UBApplication::boardController)
     {
-        mWidgetAPI = new UBW3CWidgetAPI(graphicsW3cWidgetItem);
-        channel->registerObject("widget", mWidgetAPI);
+        mApiScope->setScopedDocument(UBApplication::boardController->activeDocument());
     }
 
-    // always apply API to active scene
-    connect(UBApplication::boardController, &UBBoardController::activeSceneChanged, this, [this](){
-        mUniboardAPI->setScene(UBApplication::boardController->activeScene());
+    const UBAPIHostProfile profile = (mToolWidget && mToolWidget->apiHostProfile() == UBAPIHostProfile::WidgetHtml)
+        ? UBAPIHostProfile::WidgetHtml
+        : UBAPIHostProfile::WidgetTool;
+
+    mOpenBoardAPI = new UBOpenBoardAPI(mApiScope, channel, profile);
+
+    UBAPIWidgetHost host;
+    host.widgetItem = mToolWidget;
+    host.webView = mWebView;
+    host.placement = QStringLiteral("tool");
+    host.resizeHost = [this](const QSizeF& size)
+    {
+        if (mToolWidget)
+        {
+            mToolWidget->resize(size);
+        }
+        setFixedSize(qRound(size.width()) + mContentMargin * 2,
+                     qRound(size.height()) + mContentMargin * 2);
+    };
+    mOpenBoardAPI->setWidgetHost(std::move(host));
+
+    channel->registerObject(QStringLiteral("openboardBridge"), mOpenBoardAPI);
+    UBWebController::injectScripts(mWebView, true, true, mOpenBoardAPI->buildLegacyPreload());
+
+    // Keep the tool widget scoped to whichever board document is currently active.
+    connect(UBApplication::boardController, &UBBoardController::activeSceneChanged, this, [this]()
+    {
+        if (mApiScope && UBApplication::boardController)
+        {
+            mApiScope->setScopedDocument(UBApplication::boardController->activeDocument());
+        }
     });
 }
 
@@ -266,7 +296,13 @@ QPoint UBToolWidget::naturalCenter() const
 
 void UBToolWidget::remove()
 {
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->notifyWidgetRemoving();
+        mOpenBoardAPI->close();
+    }
     mToolWidget = nullptr;
+    mWebView->hideWebPage();
     mWebView->closeInspector();
     hide();
     deleteLater();

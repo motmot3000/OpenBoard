@@ -28,6 +28,7 @@
 
 
 #include <QtGui>
+#include <QJsonDocument>
 #include <QMenu>
 #include <QWebEngineCookieStore>
 #include <QWebEngineHistory>
@@ -443,9 +444,15 @@ void UBWebController::setFeaturePermission(const QUrl &securityOrigin, QWebEngin
 }
 #endif // QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
 
-bool UBWebController::injectScripts(QWebEngineView *view, bool exposeOpenBoardAPI)
+bool UBWebController::injectScripts(QWebEngineView *view, bool exposeOpenBoardAPI,
+                                    bool exposeLegacyCompat, const QJsonObject& preload)
 {
-    // inject the QWebChannel interface and initialization script
+    if (!view || !view->page())
+    {
+        return false;
+    }
+
+    // Inject openboard-api.js, optional sankore-compat.js preload/shim, qwebchannel.js, and asyncAPI.js.
     QFile js(":/qtwebchannel/qwebchannel.js");
 
     if (js.open(QIODevice::ReadOnly))
@@ -456,9 +463,29 @@ bool UBWebController::injectScripts(QWebEngineView *view, bool exposeOpenBoardAP
         {
             QFile api(":/api/openboard-api.js");
             if (!api.open(QIODevice::ReadOnly))
+            {
                 return false;
-            src = QString::fromUtf8(api.readAll()) + '\n';
+            }
+            src += QString::fromUtf8(api.readAll()) + '\n';
         }
+
+        if (exposeLegacyCompat)
+        {
+            QString preloadJson = QString::fromUtf8(QJsonDocument(preload).toJson(QJsonDocument::Compact));
+            // Escape JS line separators and closing script tags defensively.
+            preloadJson.replace(QChar(0x2028), QStringLiteral("\\u2028"));
+            preloadJson.replace(QChar(0x2029), QStringLiteral("\\u2029"));
+            preloadJson.replace(QLatin1String("</"), QLatin1String("<\\/"));
+            src += QStringLiteral("window.__openboardPreload = ") + preloadJson + QStringLiteral(";\n");
+
+            QFile compat(":/api/sankore-compat.js");
+            if (!compat.open(QIODevice::ReadOnly))
+            {
+                return false;
+            }
+            src += QString::fromUtf8(compat.readAll()) + '\n';
+        }
+
         src += QString::fromUtf8(js.readAll()) + '\n';
 
         QFile asyncwrapper(UBPlatformUtils::applicationTemplateDirectory() + "/asyncAPI.js");
@@ -472,12 +499,24 @@ bool UBWebController::injectScripts(QWebEngineView *view, bool exposeOpenBoardAP
             return false;
         }
 
+        // Replace any previously injected bridge script so updated preload snapshots take effect cleanly.
+        auto& scripts = view->page()->scripts();
+#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+        const auto existing = scripts.find(QStringLiteral("qwebchannel"));
+#else
+        const auto existing = scripts.findScripts(QStringLiteral("qwebchannel"));
+#endif
+        for (const QWebEngineScript& oldScript : existing)
+        {
+            scripts.remove(oldScript);
+        }
+
         QWebEngineScript script;
-        script.setName("qwebchannel");
+        script.setName(QStringLiteral("qwebchannel"));
         script.setInjectionPoint(QWebEngineScript::DocumentCreation);
         script.setWorldId(QWebEngineScript::MainWorld);
         script.setSourceCode(src);
-        view->page()->scripts().insert(script);
+        scripts.insert(script);
         return true;
     }
     return false;

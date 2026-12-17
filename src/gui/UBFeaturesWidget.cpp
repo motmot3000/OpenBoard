@@ -32,6 +32,9 @@
 #include <QWidget>
 
 #include "UBFeaturesWidget.h"
+#include "api/core/UBAPIHostProfile.h"
+#include "api/core/UBAPIWorkScope.h"
+#include "api/openboard/UBOpenBoardAPI.h"
 #include "frameworks/UBFileSystemUtils.h"
 #include "core/UBApplication.h"
 #include "core/UBDownloadManager.h"
@@ -791,7 +794,7 @@ void UBFeaturesProgressInfo::sendFeature(UBFeature pFeature)
 UBFeaturesWebView::UBFeaturesWebView(QWidget* parent, const char* name):QWidget(parent)
     , mpView(NULL)
     , mpLayout(NULL)
-    , mpSankoreAPI(NULL)
+    , mOpenBoardAPI(nullptr)
 {
     setObjectName(name);
 
@@ -802,11 +805,11 @@ UBFeaturesWebView::UBFeaturesWebView(QWidget* parent, const char* name):QWidget(
 
     mpView = new QWebEngineView(this);
     mpView->setObjectName("SearchEngineView");
-    mpSankoreAPI = new UBWidgetUniboardAPI(UBApplication::boardController->activeScene());
-    QWebChannel* channel = new QWebChannel(this);
+    QWebChannel* channel = new QWebChannel(mpView->page());
+    mOpenBoardAPI = new UBOpenBoardAPI(std::make_shared<UBAPIWorkScope>(), channel, UBAPIHostProfile::LibrarySearch);
     mpView->page()->setWebChannel(channel);
-    mpView->page()->webChannel()->registerObject("sankore", mpSankoreAPI);
-    UBWebController::injectScripts(mpView);
+    channel->registerObject(QStringLiteral("openboardBridge"), mOpenBoardAPI);
+    UBWebController::injectScripts(mpView, true, true, mOpenBoardAPI->buildLegacyPreload());
 
     mpLayout->addWidget(mpView);
     mpLayout->setContentsMargins(0, 0, 0, 0);
@@ -814,10 +817,14 @@ UBFeaturesWebView::UBFeaturesWebView(QWidget* parent, const char* name):QWidget(
 
 UBFeaturesWebView::~UBFeaturesWebView()
 {
-    if( NULL != mpSankoreAPI )
+    if (mOpenBoardAPI)
     {
-        delete mpSankoreAPI;
-        mpSankoreAPI = NULL;
+        mOpenBoardAPI->close();
+        mOpenBoardAPI = nullptr;
+    }
+    if (mpView && mpView->page())
+    {
+        mpView->page()->setWebChannel(nullptr);
     }
     if( NULL != mpView )
     {

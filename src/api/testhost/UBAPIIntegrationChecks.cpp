@@ -20,6 +20,7 @@
  */
 
 #include "api/testhost/UBAPITestHost.h"
+#include "api/core/UBAPIWidgetHost.h"
 #include "api/core/UBAPIWorkScope.h"
 #include "api/openboard/UBOpenBoardAPI.h"
 #include "board/UBBoardController.h"
@@ -30,6 +31,8 @@
 #include "core/UBSettings.h"
 #include "document/UBDocument.h"
 #include "domain/UBGraphicsScene.h"
+#include "domain/UBGraphicsWidgetItem.h"
+#include "domain/UBWebEngineView.h"
 #include "frameworks/UBFileSystemUtils.h"
 #include "gui/UBFeaturesWidget.h"
 
@@ -197,17 +200,52 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     };
     const auto widgetCaps = callWidget("getCapabilities", {});
     const auto widgetCapsData = widgetCaps.value("data").toObject();
+    const auto widgetActions = widgetCapsData.value("actions").toObject();
     ok &= widgetCaps.value("ok").toBool()
         && widgetCapsData.value("hostProfile").toString() == "widget-page"
         && !widgetCapsData.value("methods").toArray().contains("deletePage")
-        && widgetCapsData.value("actions").toObject().isEmpty();
+        && widgetCapsData.value("methods").toArray().contains("getWidgetContext")
+        && widgetActions.size() == 1 && widgetActions.contains("library.showMetadata")
+        && !widgetActions.contains("web.show");
     const auto deniedMode = callWidget("setMode", {{"mode", "documents"}});
     ok &= !deniedMode.value("ok").toBool()
         && deniedMode.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
     const auto deniedAction = callWidget("triggerAction", {{"actionId", "document.create"}, {"parameters", QJsonObject{}}});
     ok &= !deniedAction.value("ok").toBool()
         && deniedAction.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+    const auto deniedWebShow = callWidget("triggerAction", {
+        {"actionId", "web.show"},
+        {"parameters", QJsonObject{{"url", "https://example.org"},
+                                   {"area", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}}}}
+    });
+    ok &= !deniedWebShow.value("ok").toBool()
+        && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
     widgetApi.close();
+
+    // Verify StartupHints and LibrarySearch minimal profiles.
+    {
+        UBOpenBoardAPI hintsApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::StartupHints);
+        QJsonObject hintsRes;
+        connect(&hintsApi, &UBAPIRequestDispatcher::requestFinished, &hintsApi,
+                [&hintsRes](const QString&, const QJsonObject& value) { hintsRes = value; });
+        hintsApi.execute(hintsApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
+        const auto hintsMethods = hintsRes.value("data").toObject().value("methods").toArray();
+        ok &= hintsRes.value("ok").toBool() && !hintsMethods.contains("setTool") && !hintsMethods.contains("triggerAction");
+        hintsApi.execute(hintsApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
+        ok &= !hintsRes.value("ok").toBool() && hintsRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        hintsApi.close();
+
+        UBOpenBoardAPI searchApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::LibrarySearch);
+        QJsonObject searchRes;
+        connect(&searchApi, &UBAPIRequestDispatcher::requestFinished, &searchApi,
+                [&searchRes](const QString&, const QJsonObject& value) { searchRes = value; });
+        searchApi.execute(searchApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
+        const auto searchActions = searchRes.value("data").toObject().value("actions").toObject();
+        ok &= searchRes.value("ok").toBool() && searchActions.size() == 1 && searchActions.contains("library.showMetadata");
+        searchApi.execute(searchApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
+        ok &= !searchRes.value("ok").toBool() && searchRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        searchApi.close();
+    }
 
     // Verify S1 (zip-slip), S2 (UNC and special device files) and symlink export confinement.
     QTemporaryDir securityDir(UBApplicationProfile::current()->path("temporary/security-XXXXXX"));
@@ -261,6 +299,70 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         });
         ok &= !uncRead.value("ok").toBool()
             && uncRead.value("error").toObject().value("code").toString() == "INVALID_ARGUMENT";
+
+        // Verify C3 widget services, file confinement, and WidgetHtml web overlay.
+        const QString wgtPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
+            QStringLiteral("<p>widget check</p>"), QDir(securityDir.path()), QSize(320, 240), QStringLiteral("check"));
+        ok &= !wgtPath.isEmpty();
+        if (!wgtPath.isEmpty())
+        {
+            const QString objFile = wgtPath + "/objects/sample.txt";
+            ok &= QDir().mkpath(wgtPath + "/objects");
+            {
+                QFile f(objFile);
+                ok &= f.open(QIODevice::WriteOnly) && f.write("ok") == 2;
+            }
+            const QString outsideSecret = securityDir.filePath("outside-secret.txt");
+            {
+                QFile f(outsideSecret);
+                ok &= f.open(QIODevice::WriteOnly) && f.write("keep") == 4;
+            }
+            UBGraphicsW3CWidgetItem testWidget(QUrl::fromLocalFile(wgtPath));
+            UBWebEngineView overlayView;
+            overlayView.resize(400, 300);
+            UBOpenBoardAPI htmlApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::WidgetHtml);
+            UBAPIWidgetHost host;
+            host.widgetItem = &testWidget;
+            host.webView = &overlayView;
+            host.placement = QStringLiteral("page");
+            htmlApi.setWidgetHost(std::move(host));
+            QJsonObject htmlRes;
+            connect(&htmlApi, &UBAPIRequestDispatcher::requestFinished, &htmlApi,
+                    [&htmlRes](const QString&, const QJsonObject& value) { htmlRes = value; });
+            int htmlSeq = 0;
+            const auto callHtml = [&](const QString& method, const QJsonObject& args) {
+                htmlRes = {};
+                htmlApi.execute(htmlApi.connectionId() + ":" + QString::number(++htmlSeq), method, args.toVariantMap());
+                return htmlRes;
+            };
+            const auto ctx = callHtml("getWidgetContext", {});
+            ok &= ctx.value("ok").toBool() && ctx.value("data").toObject().value("name").toString() == "check";
+            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", "v1"}}).value("ok").toBool();
+            const auto got = callHtml("getWidgetData", {{"key", "k1"}});
+            ok &= got.value("ok").toBool() && got.value("data").toObject().value("value").toString() == "v1";
+            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", QJsonValue::Null}}).value("ok").toBool();
+            const auto deleted = callHtml("getWidgetData", {{"key", "k1"}});
+            ok &= deleted.value("ok").toBool() && !deleted.value("data").toObject().value("exists").toBool();
+            // Reject parent traversal and config.xml deletion; allow removing objects/sample.txt.
+            ok &= !callHtml("removeWidgetFile", {{"path", "../outside-secret.txt"}}).value("ok").toBool()
+                && QFileInfo::exists(outsideSecret);
+            ok &= !callHtml("removeWidgetFile", {{"path", "config.xml"}}).value("ok").toBool()
+                && QFileInfo::exists(wgtPath + "/config.xml");
+            ok &= callHtml("removeWidgetFile", {{"path", "objects/sample.txt"}}).value("ok").toBool()
+                && !QFileInfo::exists(objFile);
+            // Reject file:// and javascript: in web.show; allow https:// and web.hide.
+            const QJsonObject area{{"x", 0}, {"y", 40}, {"width", 300}, {"height", 200}};
+            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "file:///etc/passwd"}, {"area", area}}}}).value("ok").toBool();
+            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "javascript:alert(1)"}, {"area", area}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "https://example.org"}, {"area", area}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"area", QJsonObject{{"x", 0}, {"y", 50}, {"width", 300}, {"height", 180}}}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.hide"}, {"parameters", QJsonObject{}}}).value("ok").toBool();
+            htmlApi.close();
+        }
     }
     else
     {

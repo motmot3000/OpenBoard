@@ -52,16 +52,24 @@
             "Omitting dimensions did not use the natural size at the requested position.");
         assert(natural.resource && natural.resource.resourceId, "The insertion result lost the resource identity.");
         await error(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0, width: 100}}), "INVALID_ARGUMENT");
+        // Verify data:image/png URL insertion and showNotification / library.showMetadata.
+        const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const inlineImg = await success(api.addObject({...target, source: {url: tinyPng}, geometry: {x: 15, y: 25}}));
+        assert(inlineImg.object && inlineImg.object.type === "image", "Inline data:image/png addObject failed.");
+        await error(api.addObject({...target, source: {url: "data:text/plain;base64,aGVsbG8="}, geometry: {x: 0, y: 0}}), "UNSUPPORTED");
+        await success(api.showNotification({message: "API smoke notification"}));
+        await success(api.triggerAction({actionId: "library.showMetadata", parameters: {metadata: {Title: "Smoke"}}}));
 
         const presetIndex = (initial.toolSettings.pen.presetIndex + 1) % 3;
         const settings = await success(api.setToolSettings({tool: "pen", settings: {presetIndex, color: {rgb: "#4278A6", opacity: 0.7}}}));
         assert(settings.presetIndex === presetIndex && settings.color.rgb === "#4278A6", "Tool settings do not reflect native ink settings.");
         await error(api.setToolSettings({tool: "eraser", settings: {color: {rgb: "#123456", opacity: 1}}}), "UNSUPPORTED");
         await error(api.setSettings({changes: {toolbarPosition: "top"}}), "INVALID_ARGUMENT");
+        await error(api.setSettings({changes: {toolbarPosition: "top", theme: "dark"}, persistence: "session"}), "INVALID_ARGUMENT");
         const position = initial.settings.toolbarPosition === "top" ? "bottom" : "top";
         assert((await success(api.setSettings({changes: {toolbarPosition: position}, persistence: "user"}))).toolbarPosition === position,
             "The toolbar preference was not applied.");
-        await success(api.setSettings({changes: initial.settings, persistence: "user"}));
+        await success(api.setSettings({changes: {toolbarPosition: initial.settings.toolbarPosition}, persistence: "user"}));
         const background = await success(api.setBackground({...target, dark: !initial.background.dark, ruling: "none"}));
         assert(background.dark !== initial.background.dark && background.ruling === "none", "The background did not change.");
         const view = await success(api.setView({...target, zoom: 1.5, center: {x: 50, y: 40}}));

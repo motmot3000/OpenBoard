@@ -206,30 +206,72 @@ private slots:
         verifyCompletion();
     }
 
-    void legacyInitializationUsesOneChannelAndKeepsPreferenceHelpers()
+    void asyncApiConnectsBridgeWithoutExposingWindowChannel()
     {
         mEngine = std::make_unique<QJSEngine>();
         load("bootstrap.js");
+        load("openboard-api.js");
         evaluate(R"JS(
             var channelCount = 0;
+            var native = nativeBridge();
             var qt = {webChannelTransport: {}};
             function QWebChannel(transport, initialized) {
                 ++channelCount;
-                initialized({objects: {widget: {id: "legacy"}, sankore: {
-                    preference: function (key, fallback, callback) { callback(fallback); },
-                    preferenceKeys: function (callback) { callback(["legacy-key"]); }
-                }}});
+                initialized({objects: {openboardBridge: native}});
             }
         )JS");
         load("asyncAPI.js");
         evaluate(R"JS(
-            check(Promise.all([sankore.async.preference("key", "fallback"), sankore.async.preferenceKeys()]), function (error, values) {
-                assert(!error && values[0] === "fallback" && values[1][0] === "legacy-key", "Legacy helpers changed behavior");
-                assert(channelCount === 1 && widget.id === "legacy", "Legacy channel exposure changed");
-                assert(window.openboardReady === undefined && window.openboard === undefined, "New bridge leaked into legacy widgets");
+            check(openboardReady, function (error, services) {
+                assert(!error && services.openboard === window.openboard, "Bridge failed to initialize via asyncAPI");
+                assert(channelCount === 1, "Expected exactly one QWebChannel");
+                assert(window.channel === undefined, "Legacy window.channel must not be exposed");
+                assert(window.sankore === undefined && window.widget === undefined, "Legacy compat leaked without sankore-compat.js");
+                assert(window.__openboardTestHost === undefined, "TestHost hook leaked without testHost object");
             });
         )JS");
         verifyCompletion();
+    }
+
+    void sankoreCompatPreloadsSynchronouslyAndTranslatesCalls()
+    {
+        mEngine = std::make_unique<QJSEngine>();
+        load("bootstrap.js");
+        load("openboard-api.js");
+        evaluate(QStringLiteral(
+            "window.__openboardPreload = {"
+            "  language: 'fr-CH', theme: 'dark', hasWidget: true, allowWebOverlay: true,"
+            "  widgetRootUrl: 'file:///tmp/demo.wgt',"
+            "  widgetContext: { widgetId: 'w-1', id: 'http://uniboard.mnemis.com/widgets/htmleditor',"
+            "    name: 'Html Editor', version: '2.0', description: 'Desc', author: 'DIP',"
+            "    authorEmail: 'info@example.org', authorHref: 'https://example.org', width: 542, height: 350 },"
+            "  widgetData: { saved: 'initial' }"
+            "};"));
+        load("sankore-compat.js");
+        load("sankore-compat-test.js");
+        verifyCompletion();
+    }
+
+    void sankoreCompatHidesWidgetAndWebOverlayWhenNotPermitted()
+    {
+        mEngine = std::make_unique<QJSEngine>();
+        load("bootstrap.js");
+        load("openboard-api.js");
+        evaluate(R"JS(
+            window.__openboardPreload = {
+                language: "en-US",
+                theme: "light",
+                hasWidget: false,
+                allowWebOverlay: false
+            };
+        )JS");
+        load("sankore-compat.js");
+        evaluate(R"JS(
+            assert(window.sankore.lang === "en-US", "Language preload failed");
+            assert(window.widget === undefined, "window.widget should not be exposed for non-widget hosts");
+            assert(window.sankore.showWebPage === undefined && window.sankore.hideWebPage === undefined,
+                "Web overlay helpers should not be exposed when allowWebOverlay is false");
+        )JS");
     }
 };
 
