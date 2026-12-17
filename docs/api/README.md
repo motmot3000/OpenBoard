@@ -108,6 +108,28 @@ without `CONFIG+=api_test_host`) omit `UBAPITestHost` and reject
    `window.openboard` engine + widget services + all hosts wired onto
    `openboardBridge` + frozen `sankore-compat.js` + removal of legacy C++ bridges
    and `window.channel`. All 42 bundled widgets run unchanged.
+
+   This base is implemented. Before the PR is opened, the contract is extended
+   in small batches, so that the tutorial and the widget migration do not need
+   to reopen the API:
+   - **Read:** background catalog, object role, stacking order and group
+     relations, page count and size, selection, visible view bounds.
+   - **Edit:** stacking order, lock state, alignment, background and display
+     visibility through `updateObject`; selection; all-or-nothing batch edits
+     with a single undo step; widgets created with initial data.
+   - **Tools and view:** session-scoped tool settings, colors for light and
+     dark backgrounds, background selection by ruling type and grid size, view
+     fit, panel tabs.
+   - **Events:** end of user interactions with the changed properties, results
+     of native operations, event filters, media state.
+   - **Media, pages and documents:** media stop, seek and mute; page insertion
+     with a background; document and folder renaming, document duplication;
+     recording pause and resume; page clearing; object filters.
+   - **Optional graphic extensions:** grouping, rich text, strokes, polygons,
+     single-page export.
+
+   `CONTRACT.md` only documents what is implemented: each addition updates
+   `getCapabilities()`, the contract and the tests in the same commit.
 2. **PR 2 — Interactive tutorial (`dev-tutorial`):** guided tutorial overlay on
    top of the `tutorial` host profile.
 3. **PR 3 — Progressive widget migration:** migrate bundled `.wgt` widgets
