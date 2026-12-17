@@ -54,6 +54,7 @@ public slots:
     QJsonObject checkShapes();
     QJsonObject prepareIntegrationFixtures();
     QJsonObject checkSessionCleanup(const QString& resourceId, const QString& sourceUrl);
+    void startBundledWidgetCheck();
     bool armFileDialogCancellation();
     bool insertNativeResource(const QString& resourceId);
     bool runContentInteraction(const QString& action);
@@ -64,6 +65,7 @@ public slots:
 
 signals:
     void reported(bool success, const QString& message);
+    void bundledWidgetCheckFinished(const QJsonObject& result);
 
 private:
     const bool mSmokeMode;

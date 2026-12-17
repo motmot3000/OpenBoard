@@ -12,14 +12,17 @@ const { openboard, tutorial } = await window.openboardReady;
 
 - `window.openboardReady` resolves to a frozen `{ openboard, tutorial }` object
   once Qt WebChannel connects (`tutorial` is `null` in v2.0.0).
+- `window.channel` is **not** exposed.
 - Initialization timeout: **10 s** (`INITIALIZATION_TIMEOUT`).
 - Request timeout: **60 s** (`REQUEST_TIMEOUT`). A timeout indicates lost
   confirmation; it does **not** cancel or automatically retry the native
   operation. Query `getRequestStatus({ requestId })` before retrying.
 - Back-pressure: up to **128** pending requests (`BUSY` above the limit).
 - Result retention: last **256** completed request results per connection.
-- Maximum parameter payload: **64 KiB** serialized JSON; maximum schema nesting
-  depth: **16**; maximum command name length: **128**.
+- Maximum parameter payload: **64 KiB** serialized JSON by default
+  (**2 MiB** for `setWidgetData`, **8 MiB** for `addObject` with inline
+  `data:image/*` URLs); maximum schema nesting depth: **16**; maximum command
+  name length: **128**.
 
 ### Result envelope
 
@@ -51,10 +54,12 @@ Transport errors reject the Promise with `OpenBoardTransportError` and one of:
 | Profile | Intended host | Access summary |
 |---|---|---|
 | `test-host` | Optional isolated development host (`--api-test`) | Full API, including `confirmation: "none"` on page deletion |
-| `tutorial` | Embedded tutorial overlay | Full API; page deletion always requires confirmation (`confirmation: "none"` returns `PERMISSION_DENIED`) |
-| `widget-page` | Board page widget (Phase 2 integration) | Shared board reads/writes, objects, tools, background, view; no page management, global settings, mode/panel switches or internal actions |
-| `widget-tool` | Floating tool widget (Phase 2 integration) | Same permission set as `widget-page` |
-| `widget-html` | HTML widget (Phase 2 integration) | Widget permissions plus future `web.show` / `web.hide` actions |
+| `tutorial` | Embedded tutorial overlay | Full `Internal` API; page deletion always requires confirmation (`confirmation: "none"` returns `PERMISSION_DENIED`) |
+| `widget-page` | Board page widget (`UBGraphicsWidgetItem`) | Board reads/writes, objects, tools, background, view, widget services, `library.showMetadata`; no page management, global settings, mode/panel switches, internal actions or web overlay |
+| `widget-tool` | Floating tool widget (`UBToolWidget`) | Same permission set as `widget-page`, scoped to the active board document |
+| `widget-html` | HTML widget (`Html.wgt`, page or tool mode) | Widget permissions plus `web.show` and `web.hide` child overlay actions |
+| `startup-hints` | Startup hints dialog (`UBStartupHintsPalette`) | Minimal read-only: `getCapabilities`, `getSettings`, `getRequestStatus`, `showNotification`, `settingsChanged` |
+| `library-search` | Library search view (`UBFeaturesWebView`) | Minimal: `getCapabilities`, `getSettings`, `getRequestStatus`, `showNotification`, `triggerAction("library.showMetadata")` |
 
 Disallowed commands and actions are omitted from `getCapabilities()` and fail
 with `PERMISSION_DENIED` if invoked directly.
@@ -62,33 +67,34 @@ with `PERMISSION_DENIED` if invoked directly.
 ## 3. Units, identities and revisions
 
 - **Identifiers:** opaque UUID strings without braces (`documentId`, `pageId`,
-  `objectId`, `folderId`, `resourceId`).
+  `objectId`, `folderId`, `resourceId`, `widgetId`).
 - **Page indexes:** zero-based (`[0, count - 1]`; insertion accepts `[0, count]`).
 - **Revisions:** structural page mutations require `expectedRevision`; stale
   revisions fail with `CONTEXT_CHANGED`.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
-## 4. Commands (31)
+## 4. Commands (38)
 
-### Capabilities, state and settings
+### Capabilities, state, settings and notifications
 
 | Command | Profiles | Notes |
 |---|---|---|
 | `getCapabilities()` | All | Returns 22 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `actions`, `modes`, `panels`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
-| `getState()` | All | Coherent snapshot with monotonic `sequence`, context, mode, tool, tool settings, history, settings, view, background, panels, work folders |
-| `getSettings()` | All | Reads exposed settings (`toolbarPosition`) |
-| `setSettings({ changes, persistence })` | Internal | `persistence`: `"session"` or `"user"` |
+| `getState()` | Board | Coherent snapshot with monotonic `sequence`, context, mode, tool, tool settings, history, settings, view, background, panels, work folders |
+| `getSettings()` | All | Returns `{ toolbarPosition, language, theme }` (`language` BCP-47 string, `theme` `"light" \| "dark"`, both read-only) |
+| `setSettings({ changes, persistence })` | Internal | Writable keys only (`toolbarPosition`); `persistence`: `"session"` or `"user"` |
 | `getRequestStatus({ requestId })` | All | Returns `pending`, `finished` (with result), or `unknown` |
+| `showNotification({ message, sticky? })` | All | Displays a board notification banner (`message` ≤ 1024 chars) |
 
 ### Tools, background, view, modes and panels
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `setTool({ tool })` | All | `pen`, `eraser`, `marker`, `selector`, `interact`, `hand`, `zoomIn`, `zoomOut`, `pointer`, `line`, `text`, `capture` |
-| `setToolSettings({ tool, settings })` | All | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) and `color` (not on eraser) |
-| `setBackground({ documentId, pageId, dark, ruling })` | All | `ruling`: `"none"` or a known background UUID |
-| `setView({ documentId, pageId, zoom, center })` | All | Absolute `zoom` (`0.1..20`) and scene `center: { x, y }` |
+| `setTool({ tool })` | Board | `pen`, `eraser`, `marker`, `selector`, `interact`, `hand`, `zoomIn`, `zoomOut`, `pointer`, `line`, `text`, `capture` |
+| `setToolSettings({ tool, settings })` | Board | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) and `color` (not on eraser) |
+| `setBackground({ documentId, pageId, dark, ruling })` | Board | `ruling`: `"none"` or a known background UUID |
+| `setView({ documentId, pageId, zoom, center })` | Board | Absolute `zoom` (`0.1..20`) and scene `center: { x, y }` |
 | `setMode({ mode })` | Internal | `board`, `documents`, `desktop`, `web` |
 | `setPanel({ panelId, visible })` | Internal | `left`, `right` |
 
@@ -111,37 +117,69 @@ with `PERMISSION_DENIED` if invoked directly.
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `getObjects({ documentId, pageId })` | All | Snapshot of page objects and logical strokes |
-| `getObject({ documentId, pageId, objectId })` | All | Single object descriptor (`editableProperties` is empty when locked) |
-| `addShape({ documentId, pageId, shape, geometry, style? })` | All | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
-| `addText({ documentId, pageId, text, geometry, style? })` | All | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color/align |
-| `addObject({ documentId, pageId, source, geometry })` | All | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, or `openboardtool:`); omit `width`/`height` for natural size |
-| `updateObject({ documentId, pageId, objectId, changes })` | All | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT` |
-| `removeObject({ documentId, pageId, objectId })` | All | Removes editable object or logical stroke |
-| `duplicateObject({ documentId, pageId, objectId })` | All | Allocates new instance identity while preserving scene placement |
-| `getResources({ categoryId?, search?, offset?, limit? })` | All | Bounded catalog query (`limit` 1..100) |
-| `triggerAction({ actionId, parameters })` | All (per-action profile) | Dispatches registered application actions |
+| `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes |
+| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when locked) |
+| `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
+| `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color/align |
+| `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
+| `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT` |
+| `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
+| `duplicateObject({ documentId, pageId, objectId })` | Board | Allocates new instance identity while preserving scene placement |
+| `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
+| `triggerAction({ actionId, parameters })` | Board, `library-search` | Dispatches registered application actions filtered by per-action profile |
 
-## 5. Actions (`triggerAction`, 17)
+### Widget services
 
-All 17 v2.0.0 actions are restricted to `Internal` profiles (`test-host`, `tutorial`):
+| Command | Profiles | Notes |
+|---|---|---|
+| `getWidgetContext()` | Widgets, `test-host` | Returns `{ widgetId, id, name, version, description, author, authorEmail, authorHref, width, height, placement, pageId }` |
+| `getWidgetData({ key? })` | Widgets, `test-host` | Returns `{ key, exists, value }` for one key or `{ entries, keys }` for all persisted widget preferences |
+| `setWidgetData({ key, value } \| { entries })` | Widgets, `test-host` | Persists string values (`null` deletes a key); up to 128 keys/call, 2 MiB payload |
+| `setWidgetDropEnabled({ enabled, processFileDrop? })` | Widgets, `test-host` | Configures drop acceptance and optional asset extraction into `<widget>/objects/` |
+| `removeWidgetFile({ path })` | Widgets, `test-host` | Deletes a regular file strictly inside the widget's own directory (rejects `..`, absolute paths, symlinks, `config.xml`, main HTML) |
+| `resizeWidget({ width, height })` | Widgets, `test-host` | Positive bounded dimensions (`1..16384`); resizes both page item and floating `UBToolWidget` frame |
 
-- **Documents & folders:** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`
-- **Library:** `library.import`, `library.setFavorite`, `library.saveObject`
-- **Capture & media:** `capture.start`, `media.play`, `media.pause`
-- **Web:** `web.open`, `web.addApplication`
-- **Recording & camera:** `recording.start`, `recording.stop`, `webcam.open`, `webcam.close`
+## 5. Actions (`triggerAction`, 20)
 
-## 6. Events (`openboard.onEvent`, 17)
+- **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`
+- **Library (`Internal`):** `library.import`, `library.setFavorite`, `library.saveObject`
+- **Library metadata (`Board`, `library-search`):** `library.showMetadata({ metadata })` — displays key/value metadata in the library inspector (1..64 string entries)
+- **Capture & media (`Internal`):** `capture.start`, `media.play`, `media.pause`
+- **Web browser (`Internal`):** `web.open`, `web.addApplication`
+- **Web overlay (`widget-html`, `test-host`):**
+  - `web.show({ url?, area: { x, y, width, height } })` — shows an `http`/`https` page (with host) in a child `UBWebEngineView` with zero OpenBoard API injected, or resizes the active overlay without reloading when `url` is omitted
+  - `web.hide({})` — hides and destroys the child web view
+- **Recording & camera (`Internal`):** `recording.start`, `recording.stop`, `webcam.open`, `webcam.close`
+
+## 6. Events (`openboard.onEvent`, up to 21)
 
 Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, pageIndex?, origin, cause, requestId, data }`:
 
-`contextChanged`, `pagesChanged`, `toolChanged`, `toolActivated`,
-`toolSettingsChanged`, `backgroundChanged`, `viewChanged`, `panelChanged`,
-`settingsChanged`, `objectCreated`, `objectChanged`, `objectRemoved`,
-`selectionChanged`, `strokeCommitted`, `eraseCommitted`, `historyChanged`,
-`operationFinished`.
+- **All profiles:** `settingsChanged`
+- **Board profiles:** `contextChanged`, `pagesChanged`, `toolChanged`,
+  `toolActivated`, `toolSettingsChanged`, `backgroundChanged`, `viewChanged`,
+  `panelChanged`, `objectCreated`, `objectChanged`, `objectRemoved`,
+  `selectionChanged`, `strokeCommitted`, `eraseCommitted`, `historyChanged`,
+  `operationFinished`
+- **Widget-capable profiles (scoped strictly to the owning widget bridge):**
+  `widgetEntered`, `widgetLeft`, `widgetRemoving`, `widgetDropped`
 
 Subscribe before requesting an initial snapshot (`getState`, `getPages`,
 `getObjects`), buffer incoming events, apply the snapshot at its returned
 `sequence`, and replay buffered events with strictly greater `sequence`.
+
+## 7. Legacy compatibility shim (`sankore-compat.js`)
+
+For widget, startup hints and library search views, `UBWebController::injectScripts`
+injects a JSON preload snapshot and `:/api/sankore-compat.js` at `DocumentCreation`:
+
+- Exposes frozen `window.sankore` (and `window.widget` for widget items)
+  synchronously before page scripts execute.
+- Translates legacy calls (`lang`, `locale()`, `isDarkMode`, `themeChanged`,
+  `preference`/`setPreference`/`preferenceKeys`/`async.*`, `enableDropOnWidget`,
+  `dropData`/`dropDataChanged`, `removeFile`, `resize`, `showMessage`,
+  `sendFileMetadata`, `setTool`, `setPenColor`, `setMarkerColor`, `addObject`,
+  `setBackground`, and `showWebPage`/`setWebPageArea`/`hideWebPage` for
+  `widget-html`) onto `window.openboard`.
+- Frozen: no new legacy methods will be added; planned for removal in v3.0 once
+  bundled widgets migrate to `window.openboard`.

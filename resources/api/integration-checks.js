@@ -90,6 +90,15 @@
         const map = catalog.resources[0];
         const cleanup = await native("checkSessionCleanup", map.resourceId, files.image);
         assert(cleanup.ok, cleanup.message);
+        const widgetCheck = await new Promise(resolve => {
+            const onDone = result => {
+                fixture.bundledWidgetCheckFinished.disconnect(onDone);
+                resolve(result);
+            };
+            fixture.bundledWidgetCheckFinished.connect(onDone);
+            fixture.startBundledWidgetCheck();
+        });
+        assert(widgetCheck.ok, widgetCheck.message || "Live bundled widget checks failed.");
         const vector = (await success(add({resourceId: map.resourceId}))).object;
         assert(vector.type === "svg" && vector.resourceId === map.resourceId && vector.resourceOrigin === map.url,
             "Catalog insertion lost its source identity.");
