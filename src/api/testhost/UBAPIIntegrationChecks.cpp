@@ -91,6 +91,18 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     for (int index = 0; index < samples; ++index) audio << qint16(index % 80 < 40 ? 1000 : -1000);
     if (!write("image.png", png) || !write("sound.wav", wave) || !write("broken.png", "invalid image")
         || !write("page.html", "<!doctype html><title>OpenBoard API fixture</title><p>Loaded locally</p>")) return {};
+    const QString seedWidgetPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
+        QStringLiteral("<script>"
+                       "const seenOnLoad = window.sankore ? window.sankore.preference('seed', 'missing') : 'no-sankore';"
+                       "window.openboardReady.then(async ({openboard}) => {"
+                       "  const res = await openboard.getWidgetData({key: 'seed'});"
+                       "  if (res.ok && res.data.exists) {"
+                       "    await openboard.setWidgetData({key: 'verified', value: seenOnLoad + '|' + res.data.value});"
+                       "  }"
+                       "});"
+                       "</script>"),
+        QDir(directory->path()), QSize(240, 160), QStringLiteral("seed"));
+    if (seedWidgetPath.isEmpty()) return {};
     auto* server = new QTcpServer(this);
     if (!server->listen(QHostAddress::LocalHost)) { delete server; return {}; }
     // Keep the fixture directory alive until the server is destroyed.
@@ -115,8 +127,30 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     const auto url = [&](const QString& name) { return QUrl::fromLocalFile(directory->filePath(name)).toString(); };
     const QString base = "http://127.0.0.1:" + QString::number(server->serverPort());
     return {{"image", url("image.png")}, {"audio", url("sound.wav")}, {"broken", url("broken.png")},
-        {"html", url("page.html")}, {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")},
+        {"html", url("page.html")}, {"widget", QUrl::fromLocalFile(seedWidgetPath).toString()},
+        {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")},
         {"remote", base + "/image.png"}, {"delayed", base + "/slow.png"}};
+}
+
+QJsonObject UBAPITestBridge::widgetPreferences(const QString& objectId) const
+{
+    const auto scene = UBApplication::boardController ? UBApplication::boardController->activeScene() : nullptr;
+    if (!UBApplicationProfile::current() || !scene)
+    {
+        return {};
+    }
+    const auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(scene->itemForUuid(QUuid(objectId)));
+    if (!widget)
+    {
+        return {};
+    }
+    QJsonObject result;
+    const QMap<QString, QString> prefs = widget->preferences();
+    for (auto it = prefs.constBegin(); it != prefs.constEnd(); ++it)
+    {
+        result.insert(it.key(), it.value());
+    }
+    return result;
 }
 
 bool UBAPITestBridge::armFileDialogCancellation()

@@ -53,6 +53,7 @@ public slots:
     QJsonObject checkItemIdentity();
     QJsonObject checkShapes();
     QJsonObject prepareIntegrationFixtures();
+    QJsonObject widgetPreferences(const QString& objectId) const;
     QJsonObject checkSessionCleanup(const QString& resourceId, const QString& sourceUrl);
     void startBundledWidgetCheck();
     bool armFileDialogCancellation();

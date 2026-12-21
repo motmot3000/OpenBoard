@@ -176,6 +176,29 @@
         const application = await success(action("web.addApplication", {url: files.html, name: "Web & test <API>", persistence: "session"}));
         const widget = (await success(add({resourceId: application.resourceId}))).object;
         assert(widget.type === "widget", "The web application was not loaded as a native widget.");
+        // Adding a widget with initial widgetData populates preferences before the widget first loads.
+        const seededWidget = (await success(api.addObject({...target, source: {url: files.widget}, geometry,
+            widgetData: {seed: "hello-init", count: "42"}}))).object;
+        assert(seededWidget.type === "widget", "Seeded widget insertion did not create a widget.");
+        let prefs = await native("widgetPreferences", seededWidget.objectId);
+        assert(prefs.seed === "hello-init" && prefs.count === "42",
+            "Initial widgetData was not stored on the widget: " + JSON.stringify(prefs));
+        for (let attempt = 0; attempt < 50 && prefs.verified !== "hello-init|hello-init"; ++attempt) {
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+            prefs = await native("widgetPreferences", seededWidget.objectId);
+        }
+        assert(prefs.verified === "hello-init|hello-init",
+            "Widget did not observe initial widgetData on first load: " + JSON.stringify(prefs));
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await success(api.goToPage(target));
+        const reopenedPrefs = await native("widgetPreferences", seededWidget.objectId);
+        assert(reopenedPrefs.seed === "hello-init" && reopenedPrefs.count === "42" && reopenedPrefs.verified === "hello-init|hello-init",
+            "Initial widgetData did not survive page reload: " + JSON.stringify(reopenedPrefs));
+        await error(api.addObject({...target, source: {url: files.image}, geometry, widgetData: {seed: "no"}}), "UNSUPPORTED");
+        await error(api.addObject({...target, source: {resourceId: nativeTool.resourceId}, geometry, widgetData: {seed: "no"}}), "UNSUPPORTED");
+        for (const badData of [{"": "empty"}, {bad: 42}, {bad: null}]) {
+            await error(api.addObject({...target, source: {url: files.widget}, geometry, widgetData: badData}), "INVALID_ARGUMENT");
+        }
         const audio = (await success(add({url: files.audio}))).object;
         await success(action("media.play", {...target, objectId: audio.objectId}));
         await success(action("media.pause", {...target, objectId: audio.objectId}));

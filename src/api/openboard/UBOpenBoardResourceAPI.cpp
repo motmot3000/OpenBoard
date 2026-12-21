@@ -44,6 +44,7 @@
 #include <QBuffer>
 #include <QDir>
 #include <QImageReader>
+#include <QJsonDocument>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -58,6 +59,9 @@
 namespace {
 constexpr qint64 maximumBytes = 64 * 1024 * 1024;
 constexpr int maximumAddObjectParametersBytes = 8 * 1024 * 1024;
+constexpr int maximumWidgetDataBytes = 2 * 1024 * 1024;
+constexpr int maximumWidgetDataEntries = 128;
+constexpr int maximumWidgetKeyLength = 256;
 
 QString resourceId(const QUrl& url)
 {
@@ -264,7 +268,8 @@ void UBOpenBoardAPI::registerResourceCommands()
 
     registerCommand("addObject", objectSchema({{"documentId", string()}, {"pageId", string()},
         {"source", objectSchema({{"resourceId", string()}, {"url", string()}})}, {"geometry", naturalFrameSchema()},
-        {"background", boolean()}},
+        {"background", boolean()},
+        {"widgetData", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}},
         {"documentId", "pageId", "source", "geometry"}),
         [this](const QString& id, const QJsonObject& args) { addResource(id, args); },
         UBAPIProfiles::Board, maximumAddObjectParametersBytes);
@@ -284,14 +289,44 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
     if (sized && (width <= 0 || height <= 0 || width > 1000000 || height > 1000000)) {
         fail(id, "INVALID_ARGUMENT", "Supply positive, bounded dimensions."); return;
     }
+    const bool hasWidgetData = args.contains("widgetData");
+    QMap<QString, QString> initialWidgetData;
+    if (hasWidgetData)
+    {
+        const QJsonObject data = args.value("widgetData").toObject();
+        if (data.size() > maximumWidgetDataEntries
+            || QJsonDocument(data).toJson(QJsonDocument::Compact).size() > maximumWidgetDataBytes)
+        {
+            fail(id, "INVALID_ARGUMENT", "widgetData must contain at most 128 keys and 2 MiB.");
+            return;
+        }
+        for (auto it = data.constBegin(); it != data.constEnd(); ++it)
+        {
+            if (it.key().isEmpty() || it.key().size() > maximumWidgetKeyLength || !it.value().isString())
+            {
+                fail(id, "INVALID_ARGUMENT", "widgetData keys must be 1..256 characters and values must be strings.");
+                return;
+            }
+            initialWidgetData.insert(it.key(), it.value().toString());
+        }
+    }
     const QString sourceId = source.value("resourceId").toString();
     const QUrl url = source.contains("resourceId") ? resourceUrl(sourceId) : QUrl(source.value("url").toString());
     if (url.isEmpty()) { fail(id, "NOT_FOUND", "The resource does not exist."); return; }
-    if (url.scheme() == QLatin1String("openboardtool")) { insertNativeTool(id, args, url, geometry, sized); return; }
+    if (url.scheme() == QLatin1String("openboardtool"))
+    {
+        if (hasWidgetData)
+        {
+            fail(id, "UNSUPPORTED", "widgetData is only supported when adding a widget.");
+            return;
+        }
+        insertNativeTool(id, args, url, geometry, sized);
+        return;
+    }
     auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
     if (!scene) return;
     const auto valid = mScope->pageGuard(QUuid(args.value("documentId").toString()), scene->uuid());
-    fetchResource(id, url, [this, id, args, scene, valid, url, sourceId, geometry, sized, width, height, camera](const QUrl& fetched, const QByteArray& bytes) {
+    fetchResource(id, url, [this, id, args, scene, valid, url, sourceId, geometry, sized, width, height, camera, hasWidgetData, initialWidgetData](const QUrl& fetched, const QByteArray& bytes) {
         if (!valid() || UBApplication::boardController->activeScene() != scene) {
             fail(id, "CONTEXT_CHANGED", "The target page changed during resource loading."); return;
         }
@@ -350,6 +385,11 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             pixmap->setMediaAsset(root, relative);
         }
         if (!prepared->item) { fail(id, "UNSUPPORTED", "The resource format is unavailable."); return; }
+        if (hasWidgetData && !dynamic_cast<UBGraphicsWidgetItem*>(prepared->item.get()))
+        {
+            fail(id, "UNSUPPORTED", "widgetData is only supported when adding a widget.");
+            return;
+        }
         if (!relative.isEmpty() && !prepared->write(root + '/' + relative, bytes)) {
             fail(id, "IO_ERROR", "The resource could not be stored in the document."); return;
         }
@@ -395,7 +435,7 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
                 }
                 if (auto* media = dynamic_cast<UBGraphicsMediaItem*>(item))
                     connect(UBApplication::boardController, &UBBoardController::activeSceneChanged, media, &UBGraphicsMediaItem::activeSceneChanged);
-                object = UBAPIObjectObserver::capture(*scene).objects.value(objectId);
+                object = UBAPIObjectObserver::capture(*scene, canUnlock()).objects.value(objectId);
                 if (camera) mCameras.insert(native->uuid(), dynamic_cast<UBGraphicsWidgetItem*>(item));
             }
             if (guard && !isClosed()) {
@@ -417,6 +457,10 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
         QTimer::singleShot(30000, operation, [insert] { insert(false); });
         if (auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(prepared->item.get())) {
+            for (auto it = initialWidgetData.constBegin(); it != initialWidgetData.constEnd(); ++it)
+            {
+                widget->setPreference(it.key(), it.value());
+            }
             connect(widget, &UBGraphicsWidgetItem::contentLoaded, operation, [widget, operation, insert, camera](bool loaded) {
                 if (!loaded || !camera) { insert(loaded); return; }
                 auto* poll = new QTimer(operation);
@@ -471,7 +515,7 @@ void UBOpenBoardAPI::insertNativeTool(const QString& id, const QJsonObject& args
     }
     if (!guard || isClosed())
         return;
-    const auto after = UBAPIObjectObserver::capture(*scene);
+    const auto after = UBAPIObjectObserver::capture(*scene, canUnlock());
     if (!after.error.isEmpty()) { fail(id, "INTERNAL_ERROR", after.error); return; }
     QString createdId;
     for (auto it = after.objects.constBegin(); it != after.objects.constEnd() && createdId.isEmpty(); ++it)

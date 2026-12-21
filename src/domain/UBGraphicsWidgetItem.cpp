@@ -932,6 +932,12 @@ QVariant UBGraphicsWidgetItem::itemChange(GraphicsItemChange change, const QVari
             scene()->setActiveWindow(nullptr);
     } else if (change == QGraphicsItem::ItemTransformHasChanged) {
         updatePosition();
+    } else if (change == QGraphicsItem::ItemSceneHasChanged && mApiScope) {
+        const auto currentScene = scene();
+        const auto document = (currentScene && currentScene->document())
+            ? UBDocument::getDocument(currentScene->document())
+            : nullptr;
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
     }
 
     QVariant newValue = Delegate()->itemChange(change, value);
