@@ -106,7 +106,14 @@ void UBGraphicsItemUndoCommand::undo()
         if (polygonItem && polygonItem->strokesGroup())
             polygonItem->strokesGroup()->removeFromGroup(polygonItem);
         UBGraphicsItem::detach(item);
-        mScene->removeItem(item);
+        if (mScene->isBackgroundObject(item))
+        {
+            mScene->setAsBackgroundObject(nullptr);
+        }
+        else
+        {
+            mScene->removeItem(item);
+        }
 
     }
 
@@ -217,10 +224,14 @@ void UBGraphicsItemUndoCommand::redo()
                 polygonItem->strokesGroup()->removeFromGroup(polygonItem);
             UBGraphicsItem::detach(item);
 
-            if (itemLayerType::BackgroundItem == item->data(UBGraphicsItemData::itemLayerType))
+            if (mScene->isBackgroundObject(item))
+            {
                 mScene->setAsBackgroundObject(nullptr);
+            }
             else
+            {
                 mScene->removeItem(item);
+            }
 
             UBApplication::boardController->freezeW3CWidget(item, true);
         }
