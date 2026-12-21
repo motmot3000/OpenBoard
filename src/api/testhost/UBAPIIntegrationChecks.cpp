@@ -135,7 +135,8 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     const QString base = "http://127.0.0.1:" + QString::number(server->serverPort());
     return {{"image", url("image.png")}, {"audio", url("sound.wav")}, {"broken", url("broken.png")},
         {"html", url("page.html")}, {"widget", QUrl::fromLocalFile(seedWidgetPath).toString()},
-        {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")},
+        {"pdf", url("export.pdf")}, {"pdfSubset", url("export-subset.pdf")},
+        {"png", url("export-page.png")}, {"openboard", url("export.ubz")},
         {"remote", base + "/image.png"}, {"delayed", base + "/slow.png"}};
 }
 
@@ -500,6 +501,8 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
         ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
         ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
+        ok &= code(callPage("addStroke", onPage(other, {{"points", QJsonArray{
+            QJsonObject{{"x", 0}, {"y", 0}}, QJsonObject{{"x", 20}, {"y", 20}}}}}))) == "NOT_FOUND";
         // A widget may lock objects, but only internal hosts unlock them.
         const auto shapeOperations = callPage("getCapabilities", {}).value("data").toObject().value("objectDescriptors")
             .toObject().value("shape").toObject().value("operations").toArray();
@@ -509,6 +512,11 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
         ok &= code(callPage("updateObjects", onPage(shown, {{"updates", QJsonArray{unlock}}}))) == "PERMISSION_DENIED";
         ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
+        ok &= code(callPage("groupObjects", onPage(other, {{"objectIds", QJsonArray{
+            QUuid::createUuid().toString(QUuid::WithoutBraces),
+            QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
+        ok &= code(callPage("ungroupObject", onPage(other, {{"objectId",
+            QUuid::createUuid().toString(QUuid::WithoutBraces)}}))) == "NOT_FOUND";
         ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
         ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
         const QJsonObject batchText{{"type", "text"}, {"text", "scope"},
@@ -823,7 +831,7 @@ void UBAPITestBridge::startBundledWidgetCheck()
             if (!*dispatched)
             {
                 toolView->page()->runJavaScript(
-                    "Boolean(window.openboard && window.sankore)",
+                    "Boolean(document.readyState === 'complete' && window.openboard && window.sankore)",
                     [runner, toolView, dispatched](const QVariant& ready)
                     {
                         if (runner->finished || *dispatched || !ready.toBool() || !toolView || !toolView->page()) return;

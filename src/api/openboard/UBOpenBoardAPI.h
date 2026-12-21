@@ -143,6 +143,7 @@ private:
     void registerPageCommands();
     void registerObjectCommands();
     void registerObjectEdits();
+    void registerStrokeCommands();
     bool editStroke(const QString& command, const QString& requestId, const QJsonObject& parameters,
                     const std::shared_ptr<UBGraphicsScene>& scene);
     bool prepareStrokeUpdate(const std::shared_ptr<UBGraphicsScene>& scene, const QUuid& uuid,
@@ -170,6 +171,9 @@ private:
                                                   QString& errorCode, QString& errorMessage) const;
     std::unique_ptr<QGraphicsItem> buildTextItem(const QJsonObject& parameters,
                                                  QString& errorCode, QString& errorMessage) const;
+    std::unique_ptr<QGraphicsItem> buildStrokeItem(const std::shared_ptr<UBGraphicsScene>& scene,
+                                                   const QJsonObject& parameters, QString& strokeId,
+                                                   QString& errorCode, QString& errorMessage) const;
     void addResource(const QString& requestId, const QJsonObject& parameters, bool camera = false);
     void addObjectBatch(const QString& requestId, const QJsonObject& parameters);
     void insertNativeTool(const QString& requestId, const QJsonObject& parameters, const QUrl& url,

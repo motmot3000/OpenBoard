@@ -109,7 +109,7 @@ namespace
                                "resourceId", "resourceOrigin", "editableProperties", "operations"};
         if (type == "text")
         {
-            properties << "text" << "contentWidth" << "style";
+            properties << "text" << "contentWidth" << "style" << "runs";
         }
         else if (type == "shape")
         {
@@ -136,17 +136,48 @@ namespace
         }
         if (type == "shape")
         {
-            const bool box = shape == "rect" || shape == "ellipse";
-            const QStringList coordinates = box ? frame + QStringList{"style.fill"}
-                                                : QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
+            QStringList coordinates;
+            UBGraphicsShapeItem::Kind kind = UBGraphicsShapeItem::Kind::Rectangle;
+            if (!shape.isEmpty() && UBGraphicsShapeItem::parseKind(shape, kind))
+            {
+                if (UBGraphicsShapeItem::isBoxKind(kind))
+                {
+                    coordinates = frame;
+                }
+                else if (UBGraphicsShapeItem::isLineKind(kind))
+                {
+                    coordinates = QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
+                }
+                else if (UBGraphicsShapeItem::isPointListKind(kind))
+                {
+                    coordinates = QStringList{"geometry.points"};
+                }
+                else if (UBGraphicsShapeItem::isCircleKind(kind))
+                {
+                    coordinates = QStringList{"geometry.cx", "geometry.cy", "geometry.radius"};
+                }
+                else if (UBGraphicsShapeItem::isArcKind(kind))
+                {
+                    coordinates = QStringList{"geometry.cx", "geometry.cy", "geometry.radius",
+                                              "geometry.startAngle", "geometry.spanAngle"};
+                }
+                if (UBGraphicsShapeItem::hasFill(kind))
+                {
+                    coordinates << "style.fill";
+                }
+            }
+            else
+            {
+                coordinates = frame + QStringList{"style.fill"};
+            }
             return coordinates + QStringList{"geometry.sceneTransform", "style.outline", "style.thickness",
                                              "hiddenOnDisplay"};
         }
         QStringList properties = frame + QStringList{"geometry.sceneTransform"};
         if (type == "text")
         {
-            properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color"
-                       << "style.align";
+            properties << "text" << "runs" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic"
+                       << "style.underline" << "style.color" << "style.align";
         }
         if (removable(type))
         {
@@ -156,16 +187,18 @@ namespace
     }
 
     // Commands accepted for an unprotected object: what updateObject can change, restack, lock or set
-    // as page background, then removeObject, which needs the native item delegate, and duplicateObject.
+    // as page background, then group/ungroup, removeObject, which needs the native item delegate, and duplicateObject.
     QStringList operations(const QStringList& editable, bool removable, bool restackable, bool lockable,
-                           bool backgroundable)
+                           bool backgroundable, bool groupable, bool ungroupable)
     {
         QStringList result;
-        if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
+        if (editable.contains("geometry.x") || editable.contains("geometry.x1")
+            || editable.contains("geometry.cx") || editable.contains("geometry.points"))
         {
             result << "move";
         }
-        if (editable.contains("geometry.width") || editable.contains("geometry.x2"))
+        if (editable.contains("geometry.width") || editable.contains("geometry.x2")
+            || editable.contains("geometry.radius") || editable.contains("geometry.points"))
         {
             result << "resize";
         }
@@ -184,6 +217,14 @@ namespace
         if (backgroundable)
         {
             result << "background";
+        }
+        if (groupable)
+        {
+            result << "group";
+        }
+        if (ungroupable)
+        {
+            result << "ungroup";
         }
         if (removable)
         {
@@ -209,6 +250,17 @@ namespace
     bool backgroundable(const QString& type)
     {
         return type == "image" || type == "svg" || type == "shape";
+    }
+
+    // Any top-level delegate-backed object other than a group or PDF background can join a group.
+    bool groupable(const QString& type)
+    {
+        return removable(type) && type != "group" && type != "pdf";
+    }
+
+    bool ungroupable(const QString& type)
+    {
+        return type == "group";
     }
 
     bool isBackgroundable(const QGraphicsItem& item)
@@ -499,7 +551,7 @@ QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
     for (const QString& type : objectTypes())
     {
         QStringList accepted = operations(editableProperties(type), removable(type), restackable(type),
-                                          lockable(type), backgroundable(type));
+                                          lockable(type), backgroundable(type), groupable(type), ungroupable(type));
         if (canUnlock && lockable(type))
         {
             accepted << "unlock";
@@ -511,8 +563,7 @@ QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
         {
             QStringList editable;
             QJsonObject byShape;
-            for (const auto kind : {UBGraphicsShapeItem::Kind::Rectangle, UBGraphicsShapeItem::Kind::Ellipse,
-                                    UBGraphicsShapeItem::Kind::Line, UBGraphicsShapeItem::Kind::Arrow})
+            for (const auto kind : UBGraphicsShapeItem::allKinds())
             {
                 const QString shape = UBGraphicsShapeItem::kindName(kind);
                 const QStringList properties = editableProperties(type, shape);
@@ -596,40 +647,131 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         if (const auto* shape = dynamic_cast<const UBGraphicsShapeItem*>(graphics))
         {
             const auto& definition = shape->definition();
-            const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle ||
-                             definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
             QJsonObject geometry = object.value("geometry").toObject();
-            const QJsonObject coordinates = box ? rectangle(QRectF(definition.first, definition.second))
-                : QJsonObject{{"x1", definition.first.x()}, {"y1", definition.first.y()},
-                              {"x2", definition.second.x()}, {"y2", definition.second.y()}};
+            QJsonObject coordinates;
+            if (UBGraphicsShapeItem::isBoxKind(definition.kind))
+            {
+                coordinates = rectangle(QRectF(definition.first, definition.second));
+            }
+            else if (UBGraphicsShapeItem::isLineKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"x1", definition.first.x()}, {"y1", definition.first.y()},
+                                          {"x2", definition.second.x()}, {"y2", definition.second.y()}};
+            }
+            else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+            {
+                QJsonArray pts;
+                for (const QPointF& pt : definition.points)
+                {
+                    pts.append(QJsonObject{{"x", pt.x()}, {"y", pt.y()}});
+                }
+                coordinates = QJsonObject{{"points", pts}};
+            }
+            else if (UBGraphicsShapeItem::isCircleKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"cx", definition.center.x()}, {"cy", definition.center.y()},
+                                          {"radius", definition.radius}};
+            }
+            else if (UBGraphicsShapeItem::isArcKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"cx", definition.center.x()}, {"cy", definition.center.y()},
+                                          {"radius", definition.radius},
+                                          {"startAngle", definition.startAngle},
+                                          {"spanAngle", definition.spanAngle}};
+            }
             for (auto it = coordinates.begin(); it != coordinates.end(); ++it)
                 geometry.insert(it.key(), it.value());
             geometry.insert("coordinateSpace", "local");
             object.insert("geometry", geometry);
             object.insert("shape", UBGraphicsShapeItem::kindName(definition.kind));
             QJsonObject style{{"outline", UBAPIValue::color(definition.outline)}, {"thickness", definition.thickness}};
-            if (box)
+            if (UBGraphicsShapeItem::hasFill(definition.kind))
                 style.insert("fill", UBAPIValue::color(definition.fill));
             object.insert("style", style);
             editable = editableProperties(type, UBGraphicsShapeItem::kindName(definition.kind));
         }
         if (const auto* text = dynamic_cast<const UBGraphicsTextItem*>(graphics))
         {
-            QTextCursor cursor(text->document());
-            cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-            const QTextCharFormat format = cursor.charFormat();
-            const QFont font = text->toPlainText().isEmpty() ? text->font() : format.font();
-            const qreal points = font.pointSizeF() > 0 ? font.pointSizeF()
-                                : font.pixelSize() / text->pixelsPerPoint();
-            object.insert("text", text->toPlainText());
+            const auto runStyle = [text](const QTextCharFormat& format) -> QJsonObject
+            {
+                const QFont resolved = format.font().resolve(text->font());
+                const qreal points = resolved.pointSizeF() > 0 ? resolved.pointSizeF()
+                                     : resolved.pixelSize() / text->pixelsPerPoint();
+                const QColor foreground = format.foreground().style() == Qt::NoBrush
+                    ? text->defaultTextColor() : format.foreground().color();
+                return {{"fontFamily", resolved.family()}, {"fontSize", points},
+                        {"bold", resolved.bold()}, {"italic", resolved.italic()},
+                        {"underline", resolved.underline()},
+                        {"color", UBAPIValue::color(foreground)}};
+            };
+            QJsonArray runs;
+            auto appendRun = [&runs](const QString& piece, const QJsonObject& style)
+            {
+                if (piece.isEmpty())
+                {
+                    return;
+                }
+                if (!runs.isEmpty())
+                {
+                    QJsonObject previous = runs.last().toObject();
+                    if (previous.value("style").toObject() == style)
+                    {
+                        previous.insert("text", previous.value("text").toString() + piece);
+                        runs.replace(runs.size() - 1, previous);
+                        return;
+                    }
+                }
+                runs.append(QJsonObject{{"text", piece}, {"style", style}});
+            };
+            const QString plain = text->toPlainText();
+            if (!plain.isEmpty())
+            {
+                bool firstBlock = true;
+                for (QTextBlock block = text->document()->begin(); block.isValid(); block = block.next())
+                {
+                    if (!firstBlock)
+                    {
+                        const QJsonObject newlineStyle = runs.isEmpty()
+                            ? runStyle(block.charFormat())
+                            : runs.last().toObject().value("style").toObject();
+                        appendRun(QStringLiteral("\n"), newlineStyle);
+                    }
+                    firstBlock = false;
+                    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+                    {
+                        const QTextFragment fragment = it.fragment();
+                        if (!fragment.isValid())
+                        {
+                            continue;
+                        }
+                        QString piece = fragment.text();
+                        piece.replace(QChar::LineSeparator, QLatin1Char('\n'));
+                        appendRun(piece, runStyle(fragment.charFormat()));
+                    }
+                }
+            }
+            QJsonObject firstStyle;
+            if (!runs.isEmpty())
+            {
+                firstStyle = runs.first().toObject().value("style").toObject();
+            }
+            else
+            {
+                const QFont font = text->font();
+                const qreal points = font.pointSizeF() > 0 ? font.pointSizeF()
+                                     : font.pixelSize() / text->pixelsPerPoint();
+                firstStyle = {{"fontFamily", font.family()}, {"fontSize", points},
+                              {"bold", font.bold()}, {"italic", font.italic()},
+                              {"underline", font.underline()},
+                              {"color", UBAPIValue::color(text->defaultTextColor())}};
+            }
+            firstStyle.insert("align", UBAPIValue::alignment(text->document()->firstBlock().blockFormat().alignment()));
+            object.insert("text", plain);
             // Width really taken by the lines (frame margins included), so
             // that a caller can lay texts out next to each other.
             object.insert("contentWidth", text->document()->idealWidth());
-            object.insert("style", QJsonObject{{"fontFamily", font.family()}, {"fontSize", points},
-                {"bold", font.bold()}, {"italic", font.italic()},
-                {"color", UBAPIValue::color(format.foreground().style() == Qt::NoBrush
-                               ? text->defaultTextColor() : format.foreground().color())},
-                {"align", UBAPIValue::alignment(text->document()->firstBlock().blockFormat().alignment())}});
+            object.insert("style", firstStyle);
+            object.insert("runs", runs);
         }
         if (const auto* media = dynamic_cast<const UBGraphicsMediaItem*>(graphics))
             object.insert("media", QJsonObject{{"state", media->isPlaying() ? "playing" : media->isPaused() ? "paused" : "stopped"},
@@ -643,8 +785,10 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         QStringList accepted;
         if (!isProtected)
         {
+            const bool canGroup = hasDelegate && !graphics->parentItem() && groupable(type);
+            const bool canUngroup = hasDelegate && ungroupable(type);
             accepted = operations(editable, hasDelegate, isRestackable(*graphics), hasDelegate,
-                                  isBackgroundable(*graphics));
+                                  isBackgroundable(*graphics), canGroup, canUngroup);
         }
         else
         {
@@ -705,8 +849,17 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             return UBGraphicsItem::isProtected(polygon);
         });
         const QStringList editable = editableProperties("stroke");
+        QSet<const UBGraphicsStrokesGroup*> groups;
+        for (const auto* polygon : parts.polygons)
+        {
+            groups.insert(polygon->strokesGroup());
+        }
+        const UBGraphicsStrokesGroup* singleGroup = groups.size() == 1 ? *groups.cbegin() : nullptr;
+        const bool canGroup = singleGroup && !singleGroup->parentItem() && singleGroup->Delegate() != nullptr;
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false, false, false)));
+        object.insert("operations", isProtected ? QJsonArray{}
+                                                : QJsonArray::fromStringList(operations(editable, true, false, false,
+                                                                                        false, canGroup, false)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

@@ -67,6 +67,29 @@ namespace UBAPIValue
         return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
             {"width", number()}, {"height", number()}}, required ? QStringList{"x", "y", "width", "height"} : QStringList{});
     }
+    inline QJsonObject pointSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"});
+    }
+    inline QJsonObject shapeKindSchema()
+    {
+        return enumeration({"rect", "ellipse", "line", "arrow", "polygon", "triangle", "polyline", "circle", "arc"});
+    }
+    inline QJsonObject shapeGeometrySchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({
+            {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
+            {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()},
+            {"points", QJsonObject{{"type", "array"}, {"items", pointSchema()}, {"minItems", 2}, {"maxItems", 1024}}},
+            {"cx", number()}, {"cy", number()}, {"radius", number()},
+            {"startAngle", number()}, {"spanAngle", number()}
+        });
+    }
+    inline QJsonObject shapeStyleSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"outline", colorSchema()}, {"fill", colorSchema()},
+                                                     {"thickness", number()}});
+    }
     // Upper-left placement with natural dimensions when width and height are both omitted.
     inline QJsonObject naturalFrameSchema()
     {
@@ -76,8 +99,21 @@ namespace UBAPIValue
     inline QJsonObject textStyleSchema()
     {
         return UBAPIRequestDispatcher::objectSchema({{"fontFamily", string()}, {"fontSize", number()},
-            {"bold", boolean()}, {"italic", boolean()}, {"color", colorSchema()},
+            {"bold", boolean()}, {"italic", boolean()}, {"underline", boolean()}, {"color", colorSchema()},
             {"align", enumeration({"left", "center", "right", "justify"})}});
+    }
+    inline QJsonObject textRunStyleSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"fontFamily", string()}, {"fontSize", number()},
+            {"bold", boolean()}, {"italic", boolean()}, {"underline", boolean()}, {"color", colorSchema()}});
+    }
+    inline QJsonObject textRunSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"text", string()}, {"style", textRunStyleSchema()}}, {"text"});
+    }
+    inline QJsonObject textRunsSchema()
+    {
+        return {{"type", "array"}, {"items", textRunSchema()}, {"minItems", 1}, {"maxItems", 1024}};
     }
     // Paragraph alignment names; anything else reads as left, like the native text editor.
     inline QString alignment(Qt::Alignment value)

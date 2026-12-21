@@ -45,7 +45,8 @@
             && Array.isArray(capabilities.panelTabs.right)
             && capabilities.panelTabs.right.includes("FeaturesWidget"),
             "Modes, panels or panelTabs are missing.");
-        assert(capabilities.resourceCategories.length >= 4 && capabilities.exportFormats.indexOf("pdf") >= 0,
+        assert(capabilities.resourceCategories.length >= 4 && capabilities.exportFormats.indexOf("pdf") >= 0
+            && capabilities.exportFormats.indexOf("openboard") >= 0 && capabilities.exportFormats.indexOf("png") >= 0,
             "Resource categories or export formats are missing.");
         for (const [actionId, descriptor] of Object.entries(capabilities.actions)) {
             assert(descriptor.parameters && descriptor.result && descriptor.availability,
@@ -528,6 +529,29 @@
             for (const original of (await success(api.getPages({documentId}))).pages)
                 await success(api.getObjects({documentId, pageId: original.pageId}));
         }
+        // Selected-page PDF export and full-resolution single-page PNG export.
+        const pdfSubset = await success(action("document.export", {
+            documentId, format: "pdf", pageIds: [target.pageId], url: files.pdfSubset
+        }));
+        assert(pdfSubset.bytes > 100, "Subset PDF export produced an empty file.");
+        const loadedSubset = await success(action("document.import", {folderId: folder.folderId, url: pdfSubset.url}));
+        assert(loadedSubset.pageIds.length === 1, "Subset PDF export did not contain exactly one page: " + JSON.stringify(loadedSubset));
+        const exportedPng = await success(action("document.export", {
+            documentId, format: "png", pageIds: [target.pageId], url: files.png
+        }));
+        assert(exportedPng.bytes > 100, "PNG page export produced an empty file.");
+        const reinsertedPng = (await success(api.addObject({...target, source: {url: exportedPng.url}, geometry: {x: 0, y: 0}}))).object;
+        assert(reinsertedPng.type === "image" && reinsertedPng.geometry.width >= 800 && reinsertedPng.geometry.height >= 600,
+            "Exported PNG is not a valid full-resolution page image: " + JSON.stringify(reinsertedPng));
+        await success(api.removeObject({...target, objectId: reinsertedPng.objectId}));
+        await error(action("document.export", {documentId, format: "openboard", pageIds: [target.pageId], url: files.openboard}), "UNSUPPORTED");
+        await error(action("document.export", {documentId, format: "png", url: files.png}), "INVALID_ARGUMENT");
+        await error(action("document.export", {documentId, format: "png", pageIds: [initial.pageId, target.pageId], url: files.png}), "INVALID_ARGUMENT");
+        await error(action("document.export", {documentId, format: "pdf", pageIds: [], url: files.pdfSubset}), "INVALID_ARGUMENT");
+        await error(action("document.export", {documentId, format: "pdf", pageIds: [target.pageId, target.pageId], url: files.pdfSubset}), "INVALID_ARGUMENT");
+        await error(action("document.export", {documentId, format: "pdf", pageIds: ["not-a-uuid"], url: files.pdfSubset}), "INVALID_ARGUMENT");
+        await error(action("document.export", {documentId, format: "pdf", pageIds: ["00000000-0000-4000-8000-000000000333"], url: files.pdfSubset}), "NOT_FOUND");
+        await error(action("document.export", {documentId, format: "png", pageIds: ["00000000-0000-4000-8000-000000000333"], url: files.png}), "NOT_FOUND");
         for (const [actionId, parameters] of [["document.import", {folderId}], ["document.export", {documentId, format: "pdf"}],
             ["library.import", {persistence: "session"}]]) {
             assert(await native("armFileDialogCancellation"), "The cancellation fixture was not armed.");

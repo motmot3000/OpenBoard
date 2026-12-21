@@ -49,6 +49,8 @@ class UBExportPDF : public UBExportAdaptor
         virtual bool associatedActionactionAvailableFor(const QModelIndex &selectedIndex);
 
         virtual bool persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename);
+        virtual bool persistsDocumentPages(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename,
+                                           const QList<int>& pageIndices);
 };
 
 #endif /* UBEXPORTPDF_H_ */

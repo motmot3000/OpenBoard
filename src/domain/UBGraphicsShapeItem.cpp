@@ -38,6 +38,8 @@
 
 namespace
 {
+    constexpr int MaximumShapePoints = 1024;
+
     bool finitePoint(const QPointF& point)
     {
         return std::isfinite(point.x()) && std::isfinite(point.y());
@@ -55,6 +57,53 @@ UBGraphicsShapeItem::UBGraphicsShapeItem(QGraphicsItem* parent)
     setDefinition(mDefinition);
 }
 
+QList<UBGraphicsShapeItem::Kind> UBGraphicsShapeItem::allKinds()
+{
+    return {Kind::Rectangle, Kind::Ellipse, Kind::Line, Kind::Arrow,
+            Kind::Polygon, Kind::Triangle, Kind::Polyline, Kind::Circle, Kind::Arc};
+}
+
+QStringList UBGraphicsShapeItem::allKindNames()
+{
+    QStringList names;
+    for (const auto kind : allKinds())
+    {
+        names.append(kindName(kind));
+    }
+    return names;
+}
+
+bool UBGraphicsShapeItem::isBoxKind(Kind kind)
+{
+    return kind == Kind::Rectangle || kind == Kind::Ellipse || kind == Kind::Triangle;
+}
+
+bool UBGraphicsShapeItem::isLineKind(Kind kind)
+{
+    return kind == Kind::Line || kind == Kind::Arrow;
+}
+
+bool UBGraphicsShapeItem::isPointListKind(Kind kind)
+{
+    return kind == Kind::Polygon || kind == Kind::Polyline;
+}
+
+bool UBGraphicsShapeItem::isCircleKind(Kind kind)
+{
+    return kind == Kind::Circle;
+}
+
+bool UBGraphicsShapeItem::isArcKind(Kind kind)
+{
+    return kind == Kind::Arc;
+}
+
+bool UBGraphicsShapeItem::hasFill(Kind kind)
+{
+    return kind == Kind::Rectangle || kind == Kind::Ellipse || kind == Kind::Triangle
+        || kind == Kind::Polygon || kind == Kind::Circle;
+}
+
 QString UBGraphicsShapeItem::kindName(Kind kind)
 {
     switch (kind)
@@ -63,13 +112,18 @@ QString UBGraphicsShapeItem::kindName(Kind kind)
         case Kind::Ellipse: return "ellipse";
         case Kind::Line: return "line";
         case Kind::Arrow: return "arrow";
+        case Kind::Polygon: return "polygon";
+        case Kind::Triangle: return "triangle";
+        case Kind::Polyline: return "polyline";
+        case Kind::Circle: return "circle";
+        case Kind::Arc: return "arc";
     }
     return {};
 }
 
 bool UBGraphicsShapeItem::parseKind(const QString& name, Kind& kind)
 {
-    for (const auto candidate : {Kind::Rectangle, Kind::Ellipse, Kind::Line, Kind::Arrow})
+    for (const auto candidate : allKinds())
     {
         if (name == kindName(candidate))
         {
@@ -82,20 +136,57 @@ bool UBGraphicsShapeItem::parseKind(const QString& name, Kind& kind)
 
 bool UBGraphicsShapeItem::isValid(const Definition& definition)
 {
-    const QPointF extent = definition.second - definition.first;
-    if (!finitePoint(definition.first) || !finitePoint(definition.second) || !finitePoint(extent) ||
-        !definition.outline.isValid() || !definition.fill.isValid() ||
+    if (!definition.outline.isValid() || !definition.fill.isValid() ||
         !std::isfinite(definition.thickness) || definition.thickness <= 0)
         return false;
 
-    switch (definition.kind)
+    if (isBoxKind(definition.kind) || isLineKind(definition.kind))
     {
-        case Kind::Rectangle:
-        case Kind::Ellipse:
+        const QPointF extent = definition.second - definition.first;
+        if (!finitePoint(definition.first) || !finitePoint(definition.second) || !finitePoint(extent))
+            return false;
+        if (isBoxKind(definition.kind))
             return extent.x() > 0 && extent.y() > 0;
-        case Kind::Line:
-        case Kind::Arrow:
-            return std::isfinite(std::hypot(extent.x(), extent.y())) && !extent.isNull();
+        return std::isfinite(std::hypot(extent.x(), extent.y())) && !extent.isNull();
+    }
+    if (isPointListKind(definition.kind))
+    {
+        const int minPoints = definition.kind == Kind::Polygon ? 3 : 2;
+        if (definition.points.size() < minPoints || definition.points.size() > MaximumShapePoints)
+            return false;
+        qreal minX = definition.points.first().x();
+        qreal maxX = minX;
+        qreal minY = definition.points.first().y();
+        qreal maxY = minY;
+        bool hasDistinct = false;
+        for (const QPointF& pt : definition.points)
+        {
+            if (!finitePoint(pt))
+                return false;
+            if (pt != definition.points.first())
+                hasDistinct = true;
+            minX = std::min(minX, pt.x());
+            maxX = std::max(maxX, pt.x());
+            minY = std::min(minY, pt.y());
+            maxY = std::max(maxY, pt.y());
+        }
+        return hasDistinct && std::isfinite(maxX - minX) && std::isfinite(maxY - minY);
+    }
+    if (isCircleKind(definition.kind))
+    {
+        return finitePoint(definition.center)
+            && std::isfinite(definition.radius) && definition.radius > 0
+            && std::isfinite(definition.radius * 2);
+    }
+    if (isArcKind(definition.kind))
+    {
+        return finitePoint(definition.center)
+            && std::isfinite(definition.radius) && definition.radius > 0
+            && std::isfinite(definition.radius * 2)
+            && std::isfinite(definition.startAngle)
+            && std::isfinite(definition.spanAngle)
+            && definition.spanAngle != 0
+            && std::abs(definition.spanAngle) <= 360;
     }
     return false;
 }
@@ -104,9 +195,46 @@ QPainterPath UBGraphicsShapeItem::makePath(const Definition& definition)
 {
     QPainterPath path;
     if (definition.kind == Kind::Rectangle)
+    {
         path.addRect(QRectF(definition.first, definition.second));
+    }
     else if (definition.kind == Kind::Ellipse)
+    {
         path.addEllipse(QRectF(definition.first, definition.second));
+    }
+    else if (definition.kind == Kind::Triangle)
+    {
+        const QRectF box(definition.first, definition.second);
+        path.moveTo(QPointF(box.center().x(), box.top()));
+        path.lineTo(box.bottomRight());
+        path.lineTo(box.bottomLeft());
+        path.closeSubpath();
+    }
+    else if (isPointListKind(definition.kind))
+    {
+        path.moveTo(definition.points.first());
+        for (int index = 1; index < definition.points.size(); ++index)
+        {
+            path.lineTo(definition.points.at(index));
+        }
+        if (definition.kind == Kind::Polygon)
+        {
+            path.closeSubpath();
+        }
+    }
+    else if (definition.kind == Kind::Circle)
+    {
+        path.addEllipse(definition.center, definition.radius, definition.radius);
+    }
+    else if (definition.kind == Kind::Arc)
+    {
+        const QRectF box(definition.center.x() - definition.radius,
+                         definition.center.y() - definition.radius,
+                         definition.radius * 2,
+                         definition.radius * 2);
+        path.arcMoveTo(box, definition.startAngle);
+        path.arcTo(box, definition.startAngle, definition.spanAngle);
+    }
     else
     {
         path.moveTo(definition.first);
@@ -159,8 +287,9 @@ bool UBGraphicsShapeItem::setDefinition(const Definition& definition)
 
     const QPainterPath nextPath = makePath(definition);
     const QPen nextPen(definition.outline, definition.thickness, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    const QBrush nextBrush = definition.kind == Kind::Line ? QBrush(Qt::NoBrush)
-                            : QBrush(definition.kind == Kind::Arrow ? definition.outline : definition.fill);
+    const QBrush nextBrush = !hasFill(definition.kind)
+                            ? (definition.kind == Kind::Arrow ? QBrush(definition.outline) : QBrush(Qt::NoBrush))
+                            : QBrush(definition.fill);
     QGraphicsPathItem prepared(nextPath);
     prepared.setPen(nextPen);
     const QRectF bounds = prepared.boundingRect();

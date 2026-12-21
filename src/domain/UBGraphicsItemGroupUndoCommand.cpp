@@ -58,6 +58,7 @@ void UBGraphicsItemGroupUndoCommand::undo()
     foreach(QGraphicsItem *item, mItems) {
         item->setSelected(true);
     }
+    mScene->updateSelectionFrame();
 }
 
 void UBGraphicsItemGroupUndoCommand::redo()
@@ -70,6 +71,7 @@ void UBGraphicsItemGroupUndoCommand::redo()
 
     UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Redo));
 
+    mScene->addItem(mGroup);
     foreach (QGraphicsItem *item, mItems) {
         if (item->type() == UBGraphicsGroupContainerItem::Type) {
             QList<QGraphicsItem*> childItems = item->childItems();
@@ -85,8 +87,8 @@ void UBGraphicsItemGroupUndoCommand::redo()
         }
     }
 
-    mScene->addItem(mGroup);
     mGroup->setVisible(true);
     mGroup->setFocus();
     mGroup->setSelected(true);
+    mScene->updateSelectionFrame();
 }

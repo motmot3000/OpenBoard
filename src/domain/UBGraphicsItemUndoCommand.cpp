@@ -232,7 +232,7 @@ void UBGraphicsItemUndoCommand::redo()
             {
                 mScene->setAsBackgroundObject(nullptr);
             }
-            else
+            else if (item->scene() == mScene.get())
             {
                 mScene->removeItem(item);
             }

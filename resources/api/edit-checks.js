@@ -475,5 +475,298 @@
             && (await read(createdBatch.objects[1].objectId)).text === "Batch created",
             "Single redo did not restore all objects created by addObjects.");
         await history("undo");
+
+        // Native grouping and ungrouping (groupObjects, ungroupObject) with undo/redo and child identity preservation.
+        const gShape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: -360, y: 180, width: 90, height: 50}})))).object;
+        const gText = (await success(api.addText(Object.assign({}, target, {text: "Group member", geometry: {x: -240, y: 180, width: 140, height: 45},
+            style: {fontFamily: "Sans Serif", fontSize: 16, color: {rgb: "#223344", opacity: 1}, align: "left"}})))).object;
+        const gStroke = (await success(api.duplicateObject(Object.assign({objectId: strokes[0], offset: {x: 80, y: 120}}, target)))).object;
+        assert(gShape.operations.includes("group") && gText.operations.includes("group") && gStroke.operations.includes("group")
+            && !group.operations.includes("group") && group.operations.includes("ungroup")
+            && !(await read(shape.objectId)).operations.includes("group"),
+            "group/ungroup operations mismatch on groupable and grouped objects.");
+
+        const historyBeforeGroupErrors = (await success(api.getState())).history.index;
+        for (const [ids, expectedCode] of [
+            [[gShape.objectId], "INVALID_ARGUMENT"],
+            [[gShape.objectId, gShape.objectId], "INVALID_ARGUMENT"],
+            [["not-a-uuid", gShape.objectId], "INVALID_ARGUMENT"],
+            [[gShape.objectId, "00000000-0000-4000-8000-000000000555"], "NOT_FOUND"],
+            [[shape.objectId, gShape.objectId], "UNSUPPORTED"],
+            [[group.objectId, gShape.objectId], "UNSUPPORTED"],
+            [[strokes[0], gShape.objectId], "UNSUPPORTED"]
+        ]) {
+            const rejected = await api.groupObjects(Object.assign({objectIds: ids}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid groupObjects was accepted: " + JSON.stringify(rejected));
+        }
+        await edit(gShape.objectId, {locked: true});
+        const lockedGroupReq = await api.groupObjects(Object.assign({objectIds: [gShape.objectId, gText.objectId]}, target));
+        assert(!lockedGroupReq.ok && lockedGroupReq.error.code === "PROTECTED_CONTENT", "Locked object was accepted by groupObjects.");
+        await edit(gShape.objectId, {locked: false});
+        await history("undo");
+        await history("undo");
+        assert((await success(api.getState())).history.index === historyBeforeGroupErrors, "Rejected groupObjects altered history.");
+
+        eventStart = eventLog.length;
+        const historyBeforeGroup = (await success(api.getState())).history.index;
+        const groupedRes = await api.groupObjects(Object.assign({objectIds: [gStroke.objectId, gShape.objectId, gText.objectId]}, target));
+        assert(groupedRes.ok, "groupObjects failed: " + JSON.stringify(groupedRes));
+        const apiGroup = groupedRes.data.object;
+        assert(apiGroup.type === "group" && apiGroup.operations.includes("ungroup") && !apiGroup.operations.includes("group")
+            && sortedIds(apiGroup.childIds) === sortedIds([gShape.objectId, gText.objectId, gStroke.objectId]),
+            "groupObjects descriptor mismatch: " + JSON.stringify(apiGroup));
+        for (const childId of [gShape.objectId, gText.objectId, gStroke.objectId]) {
+            const child = await read(childId);
+            assert(child.parentId === apiGroup.objectId && !child.operations.includes("group"),
+                "Grouped child did not keep its identity or parentId: " + JSON.stringify(child));
+        }
+        const groupCreatedEvents = eventLog.slice(eventStart).filter(event => event.pageId === target.pageId
+            && event.type === "objectCreated" && event.data.object.objectId === apiGroup.objectId);
+        assert(groupCreatedEvents.length === 1 && groupCreatedEvents[0].origin === "api" && groupCreatedEvents[0].requestId === groupedRes.requestId,
+            "groupObjects must emit objectCreated with origin api.");
+        assert((await success(api.getState())).history.index === historyBeforeGroup + 1, "groupObjects must push one undo step.");
+
+        await history("undo");
+        assert(!(await api.getObject(Object.assign({objectId: apiGroup.objectId}, target))).ok
+            && (await read(gShape.objectId)).parentId === null && (await read(gShape.objectId)).operations.includes("group")
+            && near((await read(gShape.objectId)).bounds, gShape.bounds)
+            && near((await read(gText.objectId)).bounds, gText.bounds)
+            && near((await read(gStroke.objectId)).bounds, gStroke.bounds),
+            "Undoing groupObjects did not restore top-level children and bounds.");
+        await history("redo");
+        assert((await read(apiGroup.objectId)).childIds.length === 3
+            && (await read(gShape.objectId)).parentId === apiGroup.objectId
+            && (await read(gStroke.objectId)).parentId === apiGroup.objectId,
+            "Redoing groupObjects did not restore the group.");
+
+        // Move the API-created group, verify ungroupObject preserves transformed bounds and child identities.
+        await edit(apiGroup.objectId, {geometry: {x: apiGroup.geometry.x + 35, y: apiGroup.geometry.y - 20}});
+        const movedChildBounds = {
+            shape: (await read(gShape.objectId)).bounds,
+            text: (await read(gText.objectId)).bounds,
+            stroke: (await read(gStroke.objectId)).bounds
+        };
+        const expectedChildOrder = (await read(apiGroup.objectId)).childIds;
+
+        for (const [id, expectedCode] of [
+            ["not-a-uuid", "INVALID_ARGUMENT"],
+            ["00000000-0000-4000-8000-000000000444", "NOT_FOUND"],
+            [gShape.objectId, "UNSUPPORTED"]
+        ]) {
+            const rejected = await api.ungroupObject(Object.assign({objectId: id}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid ungroupObject was accepted: " + JSON.stringify(rejected));
+        }
+        await edit(apiGroup.objectId, {locked: true});
+        const lockedUngroup = await api.ungroupObject(Object.assign({objectId: apiGroup.objectId}, target));
+        assert(!lockedUngroup.ok && lockedUngroup.error.code === "PROTECTED_CONTENT", "Locked group was ungrouped.");
+        await edit(apiGroup.objectId, {locked: false});
+
+        eventStart = eventLog.length;
+        const historyBeforeUngroup = (await success(api.getState())).history.index;
+        const ungroupedRes = await api.ungroupObject(Object.assign({objectId: apiGroup.objectId}, target));
+        assert(ungroupedRes.ok, "ungroupObject failed: " + JSON.stringify(ungroupedRes));
+        assert(JSON.stringify(ungroupedRes.data.objectIds) === JSON.stringify(expectedChildOrder)
+            && ungroupedRes.data.objects.length === 3
+            && !(await api.getObject(Object.assign({objectId: apiGroup.objectId}, target))).ok,
+            "ungroupObject did not release children in order or remove group: " + JSON.stringify(ungroupedRes));
+        assert((await read(gShape.objectId)).parentId === null && (await read(gShape.objectId)).operations.includes("group")
+            && near((await read(gShape.objectId)).bounds, movedChildBounds.shape)
+            && near((await read(gText.objectId)).bounds, movedChildBounds.text)
+            && near((await read(gStroke.objectId)).bounds, movedChildBounds.stroke),
+            "ungroupObject lost child identities or transformed scene bounds.");
+        const groupRemovedEvents = eventLog.slice(eventStart).filter(event => event.pageId === target.pageId
+            && event.type === "objectRemoved" && event.data.objectId === apiGroup.objectId);
+        assert(groupRemovedEvents.length === 1 && groupRemovedEvents[0].origin === "api" && groupRemovedEvents[0].requestId === ungroupedRes.requestId,
+            "ungroupObject must emit objectRemoved with origin api.");
+        assert((await success(api.getState())).history.index === historyBeforeUngroup + 1, "ungroupObject must push one undo step.");
+
+        await history("undo");
+        assert(sortedIds((await read(apiGroup.objectId)).childIds) === sortedIds([gShape.objectId, gText.objectId, gStroke.objectId])
+            && (await read(gShape.objectId)).parentId === apiGroup.objectId
+            && near((await read(gShape.objectId)).bounds, movedChildBounds.shape),
+            "Undoing ungroupObject did not restore the group and member bounds.");
+        await history("redo");
+        assert(!(await api.getObject(Object.assign({objectId: apiGroup.objectId}, target))).ok
+            && (await read(gShape.objectId)).parentId === null
+            && near((await read(gShape.objectId)).bounds, movedChildBounds.shape),
+            "Redoing ungroupObject did not dissolve the group again.");
+        // Undo once more so apiGroup remains grouped for the page reload persistence check in object-checks.js.
+        await history("undo");
+
+        // Rich text runs: creation, literal HTML safety, partial style updates, updateObject({runs}), undo/redo, addObjects.
+        const richText = (await success(api.addText(Object.assign({}, target, {
+            geometry: {x: 120, y: 180, width: 320, height: 110},
+            style: {fontFamily: "Sans Serif", fontSize: 18, color: {rgb: "#112233", opacity: 1}, align: "center"},
+            runs: [
+                {text: "Bold ", style: {bold: true, color: {rgb: "#CC2200", opacity: 1}}},
+                {text: "italic ", style: {italic: true, underline: true, fontSize: 22}},
+                {text: "<b>not html</b>\nLine 2", style: {color: {rgb: "#0055AA", opacity: 1}}}
+            ]
+        })))).object;
+        assert(richText.text === "Bold italic <b>not html</b>\nLine 2"
+            && richText.runs.length === 3
+            && richText.runs.map(run => run.text).join("") === richText.text
+            && richText.runs[0].style.bold === true && richText.runs[0].style.italic === false
+            && richText.runs[0].style.color.rgb === "#CC2200" && richText.runs[0].style.fontSize === 18
+            && richText.runs[1].style.italic === true && richText.runs[1].style.underline === true
+            && richText.runs[1].style.fontSize === 22 && richText.runs[1].style.color.rgb === "#112233"
+            && richText.runs[2].text === "<b>not html</b>\nLine 2" && richText.runs[2].style.color.rgb === "#0055AA"
+            && richText.style.bold === true && richText.style.underline === false && richText.style.align === "center",
+            "Rich text runs creation or readback mismatch: " + JSON.stringify(richText));
+
+        // Partial style update (underline: true) preserves distinct per-run bold/italic/color formatting.
+        const underlinedRich = await edit(richText.objectId, {style: {underline: true}});
+        assert(underlinedRich.runs.length === 3
+            && underlinedRich.runs.every(run => run.style.underline === true)
+            && underlinedRich.runs[0].style.bold === true && underlinedRich.runs[0].style.color.rgb === "#CC2200"
+            && underlinedRich.runs[1].style.italic === true && underlinedRich.runs[1].style.fontSize === 22
+            && underlinedRich.runs[2].style.color.rgb === "#0055AA",
+            "Partial underline style update clobbered per-run formatting: " + JSON.stringify(underlinedRich));
+        await history("undo");
+        assert((await read(richText.objectId)).runs[0].style.underline === false
+            && (await read(richText.objectId)).runs[1].style.underline === true,
+            "Undoing underline update did not restore per-run underline state.");
+
+        // Updating runs via updateObject integrates with native undo/redo.
+        const updatedRich = await edit(richText.objectId, {
+            runs: [
+                {text: "Title: ", style: {bold: true, underline: true, fontSize: 24, color: {rgb: "#334455", opacity: 1}}},
+                {text: "Body", style: {italic: true, fontSize: 16, color: {rgb: "#667788", opacity: 1}}}
+            ],
+            style: {align: "right"}
+        });
+        assert(updatedRich.text === "Title: Body" && updatedRich.runs.length === 2
+            && updatedRich.runs[0].style.bold && updatedRich.runs[0].style.underline
+            && updatedRich.runs[0].style.fontSize === 24 && updatedRich.runs[0].style.color.rgb === "#334455"
+            && updatedRich.runs[1].style.italic && !updatedRich.runs[1].style.underline
+            && updatedRich.runs[1].style.fontSize === 16 && updatedRich.runs[1].style.color.rgb === "#667788"
+            && updatedRich.style.align === "right",
+            "Updating text runs failed: " + JSON.stringify(updatedRich));
+        await history("undo");
+        const revertedRich = await read(richText.objectId);
+        assert(revertedRich.text === "Bold italic <b>not html</b>\nLine 2" && revertedRich.runs.length === 3
+            && revertedRich.style.align === "center" && revertedRich.runs[0].style.color.rgb === "#CC2200",
+            "Undoing updateObject({runs}) did not restore original runs: " + JSON.stringify(revertedRich));
+        await history("redo");
+        assert((await read(richText.objectId)).text === "Title: Body" && (await read(richText.objectId)).runs.length === 2,
+            "Redoing updateObject({runs}) failed.");
+        // Undo once more so the 3-run rich text (with literal HTML and newline) is verified across page reload in object-checks.js.
+        await history("undo");
+
+        // addObjects accepts rich text runs entries too.
+        const richBatch = await success(api.addObjects(Object.assign({
+            objects: [{
+                type: "text",
+                geometry: {x: 120, y: 310, width: 220, height: 50},
+                runs: [{text: "Batch ", style: {bold: true}}, {text: "rich", style: {underline: true}}]
+            }]
+        }, target)));
+        assert(richBatch.objects.length === 1 && richBatch.objects[0].runs.length === 2
+            && richBatch.objects[0].runs[0].style.bold && richBatch.objects[0].runs[1].style.underline,
+            "addObjects with rich text runs failed: " + JSON.stringify(richBatch));
+        await history("undo");
+
+        // Reject invalid rich text arguments on addText and updateObject.
+        for (const badParams of [
+            {geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {text: "both", runs: [{text: "both"}], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [{text: "bad", style: {fontSize: -2}}], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [{text: "bad", style: {color: {rgb: "red", opacity: 1}}}], geometry: {x: 0, y: 0, width: 100, height: 40}}
+        ]) {
+            const rejected = await api.addText(Object.assign({}, target, badParams));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid rich addText was accepted: " + JSON.stringify(rejected));
+        }
+        for (const badChanges of [
+            {text: "a", runs: [{text: "a"}]},
+            {runs: []},
+            {runs: [{text: "bad", style: {fontSize: 0}}]}
+        ]) {
+            const rejected = await api.updateObject(Object.assign({objectId: richText.objectId, changes: badChanges}, target));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid rich updateObject was accepted: " + JSON.stringify(rejected));
+        }
+
+        // Native freehand strokes via addStroke and addObjects: pen, translucent marker, undo/redo, selection, eraser, reload.
+        eventStart = eventLog.length;
+        const historyBeforeStroke = (await success(api.getState())).history.index;
+        const apiPenRes = await api.addStroke(Object.assign({}, target, {
+            tool: "pen",
+            color: {rgb: "#224499", opacity: 1},
+            width: 5,
+            points: [{x: -120, y: 220}, {x: -40, y: 220}, {x: 0, y: 220}, {x: 40, y: 220}, {x: 120, y: 220}]
+        }));
+        assert(apiPenRes.ok, "addStroke pen failed: " + JSON.stringify(apiPenRes));
+        const apiPen = apiPenRes.data.object;
+        assert(apiPen.type === "stroke" && apiPen.tool === "pen" && apiPen.style.width === 5
+            && apiPen.style.color.rgb === "#224499" && apiPen.operations.includes("group")
+            && apiPen.bounds.width >= 240,
+            "addStroke pen descriptor mismatch: " + JSON.stringify(apiPen));
+        const strokeEvents = eventLog.slice(eventStart).filter(event => event.pageId === target.pageId);
+        assert(strokeEvents.some(event => event.type === "objectCreated" && event.origin === "api"
+                && event.requestId === apiPenRes.requestId && event.data.object.objectId === apiPen.objectId)
+            && strokeEvents.some(event => event.type === "strokeCommitted" && event.origin === "api"
+                && event.requestId === apiPenRes.requestId
+                && event.data.objects.some(obj => obj.objectId === apiPen.objectId)),
+            "addStroke must emit objectCreated and strokeCommitted with origin api: " + JSON.stringify(strokeEvents));
+        assert((await success(api.getState())).history.index === historyBeforeStroke + 1, "addStroke must push one undo step.");
+        await history("undo");
+        assert(!(await api.getObject(Object.assign({objectId: apiPen.objectId}, target))).ok, "Undoing addStroke did not remove stroke.");
+        await history("redo");
+        assert((await read(apiPen.objectId)).contourRevision === apiPen.contourRevision, "Redoing addStroke changed stroke contour.");
+
+        // Selection and native eraser work identically on API-created strokes.
+        await success(api.setSelection(Object.assign({objectIds: [apiPen.objectId]}, target)));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([apiPen.objectId]),
+            "API stroke must be selectable via setSelection.");
+        await success(api.setSelection(Object.assign({objectIds: []}, target)));
+        await history("erase");
+        const erasedApiPen = await read(apiPen.objectId);
+        assert(erasedApiPen.contourRevision !== apiPen.contourRevision,
+            "Native eraser did not modify the API-created stroke.");
+        await history("undo");
+        assert((await read(apiPen.objectId)).contourRevision === apiPen.contourRevision,
+            "Undoing native erase did not restore the API-created stroke contour.");
+
+        // Translucent marker stroke with > 20 points and a sharp corner, plus 2-point segment and collapsed dot.
+        const markerPoints = [];
+        for (let idx = 0; idx < 26; ++idx) {
+            markerPoints.push({x: -160 + idx * 12, y: idx < 13 ? 280 + idx * 2 : 306 - (idx - 13) * 8});
+        }
+        const apiMarker = (await success(api.addStroke(Object.assign({}, target, {
+            tool: "marker",
+            color: {rgb: "#FFAA00", opacity: 0.45},
+            width: 14,
+            points: markerPoints
+        })))).object;
+        assert(apiMarker.type === "stroke" && apiMarker.tool === "marker" && apiMarker.style.width === 14
+            && apiMarker.style.color.rgb === "#FFAA00" && Math.abs(apiMarker.style.color.opacity - 0.45) < 0.02,
+            "addStroke marker descriptor mismatch: " + JSON.stringify(apiMarker));
+
+        const defaultAndDotBatch = await success(api.addObjects(Object.assign({
+            objects: [
+                {type: "stroke", points: [{x: -80, y: 340}, {x: 80, y: 340}]},
+                {type: "stroke", points: [{x: 110, y: 340}, {x: 110, y: 340}], width: 8, color: {rgb: "#338833", opacity: 1}}
+            ]
+        }, target)));
+        assert(defaultAndDotBatch.objects.length === 2 && defaultAndDotBatch.objects[0].type === "stroke"
+            && defaultAndDotBatch.objects[0].tool === "pen" && defaultAndDotBatch.objects[1].type === "stroke"
+            && defaultAndDotBatch.objects[1].bounds.width > 0,
+            "addObjects stroke entries failed: " + JSON.stringify(defaultAndDotBatch));
+        await history("undo");
+
+        for (const badStroke of [
+            {points: [{x: 0, y: 0}]},
+            {points: [{x: 0, y: 0}, {x: 2000000, y: 0}]},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], width: 0},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], width: 1001},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], tool: "eraser"},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], color: {rgb: "blue", opacity: 1}}
+        ]) {
+            const rejected = await api.addStroke(Object.assign({}, target, badStroke));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid addStroke was accepted: " + JSON.stringify(rejected));
+        }
     };
 }());

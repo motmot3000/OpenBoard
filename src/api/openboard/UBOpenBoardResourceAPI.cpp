@@ -499,7 +499,7 @@ void UBOpenBoardAPI::registerResourceCommands()
     const QJsonObject batchItemSchema{
         {"type", "object"},
         {"properties", QJsonObject{
-            {"type", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"shape", "text", "object"}}}}
+            {"type", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"shape", "text", "object", "stroke"}}}}
         }},
         {"required", QJsonArray{"type"}},
         {"additionalProperties", true}
@@ -725,26 +725,20 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         return;
     }
 
-    const QJsonObject shapeGeometrySchema = objectSchema({
-        {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
-        {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()}
-    });
-    const QJsonObject shapeStyleSchema = objectSchema({
-        {"outline", colorSchema()}, {"fill", colorSchema()}, {"thickness", number()}
-    });
     const QJsonObject shapeEntrySchema = objectSchema({
         {"type", string()},
-        {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
-        {"geometry", shapeGeometrySchema},
-        {"style", shapeStyleSchema},
+        {"shape", shapeKindSchema()},
+        {"geometry", shapeGeometrySchema()},
+        {"style", shapeStyleSchema()},
         {"background", boolean()}
     }, {"type", "shape", "geometry"});
     const QJsonObject textEntrySchema = objectSchema({
         {"type", string()},
         {"text", string()},
+        {"runs", textRunsSchema()},
         {"geometry", frameSchema()},
         {"style", textStyleSchema()}
-    }, {"type", "text", "text", "geometry"});
+    }, {"type", "geometry"});
     const QJsonObject resourceEntrySchema = objectSchema({
         {"type", string()},
         {"source", objectSchema({{"resourceId", string()}, {"url", string()}})},
@@ -752,6 +746,13 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         {"background", boolean()},
         {"widgetData", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}
     }, {"type", "source", "geometry"});
+    const QJsonObject strokeEntrySchema = objectSchema({
+        {"type", string()},
+        {"points", QJsonObject{{"type", "array"}, {"items", pointSchema()}, {"minItems", 2}, {"maxItems", 4096}}},
+        {"tool", enumeration({"pen", "marker"})},
+        {"color", colorSchema()},
+        {"width", number()}
+    }, {"type", "points"});
 
     struct BatchSlot
     {
@@ -763,6 +764,7 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         bool hasWidgetData = false;
         QMap<QString, QString> widgetData;
         QString sourceId;
+        QString objectId;
         QUrl url;
         QJsonObject geometry;
         std::shared_ptr<PreparedItem> prepared;
@@ -812,6 +814,21 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
                 return;
             }
             slot.prepared->item = buildTextItem(entry, errorCode, errorMessage);
+            if (!slot.prepared->item)
+            {
+                fail(id, errorCode, errorMessage);
+                return;
+            }
+            slot.ready = true;
+        }
+        else if (kind == "stroke")
+        {
+            if (!validate(entry, strokeEntrySchema))
+            {
+                fail(id, "INVALID_ARGUMENT", "Invalid stroke entry in addObjects.");
+                return;
+            }
+            slot.prepared->item = buildStrokeItem(scene, entry, slot.objectId, errorCode, errorMessage);
             if (!slot.prepared->item)
             {
                 fail(id, errorCode, errorMessage);
@@ -986,7 +1003,9 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
                         : slot.sourceId;
                     native->setSource(storedSource, storedResourceId);
                 }
-                createdIds.append(dynamic_cast<UBItem*>(item)->uuid().toString(QUuid::WithoutBraces));
+                createdIds.append(slot.objectId.isEmpty()
+                                  ? dynamic_cast<UBItem*>(item)->uuid().toString(QUuid::WithoutBraces)
+                                  : slot.objectId);
                 if (slot.asBackground)
                 {
                     scene->addBackgroundContentItem(slot.prepared->item.release(),

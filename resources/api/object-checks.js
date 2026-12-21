@@ -109,12 +109,22 @@
         const beforeShapes = JSON.stringify(await objects());
         start = events.length;
         const invalidShapes = [
-            {shape: "triangle", geometry: rectangle.geometry},
+            {shape: "star", geometry: rectangle.geometry},
             {shape: "rect", geometry: {x: 0, y: 0, width: 0, height: 20}},
             {shape: "rect", geometry: {x: 0, y: 0, width: -10, height: 20}},
             {shape: "ellipse", geometry: {x: 0, y: 0, width: 10}},
+            {shape: "triangle", geometry: {x: 0, y: 0, width: 10, height: -5}},
             {shape: "line", geometry: rectangle.geometry},
             {shape: "arrow", geometry: {x1: 0, y1: 0, x2: 0, y2: 0}},
+            {shape: "polygon", geometry: {points: [{x: 0, y: 0}, {x: 20, y: 10}]}},
+            {shape: "polygon", geometry: {points: [{x: 5, y: 5}, {x: 5, y: 5}, {x: 5, y: 5}]}},
+            {shape: "polyline", geometry: {points: [{x: 0, y: 0}]}},
+            {shape: "polyline", geometry: {points: [{x: 5, y: 5}, {x: 5, y: 5}]}},
+            {shape: "circle", geometry: {cx: 0, cy: 0, radius: 0}},
+            {shape: "circle", geometry: {cx: 0, cy: 0, radius: -10}},
+            {shape: "arc", geometry: {cx: 0, cy: 0, radius: 40, startAngle: 0, spanAngle: 0}},
+            {shape: "arc", geometry: {cx: 0, cy: 0, radius: 40, startAngle: 0, spanAngle: 400}},
+            {shape: "arc", geometry: {cx: 0, cy: 0, radius: 40}},
             Object.assign({}, rectangle, {geometry: Object.assign({x1: 3}, rectangle.geometry)}),
             Object.assign({}, rectangle, {style: {thickness: 0}}),
             Object.assign({}, rectangle, {style: {outline: {rgb: "red", opacity: 1}}}),
@@ -125,23 +135,43 @@
             const result = await api.addShape(Object.assign({}, target, parameters));
             assert(!result.ok && result.error.code === "INVALID_ARGUMENT", "Malformed shape parameters were accepted: " + JSON.stringify(result));
         }
-        const unsupported = await api.addShape(Object.assign({}, target, {shape: "line", geometry: {x1: 0, y1: 0, x2: 100, y2: 0}, style: {fill: {rgb: "#000000", opacity: 1}}}));
-        assert(!unsupported.ok && unsupported.error.code === "UNSUPPORTED", "Line fill must fail explicitly.");
+        for (const noFill of [
+            {shape: "line", geometry: {x1: 0, y1: 0, x2: 100, y2: 0}},
+            {shape: "polyline", geometry: {points: [{x: 0, y: 0}, {x: 40, y: 20}]}},
+            {shape: "arc", geometry: {cx: 0, cy: 0, radius: 30, startAngle: 0, spanAngle: 90}}
+        ]) {
+            const unsupported = await api.addShape(Object.assign({}, target, noFill, {style: {fill: {rgb: "#000000", opacity: 1}}}));
+            assert(!unsupported.ok && unsupported.error.code === "UNSUPPORTED", noFill.shape + " fill must fail explicitly.");
+        }
         assert(JSON.stringify(await objects()) === beforeShapes && contentEvents("objectCreated", start).length === 0, "A failed insertion changed page content.");
 
-        for (const kind of ["rect", "ellipse", "line", "arrow"]) {
-            const box = kind === "rect" || kind === "ellipse";
-            const geometry = box ? rectangle.geometry : {x1: -12.375, y1: -60.125, x2: 83.875, y2: kind === "line" ? -60.125 : -0.625};
+        const shapeFixtures = [
+            {kind: "rect", fill: true, geometry: rectangle.geometry},
+            {kind: "ellipse", fill: true, geometry: rectangle.geometry},
+            {kind: "triangle", fill: true, geometry: {x: -20.5, y: -50.25, width: 92, height: 64}},
+            {kind: "line", fill: false, geometry: {x1: -12.375, y1: -60.125, x2: 83.875, y2: -60.125}},
+            {kind: "arrow", fill: false, geometry: {x1: -12.375, y1: -60.125, x2: 83.875, y2: -0.625}},
+            {kind: "polygon", fill: true, geometry: {points: [{x: 0, y: -40}, {x: 45.5, y: -8.25}, {x: 28, y: 36}, {x: -28, y: 36}, {x: -45.5, y: -8.25}]}},
+            {kind: "polyline", fill: false, geometry: {points: [{x: -50, y: 10}, {x: -10, y: -30}, {x: 30, y: 20}, {x: 70, y: -15}]}},
+            {kind: "circle", fill: true, geometry: {cx: 18.25, cy: -14.5, radius: 38.5}},
+            {kind: "arc", fill: false, geometry: {cx: -24.5, cy: 12.25, radius: 44, startAngle: 30, spanAngle: 225}}
+        ];
+        const createdByKind = {};
+        for (const spec of shapeFixtures) {
+            const kind = spec.kind;
+            const geometry = spec.geometry;
             const style = {outline: {rgb: "#2356A0", opacity: 0.37193}, thickness: 3.375};
-            if (box) style.fill = {rgb: "#F2AA37", opacity: 0.61427};
+            if (spec.fill) style.fill = {rgb: "#F2AA37", opacity: 0.61427};
             start = events.length;
             const result = await api.addShape(Object.assign({}, target, {shape: kind, geometry: geometry, style: style}));
             assert(result.ok, "Cannot add " + kind + ": " + JSON.stringify(result));
             const shape = result.data.object;
+            createdByKind[kind] = shape;
             const readShape = async function () { return (await success(api.getObject(Object.assign({objectId: shape.objectId}, target)))).object; };
             assert(shape.type === "shape" && shape.shape === kind && shape.geometry.coordinateSpace === "local", "Shape readback is incomplete.");
-            assert(Object.keys(geometry).every(function (key) { return shape.geometry[key] === geometry[key]; }), "Shape geometry changed during insertion.");
+            assert(Object.keys(geometry).every(function (key) { return JSON.stringify(shape.geometry[key]) === JSON.stringify(geometry[key]); }), "Shape geometry changed during insertion for " + kind + ".");
             assert(Math.abs(shape.style.outline.opacity - style.outline.opacity) < 0.00002 && shape.style.thickness === style.thickness, "Shape styling was not applied.");
+            assert(spec.fill ? Boolean(shape.style.fill) : !("fill" in shape.style), "Shape fill presence mismatch for " + kind + ".");
             assert(JSON.stringify(await readShape()) === JSON.stringify(shape), "Insertion and readback disagree.");
             const created = contentEvents("objectCreated", start);
             assert(created.length === 1 && created[0].origin === "api" && created[0].requestId === result.requestId && created[0].data.object.objectId === shape.objectId, "Shape insertion lost its request provenance.");
@@ -183,14 +213,43 @@
             }
         }
 
+        // Editing the extended shape kinds via updateObject (and rejecting fill on open shapes).
+        const editedPolygon = (await success(api.updateObject(Object.assign({}, target, {
+            objectId: createdByKind.polygon.objectId,
+            changes: {geometry: {points: [{x: 0, y: -50}, {x: 60, y: 20}, {x: -60, y: 20}]}, style: {fill: {rgb: "#44AA66", opacity: 0.8}}}
+        })))).object;
+        assert(editedPolygon.geometry.points.length === 3 && editedPolygon.style.fill.rgb === "#44AA66", "Polygon updateObject failed.");
+        const editedCircle = (await success(api.updateObject(Object.assign({}, target, {
+            objectId: createdByKind.circle.objectId,
+            changes: {geometry: {cx: 30, radius: 52.5}}
+        })))).object;
+        assert(editedCircle.geometry.cx === 30 && editedCircle.geometry.cy === -14.5 && editedCircle.geometry.radius === 52.5, "Circle updateObject failed.");
+        const editedArc = (await success(api.updateObject(Object.assign({}, target, {
+            objectId: createdByKind.arc.objectId,
+            changes: {geometry: {startAngle: 45, spanAngle: -180}}
+        })))).object;
+        assert(editedArc.geometry.startAngle === 45 && editedArc.geometry.spanAngle === -180 && editedArc.geometry.radius === 44, "Arc updateObject failed.");
+        await interaction("undo");
+        assert((await success(api.getObject(Object.assign({objectId: createdByKind.arc.objectId}, target)))).object.geometry.spanAngle === 225, "Arc updateObject undo failed.");
+        await interaction("redo");
+        for (const openKind of ["polyline", "arc"]) {
+            const badFill = await api.updateObject(Object.assign({}, target, {
+                objectId: createdByKind[openKind].objectId,
+                changes: {style: {fill: {rgb: "#112233", opacity: 1}}}
+            }));
+            assert(!badFill.ok && badFill.error.code === "UNSUPPORTED", openKind + " updateObject accepted fill.");
+        }
+
         const defaults = (await success(api.addShape(Object.assign({}, target, rectangle)))).object;
         assert(defaults.style.outline.rgb === "#000000" && defaults.style.outline.opacity === 1 && defaults.style.fill.opacity === 0 && defaults.style.thickness === 2, "Shape defaults are not deterministic.");
 
         const descriptors = (await success(api.getCapabilities())).objectDescriptors;
         assert(descriptors.shape.operations.includes("lock") && descriptors.shape.operations.includes("unlock")
             && descriptors.shape.operations.includes("background") && descriptors.image.operations.includes("background")
+            && descriptors.shape.operations.includes("group") && descriptors.group.operations.includes("ungroup")
+            && !descriptors.group.operations.includes("group")
             && !descriptors.text.operations.includes("background")
-            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking, unlocking and background editing.");
+            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking, unlocking, grouping and background editing.");
         const sorted = function (values) { return JSON.stringify(values.slice().sort()); };
         const described = new Set();
         (await objects()).forEach(function (object) {
@@ -199,9 +258,10 @@
             const isProtected = object.protection.locked || object.protection.background;
             const editable = isProtected ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
             assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
-            // Only a locked object offers to be unlocked, and grouped items cannot become the page background.
+            // Only a locked object offers to be unlocked, and grouped items cannot become the page background or join another group.
             const operations = descriptor.operations.filter(function (operation) {
-                return operation !== "unlock" && !(operation === "background" && object.parentId !== null);
+                return operation !== "unlock"
+                    && !((operation === "background" || operation === "group") && object.parentId !== null);
             });
             assert(sorted(object.operations) === sorted(isProtected ? [] : operations), "Capabilities do not declare the operations accepted for a " + object.type + '.');
             described.add(object.type);
@@ -287,6 +347,9 @@
 
         const savedOrder = ids(await objects());
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
+        const savedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
+        const savedStrokes = (await objects()).filter(function (object) { return object.type === "stroke"; });
+        assert(savedRichTexts.length > 0 && savedStrokes.length >= 4, "Expected rich text and strokes before page reload.");
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         await success(api.goToPage(target));
         assert(JSON.stringify(ids(await objects())) === JSON.stringify(savedOrder), "Page navigation changed the stacking order.");
@@ -295,6 +358,33 @@
             const saved = savedShapes.find(function (candidate) { return candidate.objectId === object.objectId; });
             return saved && saved.shape === object.shape && JSON.stringify(saved.bounds) === JSON.stringify(object.bounds) && JSON.stringify(saved.style) === JSON.stringify(object.style);
         }), "Page navigation lost shape content, styles or identities.");
+        const reopenedStrokes = (await objects()).filter(function (object) { return object.type === "stroke"; });
+        assert(reopenedStrokes.length === savedStrokes.length && reopenedStrokes.every(function (object) {
+            const saved = savedStrokes.find(function (candidate) { return candidate.objectId === object.objectId; });
+            return saved && saved.tool === object.tool && saved.style.width === object.style.width
+                && saved.style.color.rgb === object.style.color.rgb
+                && Math.abs(saved.style.color.opacity - object.style.color.opacity) < 0.02
+                && Math.abs(saved.bounds.x - object.bounds.x) < 0.05
+                && Math.abs(saved.bounds.y - object.bounds.y) < 0.05
+                && Math.abs(saved.bounds.width - object.bounds.width) < 0.05
+                && Math.abs(saved.bounds.height - object.bounds.height) < 0.05;
+        }), "Page navigation lost stroke attributes, bounds or identities.");
+        const reopenedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
+        assert(reopenedRichTexts.length === savedRichTexts.length && reopenedRichTexts.every(function (object) {
+            const saved = savedRichTexts.find(function (candidate) { return candidate.objectId === object.objectId; });
+            return saved && saved.text === object.text && saved.style.align === object.style.align
+                && saved.runs.length === object.runs.length
+                && saved.runs.every(function (run, idx) {
+                    const reloadedRun = object.runs[idx];
+                    return run.text === reloadedRun.text
+                        && run.style.bold === reloadedRun.style.bold
+                        && run.style.italic === reloadedRun.style.italic
+                        && run.style.underline === reloadedRun.style.underline
+                        && run.style.fontFamily === reloadedRun.style.fontFamily
+                        && Math.abs(run.style.fontSize - reloadedRun.style.fontSize) < 0.01
+                        && run.style.color.rgb === reloadedRun.style.color.rgb;
+                });
+        }), "Page navigation lost rich text runs or formatting.");
 
         const state = await success(api.getState());
         assert(events.every(function (event) { return event.sequence <= state.sequence; }), "Object events exceed the snapshot sequence.");

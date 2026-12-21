@@ -22,19 +22,27 @@
 #pragma once
 
 #include <QGraphicsPathItem>
+#include <QList>
+#include <QStringList>
+#include <QVector>
 
 #include "UBMediaAssetItem.h"
 
 class UBGraphicsShapeItem final : public QGraphicsPathItem, public UBMediaAssetItem, public UBGraphicsItem
 {
 public:
-    enum class Kind { Rectangle, Ellipse, Line, Arrow };
+    enum class Kind { Rectangle, Ellipse, Line, Arrow, Polygon, Triangle, Polyline, Circle, Arc };
 
     struct Definition
     {
         Kind kind = Kind::Rectangle;
         QPointF first;
         QPointF second = QPointF(100, 100);
+        QVector<QPointF> points;
+        QPointF center;
+        qreal radius = 50;
+        qreal startAngle = 0;
+        qreal spanAngle = 90;
         QColor outline = Qt::black;
         QColor fill = Qt::transparent;
         qreal thickness = 2;
@@ -49,6 +57,14 @@ public:
     const Definition& definition() const { return mDefinition; }
     bool setDefinition(const Definition& definition);
     static bool isValid(const Definition& definition);
+    static QList<Kind> allKinds();
+    static QStringList allKindNames();
+    static bool isBoxKind(Kind kind);
+    static bool isLineKind(Kind kind);
+    static bool isPointListKind(Kind kind);
+    static bool isCircleKind(Kind kind);
+    static bool isArcKind(Kind kind);
+    static bool hasFill(Kind kind);
     static QString kindName(Kind kind);
     static bool parseKind(const QString& name, Kind& kind);
 

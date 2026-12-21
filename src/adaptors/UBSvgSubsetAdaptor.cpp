@@ -2319,10 +2319,34 @@ bool UBSvgSubsetAdaptor::UBSvgSubsetWriter::shapeItemToLinkedSvg(UBGraphicsShape
     mXmlWriter.writeAttribute("transform", toSvgTransform(fallback));
     attribute("version", "1");
     attribute("kind", UBGraphicsShapeItem::kindName(definition.kind));
-    numeric("x1", definition.first.x());
-    numeric("y1", definition.first.y());
-    numeric("x2", definition.second.x());
-    numeric("y2", definition.second.y());
+    if (UBGraphicsShapeItem::isBoxKind(definition.kind) || UBGraphicsShapeItem::isLineKind(definition.kind))
+    {
+        numeric("x1", definition.first.x());
+        numeric("y1", definition.first.y());
+        numeric("x2", definition.second.x());
+        numeric("y2", definition.second.y());
+    }
+    else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+    {
+        QStringList encoded;
+        encoded.reserve(definition.points.size());
+        for (const QPointF& pt : definition.points)
+        {
+            encoded.append(QString::number(pt.x(), 'g', 17) + ',' + QString::number(pt.y(), 'g', 17));
+        }
+        attribute("points", encoded.join(' '));
+    }
+    else if (UBGraphicsShapeItem::isCircleKind(definition.kind) || UBGraphicsShapeItem::isArcKind(definition.kind))
+    {
+        numeric("cx", definition.center.x());
+        numeric("cy", definition.center.y());
+        numeric("radius", definition.radius);
+        if (UBGraphicsShapeItem::isArcKind(definition.kind))
+        {
+            numeric("start-angle", definition.startAngle);
+            numeric("span-angle", definition.spanAngle);
+        }
+    }
     numeric("thickness", definition.thickness);
     numeric("opacity", item->opacity());
     attribute("outline", definition.outline.name(QColor::HexRgb));
@@ -2356,8 +2380,45 @@ UBGraphicsShapeItem* UBSvgSubsetAdaptor::UBSvgSubsetReader::shapeItemFromSvg()
         valid = valid && converted && std::isfinite(value);
         return value;
     };
-    definition.first = QPointF(numeric("x1"), numeric("y1"));
-    definition.second = QPointF(numeric("x2"), numeric("y2"));
+    if (UBGraphicsShapeItem::isBoxKind(definition.kind) || UBGraphicsShapeItem::isLineKind(definition.kind))
+    {
+        definition.first = QPointF(numeric("x1"), numeric("y1"));
+        definition.second = QPointF(numeric("x2"), numeric("y2"));
+    }
+    else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+    {
+        const QStringList tokens = attribute("points").split(' ', UB::SplitBehavior::SkipEmptyParts);
+        definition.points.reserve(tokens.size());
+        for (const QString& token : tokens)
+        {
+            const QStringList coords = token.split(',');
+            if (coords.size() != 2)
+            {
+                valid = false;
+                break;
+            }
+            bool okX = false;
+            bool okY = false;
+            const double x = coords.at(0).toDouble(&okX);
+            const double y = coords.at(1).toDouble(&okY);
+            if (!okX || !okY || !std::isfinite(x) || !std::isfinite(y))
+            {
+                valid = false;
+                break;
+            }
+            definition.points.append(QPointF(x, y));
+        }
+    }
+    else if (UBGraphicsShapeItem::isCircleKind(definition.kind) || UBGraphicsShapeItem::isArcKind(definition.kind))
+    {
+        definition.center = QPointF(numeric("cx"), numeric("cy"));
+        definition.radius = numeric("radius");
+        if (UBGraphicsShapeItem::isArcKind(definition.kind))
+        {
+            definition.startAngle = numeric("start-angle");
+            definition.spanAngle = numeric("span-angle");
+        }
+    }
     definition.thickness = numeric("thickness");
     const qreal opacity = numeric("opacity");
     definition.outline = QColor(attribute("outline"));
