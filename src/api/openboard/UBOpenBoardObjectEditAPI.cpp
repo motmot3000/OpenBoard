@@ -170,7 +170,7 @@ void UBOpenBoardAPI::registerObjectEdits()
         {
             // A block format is kept in the persisted HTML, unlike a default text option.
             QTextBlockFormat format;
-            format.setAlignment(align == "center" ? Qt::AlignHCenter : align == "right" ? Qt::AlignRight : Qt::AlignLeft);
+            format.setAlignment(UBAPIValue::alignment(align));
             QTextCursor cursor(item->document());
             cursor.select(QTextCursor::Document);
             cursor.mergeBlockFormat(format);

@@ -120,7 +120,7 @@ with `PERMISSION_DENIED` if invoked directly.
 | `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes |
 | `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
-| `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color/align |
+| `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
 | `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT` |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
@@ -147,7 +147,7 @@ changes accepted for that object now.
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
-| `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` |
+| `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
 | `media` | Audio and video: `{ state, position, duration }` |

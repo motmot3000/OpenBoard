@@ -26,6 +26,7 @@
 #include <QDataStream>
 #include <QJsonArray>
 #include <QPointer>
+#include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <algorithm>
@@ -290,7 +291,8 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             object.insert("style", QJsonObject{{"fontFamily", font.family()}, {"fontSize", points},
                 {"bold", font.bold()}, {"italic", font.italic()},
                 {"color", UBAPIValue::color(format.foreground().style() == Qt::NoBrush
-                               ? text->defaultTextColor() : format.foreground().color())}});
+                               ? text->defaultTextColor() : format.foreground().color())},
+                {"align", UBAPIValue::alignment(text->document()->firstBlock().blockFormat().alignment())}});
         }
         if (const auto* media = dynamic_cast<const UBGraphicsMediaItem*>(graphics))
             object.insert("media", QJsonObject{{"state", media->isPlaying() ? "playing" : media->isPaused() ? "paused" : "stopped"},
