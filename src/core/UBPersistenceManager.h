@@ -188,8 +188,10 @@ private:
 
         QString xmlFolderStructureFilename;
 
-        UBSceneCache mSceneCache;
+        // Cached widgets can release the last document during teardown. Its
+        // media cleanup still needs the directory list, so destroy it last.
         QStringList mDocumentSubDirectories;
+        UBSceneCache mSceneCache;
         QMutex mDeletedListMutex;
         bool mHasPurgedDocuments;
         QString mDocumentRepositoryPath;
