@@ -637,7 +637,11 @@ void UBGraphicsItemDelegate::lock(bool locked)
     mDelegated->update();
 
     positionHandles();
-    mFrame->positionHandles();
+    // The frame only exists once the item has been selected alone.
+    if (mFrame)
+    {
+        mFrame->positionHandles();
+    }
 }
 
 
