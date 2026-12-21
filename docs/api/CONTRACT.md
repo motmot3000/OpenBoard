@@ -147,7 +147,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 |---|---|---|
 | `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes, bottom to top |
 | `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
-| `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
+| `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse`/`triangle` (`{ x, y, width, height }`), `line`/`arrow` (`{ x1, y1, x2, y2 }`), `polygon` (`{ points }` with 3..1024 vertices), `polyline` (`{ points }` with 2..1024 vertices), `circle` (`{ cx, cy, radius }`), or `arc` (`{ cx, cy, radius, startAngle, spanAngle }` in degrees, 0° at 3 o'clock, counter-clockwise positive, `0 < \|spanAngle\| <= 360`); style `{ outline?, fill?, thickness? }` (`fill` is `UNSUPPORTED` on `line`, `arrow`, `polyline` and `arc`) |
 | `addText({ documentId, pageId, text? \| runs?, geometry, style? })` | Board | Frame `{ x, y, width, height }`, either plain `text` or structured `runs: [{ text, style? }]` (1..1024 runs, mutually exclusive with `text`; plain strings only, never HTML), optional base `style` (`fontFamily`, `fontSize`, `bold`, `italic`, `underline`, `color`, `align`: `left`, `center`, `right`, `justify`); each run inherits omitted properties from base `style` |
 | `addStroke({ documentId, pageId, points, tool?, color?, width? })` | Board | Native freehand stroke from 2..4096 bounded scene points `{ x, y }` (`\|x\|, \|y\| <= 1000000`), optional `tool` (`"pen"` default or `"marker"`), `color` (defaults to the active tool color for the page background) and `width` (`0 < width <= 1000`, defaults to the active tool width); integrates with native undo, selection, grouping, eraser and persistence, and emits `objectCreated` and `strokeCommitted` with `origin: "api"` |
 | `addObject({ documentId, pageId, source, geometry, background?, widgetData? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets an image or SVG as the scene background (replacing any prior background in one undo step; `UNSUPPORTED` on widgets, media and native tools); `widgetData` sets initial widget string preferences (0..128 keys, keys 1..256 chars, ≤ 2 MiB) before the widget first loads (`UNSUPPORTED` on non-widget objects) |
@@ -168,10 +168,10 @@ ruling; the native palette does not list it, so its `name` is `null`.
 Object commands and object events return one descriptor shape.
 `getCapabilities().objectDescriptors[type]` declares it: `readable` lists the
 keys of every descriptor of that type, `editable` lists every change that
-`updateObject` accepts for at least one object of that type. Shapes add
-`editableByShape` (`rect`, `ellipse`, `line`, `arrow`), as boxes and lines take
-different coordinates. `operations` lists the operations an object of that
-type accepts from this host, `unlock` included for internal hosts only. The
+`updateObject` accepts for at least one object of that type. Shapes add `editableByShape` (`rect`, `ellipse`, `line`, `arrow`, `polygon`,
+`triangle`, `polyline`, `circle`, `arc`), as each kind takes its own local
+coordinates and fill support. `operations` lists the operations an object of
+that type accepts from this host, `unlock` included for internal hosts only. The
 `editableProperties` and `operations` of a
 descriptor list what is accepted for that object now; edits also require its
 page to be the current page.
@@ -183,14 +183,14 @@ page to be the current page.
 | `zOrder` | Stacking rank in this snapshot, `0` at the bottom |
 | `parentId`, `childIds` | API object that contains this one, or `null`; API objects it contains, bottom to top |
 | `bounds` | Scene bounding box |
-| `geometry` | Objects: `localFrame`, `sceneTransform` (9 numbers, row by row) and the scene `x`, `y`, `width`, `height`; shapes replace the latter with their `coordinateSpace: "local"` box or `x1`, `y1`, `x2`, `y2`; strokes: scene box with `coordinateSpace: "scene"` and `extent` |
+| `geometry` | Objects: `localFrame`, `sceneTransform` (9 numbers, row by row) and the scene `x`, `y`, `width`, `height`; shapes replace the latter with their `coordinateSpace: "local"` box, `x1`/`y1`/`x2`/`y2`, `points`, `cx`/`cy`/`radius` or `cx`/`cy`/`radius`/`startAngle`/`spanAngle`; strokes: scene box with `coordinateSpace: "scene"` and `extent` |
 | `selected`, `visible`, `hiddenOnDisplay`, `opacity` | Native state; `hiddenOnDisplay` is `true` when hidden on the extended display (`Control` layer); `opacity` is the effective opacity |
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
 | `operations` | Accepted operations: `move`, `resize`, `rotate`, `reorder`, `lock` and `background` through `updateObject` (strokes neither rotate, reorder, lock nor become background; native instruments other than the curtain do not lock; only top-level `image`, `svg` and `shape` objects offer `background`), `group` through `groupObjects` (top-level delegate-backed objects other than groups and PDFs), `ungroup` through `ungroupObject` (groups), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject`. A protected object offers none, except `unlock` to `tutorial` and `test-host` when it is locked itself (not through its group nor as the page background), and `background` when an unlocked `image`, `svg` or `shape` is the page background |
 | `text`, `runs`, `contentWidth`, `style` | Text: plain text, merged formatted runs `[{ text, style: { fontFamily, fontSize, bold, italic, underline, color } }]` (empty when text is empty; concatenated `text` equals `text`), width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, underline, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
-| `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
+| `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for closed shapes (`rect`, `ellipse`, `triangle`, `polygon`, `circle`) |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
 | `media` | Audio and video: `{ state, position, duration }` |
 

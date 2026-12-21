@@ -48,10 +48,28 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildShapeItem(const QJsonObject&
         errorMessage = "Unsupported shape kind.";
         return {};
     }
-    const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle
-                  || definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
     const auto geometry = parameters.value("geometry").toObject();
-    const QStringList keys = box ? QStringList{"x", "y", "width", "height"} : QStringList{"x1", "y1", "x2", "y2"};
+    QStringList keys;
+    if (UBGraphicsShapeItem::isBoxKind(definition.kind))
+    {
+        keys = QStringList{"x", "y", "width", "height"};
+    }
+    else if (UBGraphicsShapeItem::isLineKind(definition.kind))
+    {
+        keys = QStringList{"x1", "y1", "x2", "y2"};
+    }
+    else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+    {
+        keys = QStringList{"points"};
+    }
+    else if (UBGraphicsShapeItem::isCircleKind(definition.kind))
+    {
+        keys = QStringList{"cx", "cy", "radius"};
+    }
+    else if (UBGraphicsShapeItem::isArcKind(definition.kind))
+    {
+        keys = QStringList{"cx", "cy", "radius", "startAngle", "spanAngle"};
+    }
     if (geometry.size() != keys.size() || std::any_of(keys.cbegin(), keys.cend(),
                                                       [&geometry](const QString& key) { return !geometry.contains(key); }))
     {
@@ -59,18 +77,41 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildShapeItem(const QJsonObject&
         errorMessage = "The geometry must contain exactly: " + keys.join(", ") + '.';
         return {};
     }
-    definition.first = QPointF(geometry.value(keys[0]).toDouble(), geometry.value(keys[1]).toDouble());
-    definition.second = QPointF(geometry.value(keys[2]).toDouble(), geometry.value(keys[3]).toDouble());
-    if (box)
+    if (UBGraphicsShapeItem::isBoxKind(definition.kind) || UBGraphicsShapeItem::isLineKind(definition.kind))
     {
-        definition.second += definition.first;
+        definition.first = QPointF(geometry.value(keys[0]).toDouble(), geometry.value(keys[1]).toDouble());
+        definition.second = QPointF(geometry.value(keys[2]).toDouble(), geometry.value(keys[3]).toDouble());
+        if (UBGraphicsShapeItem::isBoxKind(definition.kind))
+        {
+            definition.second += definition.first;
+        }
+    }
+    else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+    {
+        const QJsonArray rawPoints = geometry.value("points").toArray();
+        definition.points.reserve(rawPoints.size());
+        for (const auto& entry : rawPoints)
+        {
+            const QJsonObject pointObj = entry.toObject();
+            definition.points.append(QPointF(pointObj.value("x").toDouble(), pointObj.value("y").toDouble()));
+        }
+    }
+    else if (UBGraphicsShapeItem::isCircleKind(definition.kind) || UBGraphicsShapeItem::isArcKind(definition.kind))
+    {
+        definition.center = QPointF(geometry.value("cx").toDouble(), geometry.value("cy").toDouble());
+        definition.radius = geometry.value("radius").toDouble();
+        if (UBGraphicsShapeItem::isArcKind(definition.kind))
+        {
+            definition.startAngle = geometry.value("startAngle").toDouble();
+            definition.spanAngle = geometry.value("spanAngle").toDouble();
+        }
     }
 
     const auto style = parameters.value("style").toObject();
-    if (!box && style.contains("fill"))
+    if (!UBGraphicsShapeItem::hasFill(definition.kind) && style.contains("fill"))
     {
         errorCode = "UNSUPPORTED";
-        errorMessage = "Only rectangles and ellipses have a fill style.";
+        errorMessage = "This shape kind does not have a fill style.";
         return {};
     }
     for (const QString& key : {QString("outline"), QString("fill")})
@@ -93,7 +134,7 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildShapeItem(const QJsonObject&
     if (!item->setDefinition(definition))
     {
         errorCode = "INVALID_ARGUMENT";
-        errorMessage = "The shape must have finite geometry, positive dimensions and thickness, and distinct line endpoints.";
+        errorMessage = "The shape must have valid finite geometry and positive thickness.";
         return {};
     }
     return item;
@@ -168,14 +209,10 @@ void UBOpenBoardAPI::registerObjectCommands()
         }, UBAPIProfiles::Board);
     }
 
-    const QJsonObject number{{"type", "number"}};
-    const QJsonObject geometry = objectSchema({{"x", number}, {"y", number}, {"width", number}, {"height", number},
-        {"x1", number}, {"y1", number}, {"x2", number}, {"y2", number}});
-    const QJsonObject style = objectSchema({{"outline", UBAPIValue::colorSchema()}, {"fill", UBAPIValue::colorSchema()},
-        {"thickness", number}});
     registerCommand("addShape", objectSchema({{"documentId", string}, {"pageId", string},
-        {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
-        {"geometry", geometry}, {"style", style}}, {"documentId", "pageId", "shape", "geometry"}),
+        {"shape", UBAPIValue::shapeKindSchema()},
+        {"geometry", UBAPIValue::shapeGeometrySchema()}, {"style", UBAPIValue::shapeStyleSchema()}},
+        {"documentId", "pageId", "shape", "geometry"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
         QString errorCode;

@@ -136,9 +136,40 @@ namespace
         }
         if (type == "shape")
         {
-            const bool box = shape == "rect" || shape == "ellipse";
-            const QStringList coordinates = box ? frame + QStringList{"style.fill"}
-                                                : QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
+            QStringList coordinates;
+            UBGraphicsShapeItem::Kind kind = UBGraphicsShapeItem::Kind::Rectangle;
+            if (!shape.isEmpty() && UBGraphicsShapeItem::parseKind(shape, kind))
+            {
+                if (UBGraphicsShapeItem::isBoxKind(kind))
+                {
+                    coordinates = frame;
+                }
+                else if (UBGraphicsShapeItem::isLineKind(kind))
+                {
+                    coordinates = QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
+                }
+                else if (UBGraphicsShapeItem::isPointListKind(kind))
+                {
+                    coordinates = QStringList{"geometry.points"};
+                }
+                else if (UBGraphicsShapeItem::isCircleKind(kind))
+                {
+                    coordinates = QStringList{"geometry.cx", "geometry.cy", "geometry.radius"};
+                }
+                else if (UBGraphicsShapeItem::isArcKind(kind))
+                {
+                    coordinates = QStringList{"geometry.cx", "geometry.cy", "geometry.radius",
+                                              "geometry.startAngle", "geometry.spanAngle"};
+                }
+                if (UBGraphicsShapeItem::hasFill(kind))
+                {
+                    coordinates << "style.fill";
+                }
+            }
+            else
+            {
+                coordinates = frame + QStringList{"style.fill"};
+            }
             return coordinates + QStringList{"geometry.sceneTransform", "style.outline", "style.thickness",
                                              "hiddenOnDisplay"};
         }
@@ -161,11 +192,13 @@ namespace
                            bool backgroundable, bool groupable, bool ungroupable)
     {
         QStringList result;
-        if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
+        if (editable.contains("geometry.x") || editable.contains("geometry.x1")
+            || editable.contains("geometry.cx") || editable.contains("geometry.points"))
         {
             result << "move";
         }
-        if (editable.contains("geometry.width") || editable.contains("geometry.x2"))
+        if (editable.contains("geometry.width") || editable.contains("geometry.x2")
+            || editable.contains("geometry.radius") || editable.contains("geometry.points"))
         {
             result << "resize";
         }
@@ -530,8 +563,7 @@ QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
         {
             QStringList editable;
             QJsonObject byShape;
-            for (const auto kind : {UBGraphicsShapeItem::Kind::Rectangle, UBGraphicsShapeItem::Kind::Ellipse,
-                                    UBGraphicsShapeItem::Kind::Line, UBGraphicsShapeItem::Kind::Arrow})
+            for (const auto kind : UBGraphicsShapeItem::allKinds())
             {
                 const QString shape = UBGraphicsShapeItem::kindName(kind);
                 const QStringList properties = editableProperties(type, shape);
@@ -615,19 +647,45 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         if (const auto* shape = dynamic_cast<const UBGraphicsShapeItem*>(graphics))
         {
             const auto& definition = shape->definition();
-            const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle ||
-                             definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
             QJsonObject geometry = object.value("geometry").toObject();
-            const QJsonObject coordinates = box ? rectangle(QRectF(definition.first, definition.second))
-                : QJsonObject{{"x1", definition.first.x()}, {"y1", definition.first.y()},
-                              {"x2", definition.second.x()}, {"y2", definition.second.y()}};
+            QJsonObject coordinates;
+            if (UBGraphicsShapeItem::isBoxKind(definition.kind))
+            {
+                coordinates = rectangle(QRectF(definition.first, definition.second));
+            }
+            else if (UBGraphicsShapeItem::isLineKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"x1", definition.first.x()}, {"y1", definition.first.y()},
+                                          {"x2", definition.second.x()}, {"y2", definition.second.y()}};
+            }
+            else if (UBGraphicsShapeItem::isPointListKind(definition.kind))
+            {
+                QJsonArray pts;
+                for (const QPointF& pt : definition.points)
+                {
+                    pts.append(QJsonObject{{"x", pt.x()}, {"y", pt.y()}});
+                }
+                coordinates = QJsonObject{{"points", pts}};
+            }
+            else if (UBGraphicsShapeItem::isCircleKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"cx", definition.center.x()}, {"cy", definition.center.y()},
+                                          {"radius", definition.radius}};
+            }
+            else if (UBGraphicsShapeItem::isArcKind(definition.kind))
+            {
+                coordinates = QJsonObject{{"cx", definition.center.x()}, {"cy", definition.center.y()},
+                                          {"radius", definition.radius},
+                                          {"startAngle", definition.startAngle},
+                                          {"spanAngle", definition.spanAngle}};
+            }
             for (auto it = coordinates.begin(); it != coordinates.end(); ++it)
                 geometry.insert(it.key(), it.value());
             geometry.insert("coordinateSpace", "local");
             object.insert("geometry", geometry);
             object.insert("shape", UBGraphicsShapeItem::kindName(definition.kind));
             QJsonObject style{{"outline", UBAPIValue::color(definition.outline)}, {"thickness", definition.thickness}};
-            if (box)
+            if (UBGraphicsShapeItem::hasFill(definition.kind))
                 style.insert("fill", UBAPIValue::color(definition.fill));
             object.insert("style", style);
             editable = editableProperties(type, UBGraphicsShapeItem::kindName(definition.kind));

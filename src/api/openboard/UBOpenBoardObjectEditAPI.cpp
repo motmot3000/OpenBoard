@@ -526,10 +526,37 @@ namespace
         auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
         QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", number()},
             {"minItems", 9}, {"maxItems", 9}}}};
-        const bool box = shape && (shape->definition().kind == UBGraphicsShapeItem::Kind::Rectangle ||
-                                   shape->definition().kind == UBGraphicsShapeItem::Kind::Ellipse);
-        const QStringList coordinates = shape && !box ? QStringList{"x1", "y1", "x2", "y2"}
-                                                       : QStringList{"x", "y", "width", "height"};
+        QStringList coordinates;
+        if (shape)
+        {
+            const auto kind = shape->definition().kind;
+            if (UBGraphicsShapeItem::isBoxKind(kind))
+            {
+                coordinates = QStringList{"x", "y", "width", "height"};
+            }
+            else if (UBGraphicsShapeItem::isLineKind(kind))
+            {
+                coordinates = QStringList{"x1", "y1", "x2", "y2"};
+            }
+            else if (UBGraphicsShapeItem::isPointListKind(kind))
+            {
+                geometryProperties.insert("points", QJsonObject{
+                    {"type", "array"}, {"items", pointSchema()},
+                    {"minItems", kind == UBGraphicsShapeItem::Kind::Polygon ? 3 : 2}, {"maxItems", 1024}});
+            }
+            else if (UBGraphicsShapeItem::isCircleKind(kind))
+            {
+                coordinates = QStringList{"cx", "cy", "radius"};
+            }
+            else if (UBGraphicsShapeItem::isArcKind(kind))
+            {
+                coordinates = QStringList{"cx", "cy", "radius", "startAngle", "spanAngle"};
+            }
+        }
+        else
+        {
+            coordinates = QStringList{"x", "y", "width", "height"};
+        }
         for (const auto& key : coordinates)
         {
             geometryProperties.insert(key, number());
@@ -542,7 +569,7 @@ namespace
         if (shape)
         {
             QJsonObject style{{"outline", colorSchema()}, {"thickness", number()}};
-            if (box)
+            if (UBGraphicsShapeItem::hasFill(shape->definition().kind))
             {
                 style.insert("fill", colorSchema());
             }
@@ -596,25 +623,71 @@ namespace
         const auto style = changes.value("style").toObject();
         if (shape)
         {
-            qreal values[]{validated.shape.first.x(), validated.shape.first.y(),
-                           validated.shape.second.x(), validated.shape.second.y()};
-            if (box)
+            const auto kind = validated.shape.kind;
+            if (UBGraphicsShapeItem::isBoxKind(kind) || UBGraphicsShapeItem::isLineKind(kind))
             {
-                values[2] -= values[0];
-                values[3] -= values[1];
-            }
-            for (int index = 0; index < 4; ++index)
-            {
-                if (geometry.contains(coordinates[index]))
+                const bool box = UBGraphicsShapeItem::isBoxKind(kind);
+                qreal values[]{validated.shape.first.x(), validated.shape.first.y(),
+                               validated.shape.second.x(), validated.shape.second.y()};
+                if (box)
                 {
-                    values[index] = geometry.value(coordinates[index]).toDouble();
+                    values[2] -= values[0];
+                    values[3] -= values[1];
+                }
+                for (int index = 0; index < 4; ++index)
+                {
+                    if (geometry.contains(coordinates[index]))
+                    {
+                        values[index] = geometry.value(coordinates[index]).toDouble();
+                    }
+                }
+                validated.shape.first = {values[0], values[1]};
+                validated.shape.second = {values[2], values[3]};
+                if (box)
+                {
+                    validated.shape.second += validated.shape.first;
                 }
             }
-            validated.shape.first = {values[0], values[1]};
-            validated.shape.second = {values[2], values[3]};
-            if (box)
+            else if (UBGraphicsShapeItem::isPointListKind(kind))
             {
-                validated.shape.second += validated.shape.first;
+                if (geometry.contains("points"))
+                {
+                    const QJsonArray rawPoints = geometry.value("points").toArray();
+                    validated.shape.points.clear();
+                    validated.shape.points.reserve(rawPoints.size());
+                    for (const auto& entry : rawPoints)
+                    {
+                        const QJsonObject pointObj = entry.toObject();
+                        validated.shape.points.append(QPointF(pointObj.value("x").toDouble(),
+                                                              pointObj.value("y").toDouble()));
+                    }
+                }
+            }
+            else if (UBGraphicsShapeItem::isCircleKind(kind) || UBGraphicsShapeItem::isArcKind(kind))
+            {
+                if (geometry.contains("cx"))
+                {
+                    validated.shape.center.setX(geometry.value("cx").toDouble());
+                }
+                if (geometry.contains("cy"))
+                {
+                    validated.shape.center.setY(geometry.value("cy").toDouble());
+                }
+                if (geometry.contains("radius"))
+                {
+                    validated.shape.radius = geometry.value("radius").toDouble();
+                }
+                if (UBGraphicsShapeItem::isArcKind(kind))
+                {
+                    if (geometry.contains("startAngle"))
+                    {
+                        validated.shape.startAngle = geometry.value("startAngle").toDouble();
+                    }
+                    if (geometry.contains("spanAngle"))
+                    {
+                        validated.shape.spanAngle = geometry.value("spanAngle").toDouble();
+                    }
+                }
             }
             if (style.contains("outline"))
             {

@@ -71,6 +71,25 @@ namespace UBAPIValue
     {
         return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"});
     }
+    inline QJsonObject shapeKindSchema()
+    {
+        return enumeration({"rect", "ellipse", "line", "arrow", "polygon", "triangle", "polyline", "circle", "arc"});
+    }
+    inline QJsonObject shapeGeometrySchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({
+            {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
+            {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()},
+            {"points", QJsonObject{{"type", "array"}, {"items", pointSchema()}, {"minItems", 2}, {"maxItems", 1024}}},
+            {"cx", number()}, {"cy", number()}, {"radius", number()},
+            {"startAngle", number()}, {"spanAngle", number()}
+        });
+    }
+    inline QJsonObject shapeStyleSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"outline", colorSchema()}, {"fill", colorSchema()},
+                                                     {"thickness", number()}});
+    }
     // Upper-left placement with natural dimensions when width and height are both omitted.
     inline QJsonObject naturalFrameSchema()
     {

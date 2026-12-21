@@ -241,17 +241,39 @@ QJsonObject UBAPITestBridge::checkShapes()
     auto* group = new UBGraphicsGroupContainerItem;
     scene->addItem(group);
     QList<UBGraphicsShapeItem*> shapes;
-    for (const auto kind : {UBGraphicsShapeItem::Kind::Rectangle, UBGraphicsShapeItem::Kind::Ellipse,
-                           UBGraphicsShapeItem::Kind::Line, UBGraphicsShapeItem::Kind::Arrow})
+    for (const auto kind : UBGraphicsShapeItem::allKinds())
     {
         UBGraphicsShapeItem::Definition definition;
         definition.kind = kind;
-        definition.first = QPointF(-12.375, 20.125);
-        definition.second = QPointF(83.875, kind == UBGraphicsShapeItem::Kind::Line ? 20.125 : 79.625);
-        if (kind == UBGraphicsShapeItem::Kind::Ellipse)
+        if (UBGraphicsShapeItem::isBoxKind(kind) || UBGraphicsShapeItem::isLineKind(kind))
         {
-            definition.first += QPointF(1234567, 0);
-            definition.second += QPointF(1234567, 0);
+            definition.first = QPointF(-12.375, 20.125);
+            definition.second = QPointF(83.875, kind == UBGraphicsShapeItem::Kind::Line ? 20.125 : 79.625);
+            if (kind == UBGraphicsShapeItem::Kind::Ellipse)
+            {
+                definition.first += QPointF(1234567, 0);
+                definition.second += QPointF(1234567, 0);
+            }
+        }
+        else if (kind == UBGraphicsShapeItem::Kind::Polygon)
+        {
+            definition.points = {QPointF(0, -35.5), QPointF(42.25, -10.125), QPointF(26.5, 38.75),
+                                 QPointF(-24.25, 34.5), QPointF(-39.75, -12.25)};
+        }
+        else if (kind == UBGraphicsShapeItem::Kind::Polyline)
+        {
+            definition.points = {QPointF(-40.5, 18.25), QPointF(-10.25, -26.5), QPointF(22.75, 24.125),
+                                 QPointF(54.5, -14.75)};
+        }
+        else if (UBGraphicsShapeItem::isCircleKind(kind) || UBGraphicsShapeItem::isArcKind(kind))
+        {
+            definition.center = QPointF(14.375, -9.625);
+            definition.radius = 41.25;
+            if (UBGraphicsShapeItem::isArcKind(kind))
+            {
+                definition.startAngle = 35.5;
+                definition.spanAngle = 215.25;
+            }
         }
         definition.outline = QColor("#2356A0");
         definition.outline.setAlphaF(0.37193);
@@ -304,7 +326,15 @@ QJsonObject UBAPITestBridge::checkShapes()
             return failure(kind + ": snapshot, duplication or save/load changed identity or geometry.");
         const auto& before = original->definition();
         const auto& after = restored->definition();
-        if (before.kind != after.kind || before.first != after.first || before.second != after.second ||
+        const bool sameGeometry = UBGraphicsShapeItem::isBoxKind(before.kind) || UBGraphicsShapeItem::isLineKind(before.kind)
+            ? (before.first == after.first && before.second == after.second)
+            : UBGraphicsShapeItem::isPointListKind(before.kind)
+                ? (before.points == after.points)
+                : UBGraphicsShapeItem::isCircleKind(before.kind)
+                    ? (before.center == after.center && before.radius == after.radius)
+                    : (before.center == after.center && before.radius == after.radius
+                       && before.startAngle == after.startAngle && before.spanAngle == after.spanAngle);
+        if (before.kind != after.kind || !sameGeometry ||
             before.thickness != after.thickness || before.outline != after.outline || before.fill != after.fill ||
             original->opacity() != restored->opacity())
             return failure(kind + ": save/load changed the shape definition or opacity.");

@@ -725,18 +725,11 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         return;
     }
 
-    const QJsonObject shapeGeometrySchema = objectSchema({
-        {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
-        {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()}
-    });
-    const QJsonObject shapeStyleSchema = objectSchema({
-        {"outline", colorSchema()}, {"fill", colorSchema()}, {"thickness", number()}
-    });
     const QJsonObject shapeEntrySchema = objectSchema({
         {"type", string()},
-        {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
-        {"geometry", shapeGeometrySchema},
-        {"style", shapeStyleSchema},
+        {"shape", shapeKindSchema()},
+        {"geometry", shapeGeometrySchema()},
+        {"style", shapeStyleSchema()},
         {"background", boolean()}
     }, {"type", "shape", "geometry"});
     const QJsonObject textEntrySchema = objectSchema({
