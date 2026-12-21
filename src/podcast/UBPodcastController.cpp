@@ -430,6 +430,11 @@ void UBPodcastController::start()
     }
 }
 
+bool UBPodcastController::canPause() const
+{
+    return mVideoEncoder && mVideoEncoder->canPause();
+}
+
 void UBPodcastController::pause()
 {
     if (mVideoEncoder && mRecordingState == Recording && mVideoEncoder->canPause())

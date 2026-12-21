@@ -634,7 +634,8 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         if (const auto* media = dynamic_cast<const UBGraphicsMediaItem*>(graphics))
             object.insert("media", QJsonObject{{"state", media->isPlaying() ? "playing" : media->isPaused() ? "paused" : "stopped"},
                 {"position", static_cast<double>(media->mediaPosition())},
-                {"duration", static_cast<double>(media->mediaDuration())}});
+                {"duration", static_cast<double>(media->mediaDuration())},
+                {"muted", media->isMuted()}});
         // Same rule as the edit commands: a locked parent or child, or the page background, blocks every change.
         const bool isProtected = UBGraphicsItem::isProtected(graphics);
         const bool hasDelegate = UBGraphicsItem::Delegate(graphics) != nullptr;

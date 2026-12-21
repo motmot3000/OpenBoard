@@ -447,6 +447,29 @@
         }
         assert(!events.slice(mediaFrom).some(event => event.type === "objectChanged" && event.data.object.objectId === audio.objectId
             && event.data.changedProperties.includes("media")), "Playback was reported as an object change.");
+        for (const name of ["media.stop", "media.seek", "media.mute", "recording.pause", "recording.resume"])
+            assert(capabilities.actions[name], "Missing action: " + name);
+        const readMedia = async () => (await success(api.getObject({...target, objectId: audio.objectId}))).object.media;
+        const sought = (await success(action("media.seek", {...target, objectId: audio.objectId, position: 2000}))).object;
+        assert(sought.media.duration > 2000, "The media duration is unknown.");
+        let media = await readMedia();
+        for (let attempt = 0; attempt < 100 && Math.abs(media.position - 2000) > 500; ++attempt) {
+            await new Promise(resolve => window.setTimeout(resolve, 50));
+            media = await readMedia();
+        }
+        assert(Math.abs(media.position - 2000) <= 500 && media.state === "paused", "Seeking did not move the paused media.");
+        await error(action("media.seek", {...target, objectId: audio.objectId, position: sought.media.duration + 1000}), "OUT_OF_RANGE");
+        const muted = (await success(action("media.mute", {...target, objectId: audio.objectId, muted: true}))).object;
+        const unmuted = (await success(action("media.mute", {...target, objectId: audio.objectId, muted: false}))).object;
+        assert(muted.media.muted === true && unmuted.media.muted === false, "Muting is not reflected by the media descriptor.");
+        mediaStep = events.length;
+        const stopped = (await success(action("media.stop", {...target, objectId: audio.objectId}))).object;
+        assert(stopped.media.state === "stopped" && mediaState(mediaStep, "api", "stopped"), "API stop lost its provenance.");
+        const still = (await success(add({url: files.image}))).object;
+        for (const [actionId, extra] of [["media.stop", {}], ["media.seek", {position: 0}], ["media.mute", {muted: true}]])
+            await error(action(actionId, {...target, objectId: still.objectId, ...extra}), "UNSUPPORTED");
+        for (const actionId of ["recording.pause", "recording.resume"])
+            await error(action(actionId, {}), "UNAVAILABLE");
         await success(action("capture.start", {...target, source: "board", selection: "full", destination: "page", geometry}));
 
         const folderId = initial.folders[0].folderId;

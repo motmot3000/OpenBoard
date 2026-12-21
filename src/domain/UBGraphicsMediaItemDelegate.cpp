@@ -213,6 +213,11 @@ void UBGraphicsMediaItemDelegate::remove(bool canUndo)
 
 void UBGraphicsMediaItemDelegate::toggleMute()
 {
+    if (!mMuteButton)
+    {
+        return;
+    }
+
     if (delegated()->isMuted())
         mMuteButton->setFileName(":/images/soundOff.svg");
     else

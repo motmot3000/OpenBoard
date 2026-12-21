@@ -31,6 +31,7 @@
 #include "core/UBSettings.h"
 #include "desktop/UBCustomCaptureWindow.h"
 #include "domain/UBGraphicsMediaItem.h"
+#include "domain/UBGraphicsMediaItemDelegate.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsWidgetItem.h"
 #include "domain/UBSceneContentChange.h"
@@ -60,7 +61,7 @@ void UBOpenBoardAPI::registerIntegrationActions()
     const auto objectTarget = objectSchema({{"documentId", string()}, {"pageId", string()}, {"objectId", string()}},
                                           {"documentId", "pageId", "objectId"});
     const auto objectResult = objectSchema({{"object", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}}, {"object"});
-    for (const QString& action : {QString("media.play"), QString("media.pause")}) {
+    for (const QString& action : {QString("media.play"), QString("media.pause"), QString("media.stop")}) {
         registerAction(action, objectTarget, [this, action](const QString& id, const QJsonObject& args) {
             const auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
             if (!scene) return;
@@ -75,7 +76,9 @@ void UBOpenBoardAPI::registerIntegrationActions()
                 if (*done || isClosed()) return;
                 const bool changed = !valid() || !media || media->scene() != scene || UBApplication::boardController->activeScene() != scene;
                 const bool failed = media && media->player()->error() != QMediaPlayer::NoError;
-                const bool reached = media && (action == "media.play" ? media->isPlaying() : media->isPaused());
+                const bool reached = media && (action == "media.play"    ? media->isPlaying()
+                                               : action == "media.pause" ? media->isPaused()
+                                                                         : media->playerState() == QMediaPlayer::StoppedState);
                 if (!changed && !failed && !timeout && !reached) return;
                 *done = true;
                 operation->deleteLater();
@@ -93,9 +96,13 @@ void UBOpenBoardAPI::registerIntegrationActions()
                 {
                     media->play();
                 }
-                else
+                else if (action == "media.pause")
                 {
                     media->pause();
+                }
+                else
+                {
+                    media->stop();
                 }
             }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -111,6 +118,72 @@ void UBOpenBoardAPI::registerIntegrationActions()
         },
             objectResult);
     }
+
+    const auto requireMedia = [this](const QString& id, const QJsonObject& args) -> UBGraphicsMediaItem*
+    {
+        const auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return nullptr;
+        }
+        auto* item = requireObject(id, scene, args.value("objectId").toString());
+        if (!item)
+        {
+            return nullptr;
+        }
+        auto* media = dynamic_cast<UBGraphicsMediaItem*>(item);
+        if (!media)
+        {
+            fail(id, "UNSUPPORTED", "The object is not an audio or video player.");
+        }
+        return media;
+    };
+    const auto mediaObject = [](UBGraphicsMediaItem* media)
+    {
+        return QJsonObject{{"object", UBAPIObjectObserver::capture(*media->scene()).objects.value(media->uuid().toString(QUuid::WithoutBraces))}};
+    };
+    registerAction("media.seek", objectSchema({{"documentId", string()}, {"pageId", string()}, {"objectId", string()},
+        {"position", QJsonObject{{"type", "number"}, {"minimum", 0}}}}, {"documentId", "pageId", "objectId", "position"}),
+        [this, requireMedia, mediaObject](const QString& id, const QJsonObject& args)
+        {
+            auto* media = requireMedia(id, args);
+            if (!media)
+            {
+                return;
+            }
+            if (!media->isMediaSeekable())
+            {
+                fail(id, "UNSUPPORTED", "The media cannot be sought.");
+                return;
+            }
+            const double position = args.value("position").toDouble();
+            if (position > media->mediaDuration())
+            {
+                fail(id, "OUT_OF_RANGE", "The position is beyond the end of the media.");
+                return;
+            }
+            media->setMediaPos(static_cast<qint64>(position));
+            finish(id, mediaObject(media));
+        },
+        objectResult);
+    registerAction("media.mute", objectSchema({{"documentId", string()}, {"pageId", string()}, {"objectId", string()},
+        {"muted", boolean()}}, {"documentId", "pageId", "objectId", "muted"}),
+        [this, requireMedia, mediaObject](const QString& id, const QJsonObject& args)
+        {
+            auto* media = requireMedia(id, args);
+            if (!media)
+            {
+                return;
+            }
+            // Same effect as the mute button of the media toolbar, whose icon follows.
+            media->setMute(args.value("muted").toBool());
+            if (auto* delegate = dynamic_cast<UBGraphicsMediaItemDelegate*>(media->Delegate()))
+            {
+                delegate->toggleMute();
+            }
+            finish(id, mediaObject(media));
+        },
+        objectResult);
 
     registerAction("capture.start", objectSchema({{"documentId", string()}, {"pageId", string()},
         {"source", enumeration({"board", "desktop"})}, {"selection", enumeration({"full", "region"})},
@@ -243,6 +316,11 @@ void UBOpenBoardAPI::registerIntegrationActions()
     },
         objectSchema({{"state", string()}, {"url", string()}}, {"state", "url"}),
         recordingAvailability);
+    const auto ownedRecordingAvailability = [this] {
+        QJsonObject availability{{"supported", true}, {"available", !mRecordingFile.isEmpty()}};
+        if (mRecordingFile.isEmpty()) availability.insert("reason", "No recording is owned by this connection.");
+        return availability;
+    };
     registerAction("recording.stop", objectSchema(), [this](const QString& id, const QJsonObject&) {
         auto* recorder = UBPodcastController::instance();
         if (!recorder) { fail(id, "UNAVAILABLE", "The recording backend is unavailable."); return; }
@@ -268,11 +346,56 @@ void UBOpenBoardAPI::registerIntegrationActions()
         recorder->stop();
     },
         objectSchema({{"state", string()}, {"url", string()}, {"bytes", number()}}, {"state", "url", "bytes"}),
-        [this] {
-            QJsonObject availability{{"supported", true}, {"available", !mRecordingFile.isEmpty()}};
-            if (mRecordingFile.isEmpty()) availability.insert("reason", "No recording is owned by this connection.");
-            return availability;
-        });
+        ownedRecordingAvailability);
+    for (const QString& action : {QString("recording.pause"), QString("recording.resume")})
+    {
+        registerAction(action, objectSchema(), [this, action](const QString& id, const QJsonObject&)
+        {
+            auto* recorder = UBPodcastController::instance();
+            if (!recorder)
+            {
+                fail(id, "UNAVAILABLE", "The recording backend is unavailable.");
+                return;
+            }
+            const auto state = recorder->recordingState();
+            if (mRecordingFile.isEmpty() || recorder->recordingFile() != mRecordingFile || state == UBPodcastController::Stopped)
+            {
+                fail(id, "UNAVAILABLE", "This connection owns no active recording.");
+                return;
+            }
+            if (!recorder->canPause())
+            {
+                fail(id, "UNSUPPORTED", "The recording encoder cannot pause.");
+                return;
+            }
+            const bool pausing = action == "recording.pause";
+            const auto requested = pausing ? UBPodcastController::Paused : UBPodcastController::Recording;
+            if (state == UBPodcastController::Stopping)
+            {
+                fail(id, "BUSY", "The recording is stopping.");
+                return;
+            }
+            if (state != requested)
+            {
+                if (pausing)
+                {
+                    recorder->pause();
+                }
+                else
+                {
+                    recorder->unpause();
+                }
+            }
+            if (recorder->recordingState() != requested)
+            {
+                fail(id, "IO_ERROR", "The recording encoder could not change state.");
+                return;
+            }
+            finish(id, QJsonObject{{"state", pausing ? "paused" : "recording"}, {"url", QUrl::fromLocalFile(mRecordingFile).toString()}});
+        },
+            objectSchema({{"state", string()}, {"url", string()}}, {"state", "url"}),
+            ownedRecordingAvailability);
+    }
 
     const QString cameraFolder = UBSettings::settings()->applicationApplicationsLibraryDirectory() + "/Camera.wgt";
     registerAction("webcam.open", objectSchema({{"documentId", string()}, {"pageId", string()}, {"geometry", frameSchema()}},

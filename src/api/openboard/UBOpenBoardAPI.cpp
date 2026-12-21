@@ -241,15 +241,20 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
         {
             if (auto* recorder = UBPodcastController::instance())
             {
-                connect(recorder, &UBPodcastController::recordingStateChanged, this, [this](UBPodcastController::RecordingState state)
+                auto previous = std::make_shared<UBPodcastController::RecordingState>(recorder->recordingState());
+                connect(recorder, &UBPodcastController::recordingStateChanged, this, [this, previous](UBPodcastController::RecordingState state)
                 {
+                    const auto from = std::exchange(*previous, state);
                     if (mApiRecordingStart)
                     {
                         mApiRecordingStart = false;
                         return;
                     }
-                    if (state != UBPodcastController::Recording)
+                    // Resuming a paused recording does not start a new one.
+                    if (state != UBPodcastController::Recording || from == UBPodcastController::Paused)
+                    {
                         return;
+                    }
                     auto* current = UBPodcastController::instance();
                     const QString file = current ? current->recordingFile() : QString();
                     publishOperation("recording.start", UBNativeOutcome::Succeeded,

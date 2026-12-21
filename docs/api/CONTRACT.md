@@ -189,7 +189,7 @@ page to be the current page.
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
-| `media` | Audio and video: `{ state, position, duration }` |
+| `media` | Audio and video: `{ state, position, duration, muted }` |
 
 `getObjects` lists objects from the bottom of the native stacking order to the
 top; a group comes before its members. A rank shifts without any event when an
@@ -208,17 +208,21 @@ siblings, `objectChanged` reports those whose position changed; read
 | `removeWidgetFile({ path })` | Widgets, `test-host` | Deletes a regular file strictly inside the widget's own directory (rejects `..`, absolute paths, symlinks, `config.xml`, main HTML) |
 | `resizeWidget({ width, height })` | Widgets, `test-host` | Positive bounded dimensions (`1..16384`); resizes both page item and floating `UBToolWidget` frame |
 
-## 5. Actions (`triggerAction`, 20)
+## 5. Actions (`triggerAction`, 25)
 
 - **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`
 - **Library (`Internal`):** `library.import`, `library.setFavorite`, `library.saveObject`
 - **Library metadata (`Board`, `library-search`):** `library.showMetadata({ metadata })` — displays key/value metadata in the library inspector (1..64 string entries)
-- **Capture & media (`Internal`):** `capture.start`, `media.play`, `media.pause`
+- **Capture & media (`Internal`):** `capture.start`, `media.play`, `media.pause`, `media.stop`
+  - `media.seek({ documentId, pageId, objectId, position })` — moves to `position` milliseconds (`UNSUPPORTED` when the media is not seekable, `OUT_OF_RANGE` beyond its duration)
+  - `media.mute({ documentId, pageId, objectId, muted })` — same effect as the mute button of the media toolbar, which also sets the default for media added afterwards
+  - Media actions answer `UNSUPPORTED` on other objects and return `{ object }`; seeking and muting publish no event
 - **Web browser (`Internal`):** `web.open`, `web.addApplication`
 - **Web overlay (`widget-html`, `test-host`):**
   - `web.show({ url?, area: { x, y, width, height } })` — shows an `http`/`https` page (with host) in a child `UBWebEngineView` with zero OpenBoard API injected, or resizes the active overlay without reloading when `url` is omitted
   - `web.hide({})` — hides and destroys the child web view
-- **Recording & camera (`Internal`):** `recording.start`, `recording.stop`, `webcam.open`, `webcam.close`
+- **Recording & camera (`Internal`):** `recording.start`, `recording.stop`, `recording.pause`, `recording.resume`, `webcam.open`, `webcam.close`
+  - `recording.stop`, `recording.pause` and `recording.resume` act only on the recording started by the same connection (`UNAVAILABLE` otherwise); pausing answers `UNSUPPORTED` when the recording encoder cannot pause (only the Windows encoder can)
 
 ## 6. Events (`openboard.onEvent`, up to 22)
 
@@ -254,7 +258,7 @@ of their `triggerAction` equivalent: `result` holds what they produced
 `mediaStateChanged` carries `{ objectId, state, position }` when an audio or
 video object starts playing, pauses or stops (`state` as in its `media`
 descriptor, `position` in milliseconds). Its origin is that of the request:
-`api` for `media.play` and `media.pause`, `user` for the media toolbar; a media
+`api` for `media.play`, `media.pause` and `media.stop`, `user` for the media toolbar; a media
 that ends by itself reports `system`. Playback never produces `objectChanged`.
 
 `toolSettingsChanged` carries the tool settings of `getState().toolSettings`

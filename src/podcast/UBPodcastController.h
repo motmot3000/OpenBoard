@@ -71,6 +71,8 @@ class UBPodcastController : public QObject
         RecordingState recordingState() const { return mRecordingState; }
         QString recordingFile() const { return mRecordingFile; }
         bool startLocalRecording();
+        // Only some encoders can pause a running recording.
+        bool canPause() const;
 
     signals:
 
