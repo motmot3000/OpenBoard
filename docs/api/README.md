@@ -3,8 +3,29 @@
 This directory documents the unified native JavaScript API exposed to trusted
 embedded Qt WebEngine pages through Qt WebChannel (`openboardBridge`).
 
-See [CONTRACT.md](CONTRACT.md) for the exact v2.0.0 command, action, event,
-error, capability, and compatibility shim reference.
+## First request
+
+Wait for the bridge and check the host's capabilities before reading the board.
+For example, a page widget can read board state, but startup hints cannot.
+
+```js
+async function showPageCount() {
+    const { openboard } = await window.openboardReady;
+    const capabilities = await openboard.getCapabilities();
+    if (!capabilities.ok) throw new Error(capabilities.error.message);
+    if (!capabilities.data.methods.includes("getState")) return;
+
+    const state = await openboard.getState();
+    if (!state.ok) throw new Error(state.error.message);
+    console.log("Page count:", state.data.pageCount);
+}
+
+showPageCount().catch(console.error);
+```
+
+Commands return a result with `ok`, while transport failures reject the promise.
+See [the contract](CONTRACT.md) for the result format, host permissions,
+commands, actions, events and legacy compatibility rules.
 
 ## Architecture
 
@@ -89,12 +110,17 @@ Install into a staging directory so runtime resources (`asyncAPI.js`, bundled
 widgets, defaults) resolve cleanly, then run the isolated test host in smoke mode:
 
 ```bash
-DESTDIR=build/stage cmake --install build
-env OPENBOARD_BASE=build/stage \
+DESTDIR="$PWD/build/stage" cmake --install build
+cd build
+env OPENBOARD_BASE="$PWD/stage" \
   QT_QPA_PLATFORM=offscreen QT_OPENGL=software \
   QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu \
-  ./build/openboard --api-test-smoke
+  ./openboard --api-test-smoke
 ```
+
+Run from the build directory. If Qt is installed outside the system search
+path, use its library directory in `LD_LIBRARY_PATH` on Linux. Wait for
+`API test passed` and exit code `0`. The smoke host uses a temporary profile.
 
 ### Production builds (test host excluded)
 
@@ -102,36 +128,15 @@ Production builds (`OPENBOARD_ENABLE_API_TEST_HOST=OFF` in CMake, or qmake
 without `CONFIG+=api_test_host`) omit `UBAPITestHost` and reject
 `--api-test-smoke` with exit code `1`.
 
-## Roadmap
+## Compatibility checks
 
-1. **PR 1 — Unified API v2.0.0 (`update-api`, current branch):** complete
-   `window.openboard` engine + widget services + all hosts wired onto
-   `openboardBridge` + frozen `sankore-compat.js` + removal of legacy C++ bridges
-   and `window.channel`. All 42 bundled widgets run unchanged.
+Keep `getCapabilities()`, `CONTRACT.md` and the corresponding tests in sync.
+Run the unit tests and smoke suite on both Qt 5.15 and Qt 6. Check these
+cases separately before release:
 
-   This base is implemented. Before the PR is opened, the contract is extended
-   in small batches, so that the tutorial and the widget migration do not need
-   to reopen the API:
-   - **Read:** background catalog, object role, stacking order and group
-     relations, page count and size, selection, visible view bounds.
-   - **Edit:** stacking order, lock state, alignment, background and display
-     visibility through `updateObject`; selection; all-or-nothing batch edits
-     with a single undo step; widgets created with initial data.
-   - **Tools and view:** session-scoped tool settings, colors for light and
-     dark backgrounds, background selection by ruling type and grid size, view
-     fit, panel tabs.
-   - **Events:** end of user interactions with the changed properties, results
-     of native operations, event filters, media state.
-   - **Media, pages and documents:** media stop, seek and mute; page insertion
-     with a background; document and folder renaming, document duplication;
-     recording pause and resume; page clearing; object filters.
-   - **Optional graphic extensions:** grouping, rich text, strokes, polygons,
-     single-page export.
-
-   `CONTRACT.md` only documents what is implemented: each addition updates
-   `getCapabilities()`, the contract and the tests in the same commit.
-2. **PR 2 — Interactive tutorial (`dev-tutorial`):** guided tutorial overlay on
-   top of the `tutorial` host profile.
-3. **PR 3 — Progressive widget migration:** migrate bundled `.wgt` widgets
-   directly to `window.openboard` (`Html.wgt` first), then retire
-   `sankore-compat.js` in v3.0.
+| Area | Manual check | Limits of automated coverage |
+|---|---|---|
+| Documents | Edit a copy of a historical `.ubz`, undo, redo, save, close and reopen. Compare page contents and object properties. | The synthetic 4.2 archive (`writeLegacyDocument` in the extended smoke suite) lacks a table of contents and a text object ID, but **has** a page UUID. It cannot test missing page UUIDs. |
+| Widgets | Exercise the HTML editor, paper generator, camera, color picker, image drops and file removal. | A Slider drop and `removeFile` check the bridge, not camera hardware. |
+| Startup and search | Open startup hints in both themes and run a real Pixabay search. | An empty offline response checks the handler, not the live service. |
+| Profile recovery | After an interrupted smoke run, start another isolated run. Check that it reclaims abandoned profiles and leaves active profiles, favorites and interactive content intact. | A clean exit alone does not exercise recovery. |
