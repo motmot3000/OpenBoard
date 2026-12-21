@@ -1,11 +1,34 @@
+/*
+ * Copyright (C) 2026 OpenBoard contributors
+ *
+ * This file is part of OpenBoard, licensed under GPLv3 with the OpenSSL
+ * linking exception. See the LICENSE file for the full license text.
+ */
+
 // Executed in the live, unmodified widget. The native test checks the side effects.
 (function (name) {
-    if (!window.openboard || !window.sankore || (name !== "ColorPicker" && !window.widget)) {
+    if (!window.openboard || !window.sankore) {
         return "waiting";
     }
     if (window.channel !== undefined || (name !== "Html" && sankore.showWebPage !== undefined)) {
         return "Unexpected channel or web overlay";
     }
+    if (name.startsWith("StartupHints-")) {
+        const theme = name.split("-")[1];
+        const sheet = document.getElementById("ob-theme-css");
+        const frame = document.getElementById("source");
+        return sankore.isDarkMode === (theme === "dark") && document.documentElement.dataset.theme === theme
+            && sheet && sheet.sheet && sheet.href.endsWith("/" + theme + ".css")
+            && frame && frame.src.includes("?theme=" + theme) ? "sent" : "waiting";
+    }
+    if (name === "Pixabay") {
+        if (!document.getElementById("searchInput")) return "waiting";
+        if (typeof sankore.sendFileMetadata !== "function" || !sankore.lang) return "Missing search bridge";
+        // Exercise the bundled result handler without an external request.
+        searchComplete({totalHits: 0, hits: []});
+        return document.querySelector("#searchResult p").textContent ? "sent" : "Missing empty result";
+    }
+    if (name !== "ColorPicker" && !window.widget) return "waiting";
     switch (name) {
     case "Html":
         if (typeof sankore.lang !== "string" || sankore.lang.length < 2 || typeof sankore.showWebPage !== "function"
@@ -19,6 +42,8 @@
         sankore.setPenColor("#112233");
         break;
     case "ColorPicker":
+        // The widget selects the arrow while initializing its color controls.
+        if (document.readyState !== "complete" || !document.querySelector(".colorpicker")) return "waiting";
         sankore.setTool("marker");
         sankore.setMarkerColor("#22aa44");
         break;

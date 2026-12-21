@@ -32,6 +32,7 @@
 #include "core/UBApplicationProfile.h"
 #include "core/UBDocumentManager.h"
 #include "core/UBSettings.h"
+#include "core/UBThemeManager.h"
 #include "document/UBDocument.h"
 #include "document/UBDocumentController.h"
 #include "document/UBDocumentToc.h"
@@ -43,6 +44,7 @@
 #include "gui/UBActionPalette.h"
 #include "gui/UBFeaturesWidget.h"
 #include "gui/UBMainWindow.h"
+#include "gui/UBStartupHintsPalette.h"
 #include "gui/UBToolWidget.h"
 #include "web/simplebrowser/webpage.h"
 
@@ -816,6 +818,7 @@ namespace
             , mScene(UBApplication::boardController->activeScene())
             , mDirectory(UBApplicationProfile::current()->path("temporary/widgets-XXXXXX"))
             , mPreviousTool(UBDrawingController::drawingController()->stylusTool())
+            , mPreviousTheme(UBThemeManager::instance()->isDarkMode())
             , mPen(UBSettings::settings()->penColor(mScene->isDarkBackground()))
             , mMarker(UBSettings::settings()->markerColor(mScene->isDarkBackground()))
         {
@@ -842,6 +845,14 @@ namespace
     private:
         void closeWidget()
         {
+            if (mPanel)
+            {
+                delete mPanel.data();
+                if (UBThemeManager::instance()->isDarkMode() != mPreviousTheme)
+                {
+                    UBThemeManager::instance()->applyTheme(mPreviousTheme);
+                }
+            }
             if (mTool)
             {
                 delete mTool.data();
@@ -882,8 +893,25 @@ namespace
             }
             mName = mRemaining.takeFirst();
             qInfo() << "Checking bundled widget" << mName;
-            const QString folder = mName + ".wgt";
+            mStatus = "waiting";
+            mElapsed.start();
+            mTimer.start(50);
             auto* settings = UBSettings::settings();
+            if (mName == "StartupHints-light")
+            {
+                UBThemeManager::instance()->applyTheme(false);
+                mPanel = new UBStartupHintsPalette(UBApplication::mainWindow);
+                return;
+            }
+            if (mName == "Pixabay")
+            {
+                auto* search = new UBFeaturesWebView(UBApplication::mainWindow);
+                mPanel = search;
+                const auto url = QUrl::fromLocalFile(settings->userSearchDirectory() + "/Pixabay.wgs");
+                search->showElement(UBFeature({}, {}, "Pixabay", url));
+                return;
+            }
+            const QString folder = mName + ".wgt";
             QString path = settings->applicationApplicationsLibraryDirectory() + "/" + folder;
             if (mName == "Slider")
             {
@@ -914,9 +942,6 @@ namespace
             {
                 mItem = mScene->addW3CWidget(url, QPointF(40, 40));
             }
-            mStatus = "waiting";
-            mElapsed.start();
-            mTimer.start(50);
         }
 
         void dispatch()
@@ -928,9 +953,10 @@ namespace
                     self->mStatus = value.isValid() ? value.toString() : QStringLiteral("waiting");
                 }
             };
-            if (mTool)
+            if (mTool || mPanel)
             {
-                if (auto* view = mTool->findChild<UBWebEngineView*>())
+                QWidget* host = mPanel ? mPanel.data() : mTool.data();
+                if (auto* view = host->findChild<QWebEngineView*>())
                 {
                     mStatus = "pending";
                     view->page()->runJavaScript(mScript.arg(mName), result);
@@ -1001,9 +1027,9 @@ namespace
                 prompt->reject();
                 return;
             }
-            if (!mItem || mElapsed.elapsed() > 15000)
+            if ((!mItem && !mPanel) || mElapsed.elapsed() > 15000)
             {
-                finish(mName + ".wgt timed out: " + mStatus);
+                finish(mName + " timed out: " + mStatus);
             }
             else if (mStatus == "waiting")
             {
@@ -1011,14 +1037,21 @@ namespace
             }
             else if (mStatus == "sent")
             {
-                if (applied())
+                if (mName == "StartupHints-light")
+                {
+                    // Check the live settingsChanged signal on the same page.
+                    mName = "StartupHints-dark";
+                    mStatus = "waiting";
+                    UBThemeManager::instance()->applyTheme(true);
+                }
+                else if (mPanel || applied())
                 {
                     next();
                 }
             }
             else if (mStatus != "pending")
             {
-                finish(mName + ".wgt: " + mStatus);
+                finish(mName + ": " + mStatus);
             }
         }
 
@@ -1026,14 +1059,16 @@ namespace
         std::shared_ptr<UBGraphicsScene> mScene;
         QTemporaryDir mDirectory;
         const int mPreviousTool;
+        const bool mPreviousTheme;
         const QColor mPen;
         const QColor mMarker;
-        QStringList mRemaining{"Html", "Stopwatch", "Papier", "Camera", "Slider", "ColorPicker"};
+        QStringList mRemaining{"Html", "Stopwatch", "Papier", "Camera", "Slider", "ColorPicker", "StartupHints-light", "Pixabay"};
         QString mScript;
         QString mName;
         QString mStatus;
         QPointer<UBGraphicsW3CWidgetItem> mItem;
         QPointer<UBToolWidget> mTool;
+        QPointer<QWidget> mPanel;
         QTimer mTimer;
         QElapsedTimer mElapsed;
         QStringList mOriginalFiles;

@@ -262,6 +262,7 @@
         const map = catalog.resources[0];
         const cleanup = await native("checkSessionCleanup", map.resourceId, files.image);
         assert(cleanup.ok, cleanup.message);
+        const themeFrom = events.length;
         const widgetCheck = await new Promise(resolve => {
             const onDone = result => {
                 fixture.bundledWidgetCheckFinished.disconnect(onDone);
@@ -271,6 +272,8 @@
             fixture.startBundledWidgetCheck();
         });
         assert(widgetCheck.ok, widgetCheck.message || "Live bundled widget checks failed.");
+        assert(events.slice(themeFrom).some(event => event.type === "settingsChanged" && event.data.theme === "dark"
+            && event.origin === "system" && event.requestId === null), "Theme change lost its system origin.");
         const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const vector = (await success(add({resourceId: map.resourceId}))).object;
         assert(vector.type === "svg" && vector.resourceId === map.resourceId && vector.resourceOrigin === map.url,
