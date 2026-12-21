@@ -143,6 +143,7 @@ namespace
         QGraphicsItem* item = nullptr;
         bool isLock = false;
         bool lockingChanged = false;
+        bool settingBackground = false;
         std::function<void(const UndoPusher&)> apply;
     };
 
@@ -223,6 +224,90 @@ namespace
                 delegate->lock(requested);
                 scene->setModified(true);
                 pushUndo(new UBGraphicsItemEditUndoCommand(item, before, false));
+            };
+            return true;
+        }
+
+        if (changes.contains("background"))
+        {
+            if (changes.size() != 1 || !changes.value("background").isBool())
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "background takes a boolean, without other changes.";
+                return false;
+            }
+            if (!snapshot.objects.contains(canonical))
+            {
+                errorCode = "NOT_FOUND";
+                errorMessage = "The object does not exist on the requested page.";
+                return false;
+            }
+            auto* item = scene->itemForUuid(uuid);
+            if (!item)
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This logical object must be edited through its native stroke group.";
+                return false;
+            }
+            prepared.item = item;
+            if (isLockedOrInLockedGroup(item))
+            {
+                errorCode = "PROTECTED_CONTENT";
+                errorMessage = "The object or its group is locked.";
+                return false;
+            }
+            if (item->parentItem())
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "Grouped objects cannot be used as the page background.";
+                return false;
+            }
+            if (!item->data(UBGraphicsItemData::ItemCanBeSetAsBackground).toBool())
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This object cannot be set as the page background.";
+                return false;
+            }
+            const bool requested = changes.value("background").toBool();
+            const bool current = scene->isBackgroundObject(item);
+            const bool changed = current != requested;
+            if (changed && requested && UBGraphicsItem::isProtected(item))
+            {
+                errorCode = "PROTECTED_CONTENT";
+                errorMessage = "The object or its group is protected.";
+                return false;
+            }
+            prepared.settingBackground = changed && requested;
+            prepared.apply = [scene, item, requested, changed](const UndoPusher& pushUndo)
+            {
+                if (!changed)
+                {
+                    return;
+                }
+                if (requested)
+                {
+                    QGraphicsItem* previousBackground = scene->backgroundObject();
+                    const QVariant layerData = item->data(UBGraphicsItemData::ItemLayerType);
+                    const int previousLayerType = layerData.isValid() ? layerData.toInt() : UBItemLayerType::Object;
+                    const auto previousZLayerType = static_cast<itemLayerType::Enum>(
+                        item->data(UBGraphicsItemData::itemLayerType).toInt());
+                    const qreal previousZValue = stackValue(item);
+                    item->setSelected(false);
+                    scene->setAsBackgroundObject(item, false);
+                    scene->updateSelectionFrame();
+                    scene->setModified(true);
+                    pushUndo(new UBGraphicsBackgroundUndoCommand(scene, item, previousBackground, true,
+                                                                 previousLayerType, previousZLayerType, previousZValue));
+                }
+                else
+                {
+                    scene->unsetBackgroundObject();
+                    const qreal assignedZ = scene->assignObjectLayer(item);
+                    scene->setModified(true);
+                    pushUndo(new UBGraphicsBackgroundUndoCommand(scene, item, nullptr, false,
+                                                                 UBItemLayerType::Object, itemLayerType::ObjectItem,
+                                                                 assignedZ));
+                }
             };
             return true;
         }
@@ -748,6 +833,7 @@ void UBOpenBoardAPI::registerObjectEdits()
         planned.reserve(updates.size());
         QSet<QUuid> seen;
         QSet<QGraphicsItem*> lockingAncestors;
+        QGraphicsItem* newBackgroundTarget = nullptr;
         for (const auto& entryValue : updates)
         {
             const QJsonObject entry = entryValue.toObject();
@@ -797,7 +883,31 @@ void UBOpenBoardAPI::registerObjectEdits()
             {
                 lockingAncestors.insert(itemUpdate.item);
             }
+            if (itemUpdate.settingBackground)
+            {
+                if (newBackgroundTarget)
+                {
+                    fail(id, "INVALID_ARGUMENT", "At most one object can be set as the page background in a batch.");
+                    return;
+                }
+                newBackgroundTarget = itemUpdate.item;
+            }
             planned.append({canonical, itemUpdate.item, {}, itemUpdate.isLock, std::move(itemUpdate.apply)});
+        }
+        // Reject conflicting background replacement + edit of the current background before mutating.
+        if (newBackgroundTarget)
+        {
+            if (auto* existingBackground = scene->backgroundObject())
+            {
+                for (const auto& entry : planned)
+                {
+                    if (entry.item == existingBackground && entry.item != newBackgroundTarget)
+                    {
+                        fail(id, "INVALID_ARGUMENT", "Cannot replace and edit the current page background in the same batch.");
+                        return;
+                    }
+                }
+            }
         }
         // Reject conflicting group-lock + member edits before applying any change.
         if (!lockingAncestors.isEmpty())

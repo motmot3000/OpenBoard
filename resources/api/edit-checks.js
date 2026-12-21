@@ -296,5 +296,68 @@
             && (await read(group.objectId)).childIds.includes(shape.objectId)
             && near((await read(strokes[0])).bounds, strokeBefore.bounds),
             "Undo of group+member+stroke batch removal broke group membership or stroke bounds.");
+
+        // Background editing on existing objects (set, replace, unset, undo/redo, batch conflicts).
+        const bgOne = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: -300, y: -200, width: 160, height: 90}})))).object;
+        const bgTwo = (await success(api.addShape(Object.assign({}, target, {shape: "ellipse", geometry: {x: -260, y: -170, width: 140, height: 80}})))).object;
+        assert(bgOne.operations.includes("background") && !group.operations.includes("background")
+            && !restoredMember.operations.includes("background"),
+            "Only top-level background-capable objects may offer the background operation.");
+        const historyBeforeBg = (await success(api.getState())).history.index;
+        const asBgOne = await edit(bgOne.objectId, {background: true});
+        assert(asBgOne.role === "background" && asBgOne.protection.background && asBgOne.editableProperties.length === 0
+            && JSON.stringify(asBgOne.operations) === JSON.stringify(["background"])
+            && near(asBgOne.bounds, bgOne.bounds),
+            "Setting an existing shape as background lost bounds or descriptors: " + JSON.stringify(asBgOne));
+        assert((await success(api.getState())).history.index === historyBeforeBg + 1, "Setting background must add one undo step.");
+        // Repeating background: true is a no-op and does not add history.
+        await edit(bgOne.objectId, {background: true});
+        assert((await success(api.getState())).history.index === historyBeforeBg + 1, "No-op background edit must not push history.");
+        // Reject other edits on the background object, and reject unsupported/invalid background edits.
+        const editOnBg = await api.updateObject(Object.assign({objectId: bgOne.objectId, changes: {geometry: {width: 200}}}, target));
+        assert(!editOnBg.ok && editOnBg.error.code === "PROTECTED_CONTENT", "Background object must reject geometry edits.");
+        for (const [id, changes, expectedCode] of [
+            [bgTwo.objectId, {background: true, geometry: {width: 200}}, "INVALID_ARGUMENT"],
+            [bgTwo.objectId, {background: "yes"}, "INVALID_ARGUMENT"],
+            [restoredMember.objectId, {background: true}, "UNSUPPORTED"],
+            [text.objectId, {background: true}, "UNSUPPORTED"],
+            [group.objectId, {background: true}, "UNSUPPORTED"],
+            [strokes[0], {background: true}, "INVALID_ARGUMENT"]
+        ]) {
+            const rejected = await api.updateObject(Object.assign({objectId: id, changes}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid background edit was not rejected: " + JSON.stringify(rejected));
+        }
+        await edit(bgTwo.objectId, {locked: true});
+        const lockedBgReq = await api.updateObject(Object.assign({objectId: bgTwo.objectId, changes: {background: true}}, target));
+        assert(!lockedBgReq.ok && lockedBgReq.error.code === "PROTECTED_CONTENT", "A locked object must not become the page background.");
+        await edit(bgTwo.objectId, {locked: false});
+        // Reject conflicting batch background edits.
+        const conflictBatch = await api.updateObjects(Object.assign({updates: [
+            {objectId: bgOne.objectId, changes: {background: false}},
+            {objectId: bgTwo.objectId, changes: {background: true}}
+        ]}, target));
+        assert(!conflictBatch.ok && conflictBatch.error.code === "INVALID_ARGUMENT", "Conflicting replace+unset background batch was accepted.");
+        // Replace bgOne with bgTwo, then undo restores bgOne as background and bgTwo as content.
+        const asBgTwo = await edit(bgTwo.objectId, {background: true});
+        assert(asBgTwo.role === "background" && !(await api.getObject(Object.assign({objectId: bgOne.objectId}, target))).ok,
+            "Replacing the background did not remove the previous background.");
+        await history("undo");
+        assert((await read(bgOne.objectId)).role === "background" && (await read(bgTwo.objectId)).role === "content"
+            && (await read(bgTwo.objectId)).editableProperties.length > 0,
+            "Undoing background replacement did not restore the previous background and content item.");
+        await history("redo");
+        assert((await read(bgTwo.objectId)).role === "background" && !(await api.getObject(Object.assign({objectId: bgOne.objectId}, target))).ok,
+            "Redoing background replacement failed.");
+        // Unset bgTwo back to content layer, verify undo/redo and editability, then clean up.
+        const restoredBgTwo = await edit(bgTwo.objectId, {background: false});
+        assert(restoredBgTwo.role === "content" && !restoredBgTwo.protection.background
+            && restoredBgTwo.editableProperties.length > 0 && restoredBgTwo.operations.includes("remove")
+            && restoredBgTwo.operations.includes("background"),
+            "Unsetting background did not restore content role and editability: " + JSON.stringify(restoredBgTwo));
+        await history("undo");
+        assert((await read(bgTwo.objectId)).role === "background", "Undoing background unset did not restore background state.");
+        await history("redo");
+        assert((await read(bgTwo.objectId)).role === "content", "Redoing background unset did not restore content state.");
+        await success(api.removeObject(Object.assign({objectId: bgTwo.objectId}, target)));
     };
 }());

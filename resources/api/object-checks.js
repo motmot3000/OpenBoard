@@ -172,7 +172,9 @@
 
         const descriptors = (await success(api.getCapabilities())).objectDescriptors;
         assert(descriptors.shape.operations.includes("lock") && descriptors.shape.operations.includes("unlock")
-            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking and unlocking.");
+            && descriptors.shape.operations.includes("background") && descriptors.image.operations.includes("background")
+            && !descriptors.text.operations.includes("background")
+            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking, unlocking and background editing.");
         const sorted = function (values) { return JSON.stringify(values.slice().sort()); };
         const described = new Set();
         (await objects()).forEach(function (object) {
@@ -181,8 +183,10 @@
             const isProtected = object.protection.locked || object.protection.background;
             const editable = isProtected ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
             assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
-            // Only a locked object offers to be unlocked.
-            const operations = descriptor.operations.filter(function (operation) { return operation !== "unlock"; });
+            // Only a locked object offers to be unlocked, and grouped items cannot become the page background.
+            const operations = descriptor.operations.filter(function (operation) {
+                return operation !== "unlock" && !(operation === "background" && object.parentId !== null);
+            });
             assert(sorted(object.operations) === sorted(isProtected ? [] : operations), "Capabilities do not declare the operations accepted for a " + object.type + '.');
             described.add(object.type);
         });

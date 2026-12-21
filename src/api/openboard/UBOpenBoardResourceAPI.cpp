@@ -310,6 +310,7 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             initialWidgetData.insert(it.key(), it.value().toString());
         }
     }
+    const bool asBackground = args.value("background").toBool(false);
     const QString sourceId = source.value("resourceId").toString();
     const QUrl url = source.contains("resourceId") ? resourceUrl(sourceId) : QUrl(source.value("url").toString());
     if (url.isEmpty()) { fail(id, "NOT_FOUND", "The resource does not exist."); return; }
@@ -320,13 +321,18 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             fail(id, "UNSUPPORTED", "widgetData is only supported when adding a widget.");
             return;
         }
+        if (asBackground)
+        {
+            fail(id, "UNSUPPORTED", "Native tools cannot be set as the page background.");
+            return;
+        }
         insertNativeTool(id, args, url, geometry, sized);
         return;
     }
     auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
     if (!scene) return;
     const auto valid = mScope->pageGuard(QUuid(args.value("documentId").toString()), scene->uuid());
-    fetchResource(id, url, [this, id, args, scene, valid, url, sourceId, geometry, sized, width, height, camera, hasWidgetData, initialWidgetData](const QUrl& fetched, const QByteArray& bytes) {
+    fetchResource(id, url, [this, id, args, scene, valid, url, sourceId, geometry, sized, width, height, camera, asBackground, hasWidgetData, initialWidgetData](const QUrl& fetched, const QByteArray& bytes) {
         if (!valid() || UBApplication::boardController->activeScene() != scene) {
             fail(id, "CONTEXT_CHANGED", "The target page changed during resource loading."); return;
         }
@@ -390,6 +396,11 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             fail(id, "UNSUPPORTED", "widgetData is only supported when adding a widget.");
             return;
         }
+        if (asBackground && !prepared->item->data(UBGraphicsItemData::ItemCanBeSetAsBackground).toBool())
+        {
+            fail(id, "UNSUPPORTED", "This resource cannot be set as the page background.");
+            return;
+        }
         if (!relative.isEmpty() && !prepared->write(root + '/' + relative, bytes)) {
             fail(id, "IO_ERROR", "The resource could not be stored in the document."); return;
         }
@@ -427,12 +438,16 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             QJsonObject object;
             {
                 UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
-                scene->addContentItem(prepared->item.release());
-                prepared->committed = true;
                 if (asBackground)
                 {
-                    scene->setAsBackgroundObject(item, dynamic_cast<UBGraphicsPixmapItem*>(item) != nullptr);
+                    scene->addBackgroundContentItem(prepared->item.release(),
+                                                    dynamic_cast<UBGraphicsPixmapItem*>(item) != nullptr);
                 }
+                else
+                {
+                    scene->addContentItem(prepared->item.release());
+                }
+                prepared->committed = true;
                 if (auto* media = dynamic_cast<UBGraphicsMediaItem*>(item))
                     connect(UBApplication::boardController, &UBBoardController::activeSceneChanged, media, &UBGraphicsMediaItem::activeSceneChanged);
                 object = UBAPIObjectObserver::capture(*scene, canUnlock()).objects.value(objectId);

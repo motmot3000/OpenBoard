@@ -20,8 +20,9 @@
  */
 
 #include "UBGraphicsItemEditUndoCommand.h"
-#include "UBGraphicsTextItem.h"
 #include "UBGraphicsPolygonItem.h"
+#include "UBGraphicsScene.h"
+#include "UBGraphicsTextItem.h"
 #include "UBResizableGraphicsItem.h"
 #include "UBSceneContentChange.h"
 
@@ -166,4 +167,78 @@ void UBGraphicsItemEditUndoCommand::redo()
             relock(mItems[index], mAfter[index].locked);
         }
     }
+}
+
+UBGraphicsBackgroundUndoCommand::UBGraphicsBackgroundUndoCommand(std::shared_ptr<UBGraphicsScene> scene,
+                                                                 QGraphicsItem* item,
+                                                                 QGraphicsItem* previousBackground,
+                                                                 bool setToBackground,
+                                                                 int itemLayerType,
+                                                                 itemLayerType::Enum zLayerType,
+                                                                 qreal zValue)
+    : mScene(std::move(scene))
+    , mItem(item)
+    , mPreviousBackground(previousBackground)
+    , mSetToBackground(setToBackground)
+    , mItemLayerType(itemLayerType)
+    , mZLayerType(zLayerType)
+    , mZValue(zValue)
+{
+}
+
+void UBGraphicsBackgroundUndoCommand::undo()
+{
+    if (!mScene || !mItem)
+    {
+        return;
+    }
+    UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Undo));
+    if (mSetToBackground)
+    {
+        if (mScene->isBackgroundObject(mItem))
+        {
+            mScene->unsetBackgroundObject();
+        }
+        mScene->assignObjectLayer(mItem, mItemLayerType, mZLayerType, mZValue);
+        if (mPreviousBackground)
+        {
+            mScene->setAsBackgroundObject(mPreviousBackground);
+        }
+    }
+    else
+    {
+        mItem->setSelected(false);
+        mScene->setAsBackgroundObject(mItem, false);
+    }
+    mScene->updateSelectionFrame();
+    mScene->setModified(true);
+}
+
+void UBGraphicsBackgroundUndoCommand::redo()
+{
+    if (mFirstRedo)
+    {
+        mFirstRedo = false;
+        return;
+    }
+    if (!mScene || !mItem)
+    {
+        return;
+    }
+    UBSceneContentChange change(mScene.get(), UBNativeChange::system(UBNativeChange::Cause::Redo));
+    if (mSetToBackground)
+    {
+        mItem->setSelected(false);
+        mScene->setAsBackgroundObject(mItem, false);
+    }
+    else
+    {
+        if (mScene->isBackgroundObject(mItem))
+        {
+            mScene->unsetBackgroundObject();
+        }
+        mScene->assignObjectLayer(mItem, mItemLayerType, mZLayerType, mZValue);
+    }
+    mScene->updateSelectionFrame();
+    mScene->setModified(true);
 }

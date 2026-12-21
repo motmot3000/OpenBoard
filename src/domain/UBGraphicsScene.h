@@ -175,6 +175,13 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         UBGraphicsSvgItem* addSvg(const QUrl& pSvgFileUrl, const QPointF& pPos = QPointF(0, 0), const QByteArray pData = QByteArray());
         // Takes ownership of a fully prepared item and records one native undo step.
         void addContentItem(QGraphicsItem* item);
+        // Takes ownership of a prepared background item, replacing any existing background in one undo step.
+        void addBackgroundContentItem(QGraphicsItem* item, bool adaptTransformation = false);
+        // Places an item back into a content layer, generating a fresh z value when omitted.
+        qreal assignObjectLayer(QGraphicsItem* item,
+                                int layerType = UBItemLayerType::Object,
+                                itemLayerType::Enum zLayerType = itemLayerType::ObjectItem,
+                                std::optional<qreal> zValue = std::nullopt);
         UBGraphicsTextItem* addText(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0));
 
         UBGraphicsTextItem*  addTextWithFont(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0)

@@ -153,6 +153,35 @@
         assert(vector.operations.includes("remove"), "An inserted resource must announce its removal.");
         const image = (await success(add({url: files.image}))).object;
         assert(image.type === "image", "A raster resource has the wrong type.");
+        // Adding background resources replaces any prior background with clean undo/redo and persistence.
+        const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
+        const bgImg = (await success(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0}, background: true}))).object;
+        assert(bgImg.role === "background" && bgImg.protection.background
+            && JSON.stringify(bgImg.operations) === JSON.stringify(["background"]),
+            "addObject({background: true}) did not set image as page background.");
+        const bgSvg = (await success(api.addObject({...target, source: {resourceId: map.resourceId}, geometry, background: true}))).object;
+        assert(bgSvg.role === "background" && !(await api.getObject({...target, objectId: bgImg.objectId})).ok,
+            "Second background resource did not replace the previous background.");
+        await historyAction("undo");
+        assert((await get(bgImg.objectId)).role === "background" && !(await api.getObject({...target, objectId: bgSvg.objectId})).ok,
+            "Undoing second background did not restore the first background.");
+        await historyAction("undo");
+        assert(!(await api.getObject({...target, objectId: bgImg.objectId})).ok,
+            "Undoing first background did not clear the page background.");
+        await historyAction("redo");
+        assert((await get(bgImg.objectId)).role === "background", "Redoing first background failed.");
+        await historyAction("redo");
+        assert((await get(bgSvg.objectId)).role === "background" && !(await api.getObject({...target, objectId: bgImg.objectId})).ok,
+            "Redoing second background failed.");
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await success(api.goToPage(target));
+        assert((await get(bgSvg.objectId)).role === "background", "Background object did not survive page reload.");
+        await success(api.updateObject({...target, objectId: bgSvg.objectId, changes: {background: false}}));
+        assert((await get(bgSvg.objectId)).role === "content", "Unsetting loaded background SVG failed.");
+        await success(api.removeObject({...target, objectId: bgSvg.objectId}));
+        await error(api.addObject({...target, source: {url: files.audio}, geometry, background: true}), "UNSUPPORTED");
+        await error(api.addObject({...target, source: {url: files.widget}, geometry, background: true}), "UNSUPPORTED");
+        await error(api.addObject({...target, source: {resourceId: nativeTool.resourceId}, geometry, background: true}), "UNSUPPORTED");
         await success(add({url: files.remote}));
         await error(add({url: files.broken}), "UNSUPPORTED");
         const before = (await objects()).length;

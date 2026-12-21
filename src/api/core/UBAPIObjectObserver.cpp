@@ -142,9 +142,10 @@ namespace
         return properties;
     }
 
-    // Commands accepted for an unprotected object: what updateObject can change, restack or lock, then
-    // removeObject, which needs the native item delegate, and duplicateObject.
-    QStringList operations(const QStringList& editable, bool removable, bool restackable, bool lockable)
+    // Commands accepted for an unprotected object: what updateObject can change, restack, lock or set
+    // as page background, then removeObject, which needs the native item delegate, and duplicateObject.
+    QStringList operations(const QStringList& editable, bool removable, bool restackable, bool lockable,
+                           bool backgroundable)
     {
         QStringList result;
         if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
@@ -166,6 +167,10 @@ namespace
         if (lockable)
         {
             result << "lock";
+        }
+        if (backgroundable)
+        {
+            result << "background";
         }
         if (removable)
         {
@@ -192,6 +197,23 @@ namespace
     bool lockable(const QString& type)
     {
         return removable(type) && type != "stroke";
+    }
+
+    // Only image, SVG and shape items set ItemCanBeSetAsBackground and persist as page backgrounds.
+    bool backgroundable(const QString& type)
+    {
+        return type == "image" || type == "svg" || type == "shape";
+    }
+
+    bool isBackgroundable(const QGraphicsItem& item)
+    {
+        return !item.parentItem() && item.data(UBGraphicsItemData::ItemCanBeSetAsBackground).toBool();
+    }
+
+    bool isUnbackgroundable(const QGraphicsItem& item, const UBGraphicsScene& scene)
+    {
+        return scene.isBackgroundObject(&item) && !locked(item)
+            && item.data(UBGraphicsItemData::ItemCanBeSetAsBackground).toBool();
     }
 
     // Native instruments sit on the page without being part of its content.
@@ -375,7 +397,8 @@ QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
     QJsonObject result;
     for (const QString& type : objectTypes())
     {
-        QStringList accepted = operations(editableProperties(type), removable(type), restackable(type), lockable(type));
+        QStringList accepted = operations(editableProperties(type), removable(type), restackable(type),
+                                          lockable(type), backgroundable(type));
         if (canUnlock && lockable(type))
         {
             accepted << "unlock";
@@ -518,12 +541,20 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         QStringList accepted;
         if (!isProtected)
         {
-            accepted = operations(editable, hasDelegate, isRestackable(*graphics), hasDelegate);
+            accepted = operations(editable, hasDelegate, isRestackable(*graphics), hasDelegate,
+                                  isBackgroundable(*graphics));
         }
-        else if (canUnlock && isUnlockable(*graphics, scene))
+        else
         {
-            // A locked object only accepts to be unlocked, by the hosts allowed to do so.
-            accepted << "unlock";
+            if (canUnlock && isUnlockable(*graphics, scene))
+            {
+                // A locked object only accepts to be unlocked, by the hosts allowed to do so.
+                accepted << "unlock";
+            }
+            if (isUnbackgroundable(*graphics, scene))
+            {
+                accepted << "background";
+            }
         }
         object.insert("operations", QJsonArray::fromStringList(accepted));
         result.objects.insert(id, object);
@@ -573,7 +604,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         });
         const QStringList editable = editableProperties("stroke");
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false, false)));
+        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false, false, false)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

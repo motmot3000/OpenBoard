@@ -123,10 +123,14 @@ void UBGraphicsItemUndoCommand::undo()
         QGraphicsItem* item = itRemoved.next();
         if (item)
         {
-            if (itemLayerType::BackgroundItem == item->data(UBGraphicsItemData::itemLayerType))
+            if (itemLayerType::BackgroundItem == item->data(UBGraphicsItemData::itemLayerType).toInt())
+            {
                 mScene->setAsBackgroundObject(item);
+            }
             else
+            {
                 mScene->addItem(item);
+            }
 
             if (UBGraphicsPolygonItem::Type == item->type())
             {
@@ -244,10 +248,15 @@ void UBGraphicsItemUndoCommand::redo()
             {
                 UBApplication::boardController->freezeW3CWidget(item, false);
 
-                if (UBItemLayerType::FixedBackground == item->data(UBGraphicsItemData::ItemLayerType))
+                if (itemLayerType::BackgroundItem == item->data(UBGraphicsItemData::itemLayerType).toInt()
+                    || UBItemLayerType::FixedBackground == item->data(UBGraphicsItemData::ItemLayerType).toInt())
+                {
                     mScene->setAsBackgroundObject(item);
+                }
                 else
+                {
                     mScene->addItem(item);
+                }
 
                 UBGraphicsPolygonItem *polygonItem = qgraphicsitem_cast<UBGraphicsPolygonItem*>(item);
                 if (polygonItem && polygonItem->strokesGroup())

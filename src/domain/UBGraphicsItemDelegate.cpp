@@ -311,8 +311,12 @@ QVariant UBGraphicsItemDelegate::itemChange(QGraphicsItem::GraphicsItemChange ch
         }
         case QGraphicsItem::ItemVisibleHasChanged :
         {
-            bool shownOnDisplay = mDelegated->data(UBGraphicsItemData::ItemLayerType).toInt() != UBItemLayerType::Control;
-            showHide(shownOnDisplay);
+            const int layerType = mDelegated->data(UBGraphicsItemData::ItemLayerType).toInt();
+            if (layerType != UBItemLayerType::FixedBackground)
+            {
+                bool shownOnDisplay = layerType != UBItemLayerType::Control;
+                showHide(shownOnDisplay);
+            }
             break;
         }
         case QGraphicsItem::ItemPositionHasChanged :

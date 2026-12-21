@@ -21,10 +21,12 @@
 
 #pragma once
 
+#include "core/UB.h"
 #include "UBGraphicsShapeItem.h"
 #include "UBUndoCommand.h"
 
 #include <QFont>
+#include <memory>
 
 class UBGraphicsScene;
 
@@ -63,5 +65,31 @@ private:
     QList<State> mBefore;
     QList<State> mAfter;
     bool mTextEdited = false;
+    bool mFirstRedo = true;
+};
+
+// Promotes an existing item to the page background (replacing any prior background)
+// or returns a background item to the content layer.
+class UBGraphicsBackgroundUndoCommand final : public UBUndoCommand
+{
+public:
+    UBGraphicsBackgroundUndoCommand(std::shared_ptr<UBGraphicsScene> scene,
+                                    QGraphicsItem* item,
+                                    QGraphicsItem* previousBackground,
+                                    bool setToBackground,
+                                    int itemLayerType,
+                                    itemLayerType::Enum zLayerType,
+                                    qreal zValue);
+    void undo() override;
+    void redo() override;
+
+private:
+    std::shared_ptr<UBGraphicsScene> mScene;
+    QGraphicsItem* mItem = nullptr;
+    QGraphicsItem* mPreviousBackground = nullptr;
+    bool mSetToBackground = false;
+    int mItemLayerType = UBItemLayerType::Object;
+    itemLayerType::Enum mZLayerType = itemLayerType::ObjectItem;
+    qreal mZValue = 0;
     bool mFirstRedo = true;
 };
