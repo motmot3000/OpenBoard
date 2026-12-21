@@ -136,6 +136,32 @@ namespace
         return false;
     }
 
+    void setHideWhenSelectedRecurs(QGraphicsItem* item, bool hide)
+    {
+        item->setData(UBGraphicsItemData::ItemIsHiddenOnDisplay, hide);
+        for (auto* child : item->childItems())
+        {
+            setHideWhenSelectedRecurs(child, hide);
+        }
+    }
+
+    bool matchesDisplayVisibility(const QGraphicsItem* item, int targetLayer)
+    {
+        if (item->data(UBGraphicsItemData::ItemLayerType).toInt() != targetLayer
+            || item->data(UBGraphicsItemData::ItemIsHiddenOnDisplay).toBool())
+        {
+            return false;
+        }
+        for (const auto* child : item->childItems())
+        {
+            if (!matchesDisplayVisibility(child, targetLayer))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     using UndoPusher = std::function<void(QUndoCommand*)>;
 
     struct PreparedItemUpdate
@@ -405,6 +431,10 @@ namespace
             geometryProperties.insert(key, number());
         }
         QJsonObject properties{{"geometry", UBAPIRequestDispatcher::objectSchema(geometryProperties)}};
+        if (UBGraphicsItem::Delegate(item))
+        {
+            properties.insert("hiddenOnDisplay", boolean());
+        }
         if (shape)
         {
             QJsonObject style{{"outline", colorSchema()}, {"thickness", number()}};
@@ -441,7 +471,8 @@ namespace
             }
         }
         if (changes.isEmpty() || !UBAPIRequestDispatcher::validate(changes, UBAPIRequestDispatcher::objectSchema(properties))
-            || (!changes.contains("text") && changes.value("geometry").toObject().isEmpty()
+            || (!changes.contains("text") && !changes.contains("hiddenOnDisplay")
+                && changes.value("geometry").toObject().isEmpty()
                 && changes.value("style").toObject().isEmpty()))
         {
             errorCode = "INVALID_ARGUMENT";
@@ -551,6 +582,14 @@ namespace
 
         prepared.apply = [item, shape, text, changes, style, validated, sceneTransform, applyTransform](const UndoPusher& pushUndo)
         {
+            const bool hasHiddenOnDisplay = changes.contains("hiddenOnDisplay");
+            const bool hideOnDisplay = hasHiddenOnDisplay && changes.value("hiddenOnDisplay").toBool();
+            const int targetLayer = hideOnDisplay ? UBItemLayerType::Control : UBItemLayerType::Object;
+            if (hasHiddenOnDisplay && !changes.contains("geometry") && !changes.contains("style")
+                && !changes.contains("text") && matchesDisplayVisibility(item, targetLayer))
+            {
+                return;
+            }
             UBGraphicsItemEditUndoCommand::State before(item);
             UBGraphicsItemEditUndoCommand::State after(item);
             if (shape)
@@ -609,6 +648,14 @@ namespace
                 }
                 cursor.endEditBlock();
                 textEdited = text->document()->availableUndoSteps() > previousSteps;
+            }
+            if (hasHiddenOnDisplay)
+            {
+                setHideWhenSelectedRecurs(item, false);
+                if (auto* delegate = UBGraphicsItem::Delegate(item))
+                {
+                    delegate->showHide(!hideOnDisplay);
+                }
             }
             after.apply(item);
             pushUndo(new UBGraphicsItemEditUndoCommand(item, before, textEdited));

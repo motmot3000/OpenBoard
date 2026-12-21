@@ -150,9 +150,16 @@
             && JSON.stringify(tool.operations) === JSON.stringify(capabilities.objectDescriptors[tool.type].operations),
             "A native instrument must announce exactly the operations the API accepts.");
         await error(api.removeObject({...target, objectId: tool.objectId}), "UNSUPPORTED");
+        await error(api.updateObject({...target, objectId: tool.objectId, changes: {hiddenOnDisplay: true}}), "UNSUPPORTED");
         assert(vector.operations.includes("remove"), "An inserted resource must announce its removal.");
         const image = (await success(add({url: files.image}))).object;
         assert(image.type === "image", "A raster resource has the wrong type.");
+        await success(api.updateObject({...target, objectId: image.objectId, changes: {hiddenOnDisplay: true}}));
+        assert((await get(image.objectId)).hiddenOnDisplay === true, "Image hiddenOnDisplay did not take effect.");
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await success(api.goToPage(target));
+        assert((await get(image.objectId)).hiddenOnDisplay === true, "Image hiddenOnDisplay did not survive page reload.");
+        await success(api.updateObject({...target, objectId: image.objectId, changes: {hiddenOnDisplay: false}}));
         // Adding background resources replaces any prior background with clean undo/redo and persistence.
         const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const bgImg = (await success(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0}, background: true}))).object;

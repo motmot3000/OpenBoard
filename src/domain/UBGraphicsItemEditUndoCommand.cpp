@@ -51,6 +51,30 @@ namespace
             item->update();
         }
     }
+
+    void setHideWhenSelectedRecurs(QGraphicsItem* item, bool hide)
+    {
+        item->setData(UBGraphicsItemData::ItemIsHiddenOnDisplay, hide);
+        for (auto* child : item->childItems())
+        {
+            setHideWhenSelectedRecurs(child, hide);
+        }
+    }
+
+    // Restores the extended-display visibility layer recursively without touching background items.
+    void rehideOnDisplay(QGraphicsItem* item, int layerType, bool hideWhenSelected)
+    {
+        setHideWhenSelectedRecurs(item, hideWhenSelected);
+        if (auto* delegate = UBGraphicsItem::Delegate(item))
+        {
+            delegate->showHide(layerType != UBItemLayerType::Control);
+        }
+        else
+        {
+            item->setData(UBGraphicsItemData::ItemLayerType, layerType);
+            item->update();
+        }
+    }
 }
 
 UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
@@ -77,6 +101,9 @@ UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
     const QVariant ownZ = item->data(UBGraphicsItemData::ItemOwnZValue);
     stackValue = ownZ.isValid() ? ownZ.toReal() : item->zValue();
     locked = item->data(UBGraphicsItemData::ItemLocked).toBool();
+    const QVariant layerData = item->data(UBGraphicsItemData::ItemLayerType);
+    layerType = layerData.isValid() ? layerData.toInt() : UBItemLayerType::Object;
+    hideWhenSelected = item->data(UBGraphicsItemData::ItemIsHiddenOnDisplay).toBool();
 }
 
 void UBGraphicsItemEditUndoCommand::State::apply(QGraphicsItem* item) const
@@ -141,6 +168,11 @@ void UBGraphicsItemEditUndoCommand::undo()
         {
             relock(mItems[index], mBefore[index].locked);
         }
+        if (mBefore[index].layerType != mAfter[index].layerType
+            || mBefore[index].hideWhenSelected != mAfter[index].hideWhenSelected)
+        {
+            rehideOnDisplay(mItems[index], mBefore[index].layerType, mBefore[index].hideWhenSelected);
+        }
     }
 }
 
@@ -165,6 +197,11 @@ void UBGraphicsItemEditUndoCommand::redo()
         if (mBefore[index].locked != mAfter[index].locked)
         {
             relock(mItems[index], mAfter[index].locked);
+        }
+        if (mBefore[index].layerType != mAfter[index].layerType
+            || mBefore[index].hideWhenSelected != mAfter[index].hideWhenSelected)
+        {
+            rehideOnDisplay(mItems[index], mAfter[index].layerType, mAfter[index].hideWhenSelected);
         }
     }
 }

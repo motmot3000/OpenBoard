@@ -658,11 +658,39 @@ void UBGraphicsItemDelegate::setLockedRecurs(const QVariant &pLock, QGraphicsIte
     }
 }
 
+namespace
+{
+    bool itemTreeDiffersFromLayer(const QGraphicsItem* item, const QVariant& layer)
+    {
+        if (item->data(UBGraphicsItemData::ItemLayerType) != layer)
+        {
+            return true;
+        }
+        for (const QGraphicsItem* child : item->childItems())
+        {
+            if (itemTreeDiffersFromLayer(child, layer))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 void UBGraphicsItemDelegate::showHide(bool show)
 {
     QVariant showFlag = QVariant(show ? UBItemLayerType::Object : UBItemLayerType::Control);
+    const bool changed = itemTreeDiffersFromLayer(mDelegated, showFlag);
     showHideRecurs(showFlag, mDelegated);
     mDelegated->update();
+    if (changed)
+    {
+        if (auto scene = castUBGraphicsScene())
+        {
+            scene->setModified(true);
+            scene->notifyContentChange();
+        }
+    }
 
     emit showOnDisplayChanged(show);
 }
@@ -674,24 +702,30 @@ void UBGraphicsItemDelegate::showOnDisplay(bool show)
         showHide(show);
     }
 
-    mHideOnDisplayWhenSelectedAction->setEnabled(show);
+    if (mHideOnDisplayWhenSelectedAction)
+    {
+        mHideOnDisplayWhenSelectedAction->setEnabled(show);
+    }
 }
 
 void UBGraphicsItemDelegate::hideOnDisplayWhenSelected(bool hide)
 {
     setItemIsHiddenOnDisplayRecurs(hide, delegated());
 
-    if (mShowOnDisplayAction->isChecked()) //no effects if showOnDisplayAction is unchecked
+    if (mShowOnDisplayAction && mShowOnDisplayAction->isChecked()) //no effects if showOnDisplayAction is unchecked
     {
         showHide(!hide);
     }
 
-    mShowOnDisplayAction->setEnabled(!hide);
+    if (mShowOnDisplayAction)
+    {
+        mShowOnDisplayAction->setEnabled(!hide);
+    }
 }
 
 void UBGraphicsItemDelegate::setItemIsHiddenOnDisplayRecurs(const QVariant &pHide, QGraphicsItem *pItem)
 {
-    mDelegated->setData(UBGraphicsItemData::ItemIsHiddenOnDisplay, pHide);
+    pItem->setData(UBGraphicsItemData::ItemIsHiddenOnDisplay, pHide);
 
     for (auto&& childItem : pItem->childItems())
     {

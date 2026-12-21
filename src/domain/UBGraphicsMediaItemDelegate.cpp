@@ -317,9 +317,5 @@ void UBGraphicsMediaItemDelegate::totalTimeChanged(qint64 newTotalTime)
 
 void UBGraphicsMediaItemDelegate::showHide(bool show)
 {
-    QVariant showFlag = QVariant(show ? UBItemLayerType::Object : UBItemLayerType::Control);
-    showHideRecurs(showFlag, mDelegated);
-    mDelegated->update();
-
-    emit showOnDisplayChanged(show);
+    UBGraphicsItemDelegate::showHide(show);
 }

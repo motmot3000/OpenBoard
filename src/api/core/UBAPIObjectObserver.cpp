@@ -93,12 +93,19 @@ namespace
         return false;
     }
 
+    // Native instruments other than the curtain have no item delegate.
+    bool removable(const QString& type)
+    {
+        static const QStringList instruments{"ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+        return !instruments.contains(type);
+    }
+
     // Keys of a captured descriptor; getCapabilities declares the same lists.
     QStringList readableProperties(const QString& type)
     {
-        QStringList properties{"objectId", "type", "role", "bounds", "geometry", "selected", "visible", "opacity",
-                               "protection", "zOrder", "parentId", "childIds", "resourceId", "resourceOrigin",
-                               "editableProperties", "operations"};
+        QStringList properties{"objectId", "type", "role", "bounds", "geometry", "selected", "visible",
+                               "hiddenOnDisplay", "opacity", "protection", "zOrder", "parentId", "childIds",
+                               "resourceId", "resourceOrigin", "editableProperties", "operations"};
         if (type == "text")
         {
             properties << "text" << "contentWidth" << "style";
@@ -131,13 +138,18 @@ namespace
             const bool box = shape == "rect" || shape == "ellipse";
             const QStringList coordinates = box ? frame + QStringList{"style.fill"}
                                                 : QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
-            return coordinates + QStringList{"geometry.sceneTransform", "style.outline", "style.thickness"};
+            return coordinates + QStringList{"geometry.sceneTransform", "style.outline", "style.thickness",
+                                             "hiddenOnDisplay"};
         }
         QStringList properties = frame + QStringList{"geometry.sceneTransform"};
         if (type == "text")
         {
             properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color"
                        << "style.align";
+        }
+        if (removable(type))
+        {
+            properties << "hiddenOnDisplay";
         }
         return properties;
     }
@@ -178,13 +190,6 @@ namespace
         }
         result << "duplicate";
         return result;
-    }
-
-    // Native instruments other than the curtain have no item delegate.
-    bool removable(const QString& type)
-    {
-        static const QStringList instruments{"ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
-        return !instruments.contains(type);
     }
 
     // Strokes only accept a frame and a color, and a PDF page always lies in the background layer.
@@ -332,7 +337,9 @@ namespace
     {
         return {{"objectId", id.toString(QUuid::WithoutBraces)}, {"type", type}, {"role", role(type, item, scene)},
                 {"bounds", rectangle(item.sceneBoundingRect())}, {"selected", selected(item)},
-                {"visible", item.isVisible()}, {"opacity", item.effectiveOpacity()},
+                {"visible", item.isVisible()},
+                {"hiddenOnDisplay", item.data(UBGraphicsItemData::ItemLayerType).toInt() == UBItemLayerType::Control},
+                {"opacity", item.effectiveOpacity()},
                 {"protection", QJsonObject{{"locked", locked(item)}, {"background", scene.isBackgroundObject(&item)}}},
                 {"resourceId", QJsonValue::Null}, {"resourceOrigin", QJsonValue::Null},
                 {"editableProperties", QJsonArray{}}};

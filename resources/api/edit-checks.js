@@ -359,5 +359,53 @@
         await history("redo");
         assert((await read(bgTwo.objectId)).role === "content", "Redoing background unset did not restore content state.");
         await success(api.removeObject(Object.assign({objectId: bgTwo.objectId}, target)));
+
+        // Extended-display visibility (hiddenOnDisplay): single, combined with geometry, group propagation, undo/redo.
+        const visShape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: -180, y: 120, width: 90, height: 50}})))).object;
+        assert(visShape.hiddenOnDisplay === false && visShape.editableProperties.includes("hiddenOnDisplay")
+            && (await read(group.objectId)).editableProperties.includes("hiddenOnDisplay")
+            && !(await read(strokes[0])).editableProperties.includes("hiddenOnDisplay"),
+            "hiddenOnDisplay descriptor or editability mismatch.");
+        const historyBeforeVis = (await success(api.getState())).history.index;
+        const hiddenShape = await edit(visShape.objectId, {hiddenOnDisplay: true});
+        assert(hiddenShape.hiddenOnDisplay === true, "Setting hiddenOnDisplay: true on shape failed.");
+        assert((await success(api.getState())).history.index === historyBeforeVis + 1, "Setting hiddenOnDisplay must push one undo entry.");
+        // Selecting/deselecting must keep hiddenOnDisplay true, and repeating it is a no-op.
+        await success(api.setSelection(Object.assign({objectIds: [visShape.objectId]}, target)));
+        await success(api.setSelection(Object.assign({objectIds: []}, target)));
+        assert((await read(visShape.objectId)).hiddenOnDisplay === true, "Selecting/deselecting cleared hiddenOnDisplay.");
+        await edit(visShape.objectId, {hiddenOnDisplay: true});
+        assert((await success(api.getState())).history.index === historyBeforeVis + 1, "No-op hiddenOnDisplay pushed an undo entry.");
+        await history("undo");
+        assert((await read(visShape.objectId)).hiddenOnDisplay === false, "Undo did not restore hiddenOnDisplay.");
+        await history("redo");
+        assert((await read(visShape.objectId)).hiddenOnDisplay === true, "Redo did not reapply hiddenOnDisplay.");
+        await edit(visShape.objectId, {hiddenOnDisplay: false});
+        assert((await read(visShape.objectId)).hiddenOnDisplay === false, "Setting hiddenOnDisplay: false did not show shape on display.");
+        // Combining hiddenOnDisplay with geometry on a shape undoes both together.
+        const movedHidden = await edit(visShape.objectId, {geometry: {x: -120}, hiddenOnDisplay: true});
+        assert(movedHidden.hiddenOnDisplay === true && Math.abs(movedHidden.geometry.x - (-120)) < 0.01, "Combined geometry + hiddenOnDisplay edit failed.");
+        await history("undo");
+        const undoneVis = await read(visShape.objectId);
+        assert(undoneVis.hiddenOnDisplay === false && Math.abs(undoneVis.geometry.x - (-180)) < 0.01, "Undo of combined geometry + hiddenOnDisplay failed.");
+        // Hiding a group also hides its members (text and shape) and undoes cleanly.
+        const hiddenGroup = await edit(group.objectId, {hiddenOnDisplay: true});
+        assert(hiddenGroup.hiddenOnDisplay === true && (await read(shape.objectId)).hiddenOnDisplay === true
+            && (await read(text.objectId)).hiddenOnDisplay === true,
+            "Hiding a group did not propagate hiddenOnDisplay to its members.");
+        await history("undo");
+        assert((await read(group.objectId)).hiddenOnDisplay === false && (await read(shape.objectId)).hiddenOnDisplay === false
+            && (await read(text.objectId)).hiddenOnDisplay === false,
+            "Undoing group hiddenOnDisplay did not restore group and members.");
+        // Reject invalid type, stroke, and locked item.
+        const badVis = await api.updateObject(Object.assign({objectId: visShape.objectId, changes: {hiddenOnDisplay: "yes"}}, target));
+        assert(!badVis.ok && badVis.error.code === "INVALID_ARGUMENT", "Non-boolean hiddenOnDisplay was accepted.");
+        const strokeVis = await api.updateObject(Object.assign({objectId: strokes[0], changes: {hiddenOnDisplay: true}}, target));
+        assert(!strokeVis.ok && strokeVis.error.code === "INVALID_ARGUMENT", "Stroke accepted hiddenOnDisplay.");
+        await edit(visShape.objectId, {locked: true});
+        const lockedVis = await api.updateObject(Object.assign({objectId: visShape.objectId, changes: {hiddenOnDisplay: true}}, target));
+        assert(!lockedVis.ok && lockedVis.error.code === "PROTECTED_CONTENT", "Locked object accepted hiddenOnDisplay.");
+        await edit(visShape.objectId, {locked: false});
+        await success(api.removeObject(Object.assign({objectId: visShape.objectId}, target)));
     };
 }());

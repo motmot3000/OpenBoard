@@ -53,6 +53,8 @@ public:
         UBGraphicsShapeItem::Definition shape;
         qreal stackValue;
         bool locked;
+        int layerType;
+        bool hideWhenSelected;
     };
 
     UBGraphicsItemEditUndoCommand(QGraphicsItem* item, const State& before, bool textEdited);
