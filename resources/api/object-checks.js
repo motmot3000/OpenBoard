@@ -179,9 +179,40 @@
             described.add(object.type);
         });
         assert(["text", "shape", "stroke", "group"].every(function (type) { return described.has(type); }), "The descriptor check did not cover every edited object type.");
+
+        const ids = function (list) { return list.map(function (object) { return object.objectId; }); };
+        const stacked = await objects();
+        stacked.forEach(function (object, index) {
+            assert(object.zOrder === index && object.role === "content", "Objects must be listed from the bottom of the stacking order with their role: " + JSON.stringify(object));
+            const members = stacked.filter(function (candidate) { return candidate.parentId === object.objectId; });
+            assert(JSON.stringify(object.childIds) === JSON.stringify(ids(members)), "A group must list its members from bottom to top.");
+            assert(object.parentId === null || ids(stacked.slice(0, index)).includes(object.parentId), "A member must be stacked above its group.");
+        });
+        assert(stacked.some(function (object) { return object.type === "group" && object.childIds.length > 1; }), "The stacking check did not cover a native group.");
+        const topShapes = function (list) { return list.filter(function (object) { return object.type === "shape" && object.parentId === null; }); };
+        const restack = async function (action) {
+            const before = await objects();
+            const shapes = topShapes(before);
+            assert(shapes.length > 2, "The restacking check needs several shapes.");
+            const moved = action === "front" ? shapes[0] : shapes[shapes.length - 1];
+            start = events.length;
+            assert(await new Promise(function (resolve) { fixture.runObjectInteraction([moved.objectId], action, resolve); }), "Cannot run " + action);
+            const after = await objects();
+            const order = ids(topShapes(after));
+            assert(order.indexOf(moved.objectId) === (action === "front" ? order.length - 1 : 0), "The native " + action + " action did not restack the shape.");
+            const others = function (list) { return ids(list).filter(function (id) { return id !== moved.objectId; }); };
+            assert(JSON.stringify(others(after)) === JSON.stringify(others(before)), "Restacking one object reordered the others.");
+            const changes = contentEvents("objectChanged", start);
+            assert(changes.length === 1 && changes[0].origin === "user" && changes[0].data.object.objectId === moved.objectId, "Restacking must report the moved object only: " + JSON.stringify(changes));
+        };
+        await restack("front");
+        await restack("back");
+
+        const savedOrder = ids(await objects());
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         await success(api.goToPage(target));
+        assert(JSON.stringify(ids(await objects())) === JSON.stringify(savedOrder), "Page navigation changed the stacking order.");
         const reopened = (await objects()).filter(function (object) { return object.type === "shape"; });
         assert(reopened.length === savedShapes.length && reopened.every(function (object) {
             const saved = savedShapes.find(function (candidate) { return candidate.objectId === object.objectId; });

@@ -179,6 +179,15 @@ bool UBAPITestBridge::runObjectInteraction(const QStringList& objectIds, const Q
         for (auto* item : items) if (auto* delegate = UBGraphicsItem::Delegate(item)) delegate->remove();
         return true;
     }
+    if (action == "front" || action == "back")
+    {
+        const auto destination = action == "front" ? UBZLayerController::top : UBZLayerController::bottom;
+        for (auto* item : items)
+        {
+            scene->changeZLevelTo(item, destination, true);
+        }
+        return true;
+    }
     if (action == "clear") { scene->clearContent(UBGraphicsScene::clearItemsAndAnnotations); return true; }
     return false;
 }

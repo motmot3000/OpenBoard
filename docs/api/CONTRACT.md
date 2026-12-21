@@ -124,7 +124,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes |
+| `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes, bottom to top |
 | `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
@@ -148,6 +148,9 @@ changes accepted for that object now.
 | Key | Content |
 |---|---|
 | `objectId`, `type` | Identity and one of `objectTypes` |
+| `role` | `content`, `background` (the page background object) or `tool` (native instrument: ruler, compass, protractor, triangle, axes, curtain, mask, magnifier) |
+| `zOrder` | Stacking rank in this snapshot, `0` at the bottom |
+| `parentId`, `childIds` | API object that contains this one, or `null`; API objects it contains, bottom to top |
 | `bounds` | Scene bounding box |
 | `geometry` | Objects: `localFrame`, `sceneTransform` (9 numbers, row by row) and the scene `x`, `y`, `width`, `height`; shapes replace the latter with their `coordinateSpace: "local"` box or `x1`, `y1`, `x2`, `y2`; strokes: scene box with `coordinateSpace: "scene"` and `extent` |
 | `selected`, `visible`, `opacity` | Native state; `opacity` is the effective opacity |
@@ -158,6 +161,12 @@ changes accepted for that object now.
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
 | `media` | Audio and video: `{ state, position, duration }` |
+
+`getObjects` lists objects from the bottom of the native stacking order to the
+top; a group comes before its members. A rank shifts without any event when an
+object is added or removed below it. When objects are restacked among their
+siblings, `objectChanged` reports those whose position changed; read
+`getObjects` again for the new ranks.
 
 ### Widget services
 

@@ -47,6 +47,8 @@ public:
     {
         QMap<QString, QJsonObject> objects;
         QString error;
+        // Object identities from the bottom of the native stacking order to the top.
+        QStringList order;
     };
 
     explicit UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, QObject* parent = nullptr);

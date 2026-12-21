@@ -24,14 +24,17 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QHash>
 #include <QJsonArray>
 #include <QPointer>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 #include "core/UB.h"
 #include "domain/UBGraphicsMediaItem.h"
@@ -93,8 +96,9 @@ namespace
     // Keys of a captured descriptor; getCapabilities declares the same lists.
     QStringList readableProperties(const QString& type)
     {
-        QStringList properties{"objectId", "type", "bounds", "geometry", "selected", "visible", "opacity",
-                               "protection", "resourceId", "resourceOrigin", "editableProperties"};
+        QStringList properties{"objectId", "type", "role", "bounds", "geometry", "selected", "visible", "opacity",
+                               "protection", "zOrder", "parentId", "childIds", "resourceId", "resourceOrigin",
+                               "editableProperties"};
         if (type == "text")
         {
             properties << "text" << "contentWidth" << "style";
@@ -137,10 +141,121 @@ namespace
         return properties;
     }
 
+    // Native instruments sit on the page without being part of its content.
+    QString role(const QString& type, const QGraphicsItem& item, const UBGraphicsScene& scene)
+    {
+        if (scene.isBackgroundObject(&item))
+        {
+            return "background";
+        }
+        static const QStringList tools{"curtain", "ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+        return tools.contains(type) ? "tool" : "content";
+    }
+
+    using StackKey = std::vector<std::pair<qreal, int>>;
+
+    // Painting position of an item, compared level by level from its top-level ancestor down.
+    // The own z value ignores the temporary top layer of a selected object.
+    StackKey stackKey(const QGraphicsItem& item, const QHash<const QGraphicsItem*, int>& paintIndex)
+    {
+        StackKey key;
+        for (auto* current = &item; current; current = current->parentItem())
+        {
+            const QVariant ownZ = current->data(UBGraphicsItemData::ItemOwnZValue);
+            key.emplace_back(ownZ.isValid() ? ownZ.toReal() : current->zValue(), paintIndex.value(current));
+        }
+        std::reverse(key.begin(), key.end());
+        return key;
+    }
+
+    // Objects whose position among the others changed. A rank shifted by an insertion or a removal
+    // is not a change: an object stays in place when every longest run of objects kept in their
+    // previous order goes through it.
+    QSet<QString> restacked(const QStringList& before, const QStringList& after)
+    {
+        QHash<QString, int> previousRank;
+        for (int index = 0; index < before.size(); ++index)
+        {
+            previousRank.insert(before.at(index), index);
+        }
+        std::vector<QString> ids;
+        std::vector<int> ranks;
+        for (const QString& id : after)
+        {
+            const auto rank = previousRank.constFind(id);
+            if (rank != previousRank.cend())
+            {
+                ids.push_back(id);
+                ranks.push_back(*rank);
+            }
+        }
+        if (std::is_sorted(ranks.cbegin(), ranks.cend()))
+        {
+            return {};
+        }
+        // Length of the longest increasing run ending at each position (patience sorting).
+        const auto runLengths = [](const std::vector<int>& values)
+        {
+            std::vector<int> tails;
+            std::vector<int> lengths;
+            for (const int value : values)
+            {
+                const auto tail = std::lower_bound(tails.begin(), tails.end(), value);
+                lengths.push_back(static_cast<int>(tail - tails.begin()) + 1);
+                if (tail == tails.end())
+                {
+                    tails.push_back(value);
+                }
+                else
+                {
+                    *tail = value;
+                }
+            }
+            return lengths;
+        };
+        const std::vector<int> ending = runLengths(ranks);
+        std::vector<int> mirrored;
+        for (auto rank = ranks.crbegin(); rank != ranks.crend(); ++rank)
+        {
+            mirrored.push_back(-*rank);
+        }
+        std::vector<int> starting = runLengths(mirrored);
+        std::reverse(starting.begin(), starting.end());
+        const int longest = *std::max_element(ending.cbegin(), ending.cend());
+        std::vector<int> candidates(longest + 1, 0);
+        for (size_t index = 0; index < ranks.size(); ++index)
+        {
+            if (ending[index] + starting[index] - 1 == longest)
+            {
+                ++candidates[ending[index]];
+            }
+        }
+        QSet<QString> result;
+        for (size_t index = 0; index < ranks.size(); ++index)
+        {
+            if (ending[index] + starting[index] - 1 != longest || candidates[ending[index]] > 1)
+            {
+                result.insert(ids[index]);
+            }
+        }
+        return result;
+    }
+
+    // Sibling lists, bottom to top, keyed by parent identity (empty for top-level objects).
+    QHash<QString, QStringList> siblings(const QMap<QString, QJsonObject>& objects, const QStringList& order)
+    {
+        QHash<QString, QStringList> result;
+        for (const QString& id : order)
+        {
+            result[objects.value(id).value("parentId").toString()].append(id);
+        }
+        return result;
+    }
+
     QJsonObject describe(const QGraphicsItem& item, const QUuid& id, const QString& type,
                          const UBGraphicsScene& scene)
     {
-        return {{"objectId", id.toString(QUuid::WithoutBraces)}, {"type", type},
+        return {{"objectId", id.toString(QUuid::WithoutBraces)}, {"type", type}, {"role", role(type, item, scene)},
                 {"bounds", rectangle(item.sceneBoundingRect())}, {"selected", selected(item)},
                 {"visible", item.isVisible()}, {"opacity", item.effectiveOpacity()},
                 {"protection", QJsonObject{{"locked", locked(item)}, {"background", scene.isBackgroundObject(&item)}}},
@@ -209,8 +324,17 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         QList<const UBGraphicsPolygonItem*> polygons;
     };
     QMap<QString, StrokeParts> strokes;
+    const QList<QGraphicsItem*> items = scene.items(Qt::AscendingOrder);
+    QHash<const QGraphicsItem*, int> paintIndex;
+    for (int index = 0; index < items.size(); ++index)
+    {
+        paintIndex.insert(items.at(index), index);
+    }
+    QHash<const QGraphicsItem*, QString> objectIds;
+    QHash<QString, const QGraphicsItem*> anchors;
+    std::vector<std::pair<StackKey, QString>> stacking;
 
-    for (auto* graphics : scene.items())
+    for (auto* graphics : items)
     {
         const auto* item = dynamic_cast<const UBItem*>(graphics);
         if (!item)
@@ -303,6 +427,9 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         result.objects[id].insert("editableProperties", UBGraphicsItem::isProtected(graphics)
                                   ? QJsonArray{}
                                   : QJsonArray::fromStringList(editable));
+        objectIds.insert(graphics, id);
+        anchors.insert(id, graphics);
+        stacking.emplace_back(stackKey(*graphics, paintIndex), id);
     }
 
     for (auto it = strokes.begin(); it != strokes.end(); ++it)
@@ -322,11 +449,17 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         QByteArray contours;
         QDataStream stream(&contours, QIODevice::WriteOnly);
         stream.setVersion(QDataStream::Qt_5_12);
+        StackKey lowest;
         for (const auto* polygon : parts.polygons)
         {
             bounds = bounds.united(polygon->sceneBoundingRect());
             isSelected = isSelected || selected(*polygon);
             stream << polygon->mapToScene(polygon->polygon());
+            const StackKey key = stackKey(*polygon, paintIndex);
+            if (lowest.empty() || key < lowest)
+            {
+                lowest = key;
+            }
         }
         object.insert("bounds", rectangle(bounds));
         object.insert("selected", isSelected);
@@ -347,6 +480,35 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         object.insert("style", QJsonObject{{"color", UBAPIValue::color(first->color())},
             {"width", parts.stroke->nominalWidth() > 0 ? QJsonValue(parts.stroke->nominalWidth()) : QJsonValue(QJsonValue::Null)}});
         result.objects.insert(it.key(), object);
+        anchors.insert(it.key(), first);
+        stacking.emplace_back(lowest, it.key());
+    }
+
+    std::sort(stacking.begin(), stacking.end());
+    QHash<QString, QJsonArray> children;
+    for (const auto& entry : stacking)
+    {
+        const QString& id = entry.second;
+        QJsonValue parentId = QJsonValue::Null;
+        // Native containers that are not API objects, such as stroke groups, are skipped.
+        for (auto* ancestor = anchors.value(id)->parentItem(); ancestor; ancestor = ancestor->parentItem())
+        {
+            const auto parent = objectIds.constFind(ancestor);
+            if (parent != objectIds.cend())
+            {
+                parentId = *parent;
+                children[*parent].append(id);
+                break;
+            }
+        }
+        QJsonObject& object = result.objects[id];
+        object.insert("parentId", parentId);
+        object.insert("zOrder", static_cast<int>(result.order.size()));
+        result.order.append(id);
+    }
+    for (auto it = result.objects.begin(); it != result.objects.end(); ++it)
+    {
+        it.value().insert("childIds", children.value(it.key()));
     }
     return result;
 }
@@ -363,7 +525,18 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
         return;
     }
     const auto previous = std::move(mSnapshot.objects);
+    const QStringList previousOrder = std::move(mSnapshot.order);
     mSnapshot = std::move(next);
+
+    // Ranks shift whenever an object is added or removed below; only a real restacking among
+    // siblings is reported.
+    QSet<QString> moved;
+    const auto previousSiblings = siblings(previous, previousOrder);
+    const auto currentSiblings = siblings(mSnapshot.objects, mSnapshot.order);
+    for (auto it = currentSiblings.cbegin(); it != currentSiblings.cend(); ++it)
+    {
+        moved.unite(restacked(previousSiblings.value(it.key()), it.value()));
+    }
 
     QList<QPair<QString, QJsonObject>> events;
     QJsonArray changedStrokes;
@@ -381,7 +554,9 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
         QJsonObject after = it.value();
         before.remove("selected");
         after.remove("selected");
-        if (!previous.contains(it.key()) || before != after)
+        before.remove("zOrder");
+        after.remove("zOrder");
+        if (!previous.contains(it.key()) || before != after || moved.contains(it.key()))
         {
             events.append({previous.contains(it.key()) ? "objectChanged" : "objectCreated", {{"object", it.value()}}});
             if (it.value().value("type") == "stroke")

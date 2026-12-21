@@ -95,8 +95,10 @@ void UBOpenBoardAPI::registerObjectCommands()
             else
             {
                 QJsonArray objects;
-                for (const auto& object : snapshot.objects)
-                    objects.append(object);
+                for (const QString& objectId : snapshot.order)
+                {
+                    objects.append(snapshot.objects.value(objectId));
+                }
                 data.insert("objects", objects);
             }
             finish(id, data);
