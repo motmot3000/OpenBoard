@@ -434,5 +434,46 @@
             assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
                 "Invalid duplicateObject offset was accepted: " + JSON.stringify(rejected));
         }
+
+        // Batch creation (addObjects): all-or-nothing validation and single undo step.
+        const countBeforeAddBatch = (await success(api.getObjects(target))).objects.length;
+        const historyBeforeAddBatch = (await success(api.getState())).history.index;
+        for (const [objects, expectedCode] of [
+            [[], "INVALID_ARGUMENT"],
+            [[{type: "shape", shape: "rect", geometry: {x: 0, y: 0, width: 50, height: 30}},
+              {type: "text", text: "Bad", geometry: {x: 0, y: 0, width: -10, height: 30}}], "INVALID_ARGUMENT"],
+            [[{type: "shape", shape: "rect", geometry: {x: 0, y: 0, width: 50, height: 30}, background: true},
+              {type: "shape", shape: "ellipse", geometry: {x: 10, y: 10, width: 40, height: 20}, background: true}], "INVALID_ARGUMENT"]
+        ]) {
+            const rejected = await api.addObjects(Object.assign({objects}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid addObjects was accepted: " + JSON.stringify(rejected));
+        }
+        assert((await success(api.getObjects(target))).objects.length === countBeforeAddBatch
+            && (await success(api.getState())).history.index === historyBeforeAddBatch,
+            "A rejected addObjects modified the scene or undo history.");
+
+        const createdBatch = await success(api.addObjects(Object.assign({
+            objects: [
+                {type: "shape", shape: "rect", geometry: {x: 240, y: -120, width: 90, height: 45},
+                 style: {outline: {rgb: "#224488", opacity: 1}, thickness: 3}},
+                {type: "text", text: "Batch created", geometry: {x: 240, y: -60, width: 180, height: 50},
+                 style: {fontFamily: "Sans Serif", fontSize: 18, color: {rgb: "#222222", opacity: 1}, align: "center"}}
+            ]
+        }, target)));
+        assert(createdBatch.objects.length === 2 && createdBatch.objects[0].type === "shape"
+            && createdBatch.objects[1].type === "text" && createdBatch.objects[1].text === "Batch created"
+            && createdBatch.objects[1].style.align === "center",
+            "addObjects did not create all objects in order: " + JSON.stringify(createdBatch));
+        assert((await success(api.getState())).history.index === historyBeforeAddBatch + 1,
+            "addObjects must push exactly one undo entry.");
+        await history("undo");
+        assert(!(await api.getObject(Object.assign({objectId: createdBatch.objects[0].objectId}, target))).ok
+            && !(await api.getObject(Object.assign({objectId: createdBatch.objects[1].objectId}, target))).ok,
+            "Single undo did not remove all objects created by addObjects.");
+        await history("redo");
+        assert((await read(createdBatch.objects[0].objectId)).type === "shape"
+            && (await read(createdBatch.objects[1].objectId)).text === "Batch created",
+            "Single redo did not restore all objects created by addObjects.");
+        await history("undo");
     };
 }());

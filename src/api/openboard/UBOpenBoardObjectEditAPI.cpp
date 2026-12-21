@@ -684,6 +684,44 @@ namespace
     }
 }
 
+std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildTextItem(const QJsonObject& parameters,
+                                                             QString& errorCode, QString& errorMessage) const
+{
+    errorCode.clear();
+    errorMessage.clear();
+    const auto geometry = parameters.value("geometry").toObject();
+    QFont font("Sans Serif", 24);
+    QColor color(Qt::black);
+    if (!validSize(geometry.value("width").toDouble()) || !validSize(geometry.value("height").toDouble())
+        || !textStyle(parameters.value("style").toObject(), font, color))
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "Text needs a positive frame and a valid font and color.";
+        return {};
+    }
+    auto item = std::make_unique<UBGraphicsTextItem>();
+    item->setFont(font);
+    item->setDefaultTextColor(color);
+    item->setColorOnDarkBackground(color);
+    item->setColorOnLightBackground(color);
+    item->setPlainText(parameters.value("text").toString());
+    const QString align = parameters.value("style").toObject().value("align").toString();
+    if (!align.isEmpty())
+    {
+        // A block format is kept in the persisted HTML, unlike a default text option.
+        QTextBlockFormat format;
+        format.setAlignment(UBAPIValue::alignment(align));
+        QTextCursor cursor(item->document());
+        cursor.select(QTextCursor::Document);
+        cursor.mergeBlockFormat(format);
+    }
+    item->setTextWidth(geometry.value("width").toDouble());
+    item->setTextHeight(geometry.value("height").toDouble());
+    item->setPos(geometry.value("x").toDouble(), geometry.value("y").toDouble());
+    item->setFlag(QGraphicsItem::ItemIsMovable, true);
+    return item;
+}
+
 bool UBOpenBoardAPI::canUnlock() const
 {
     return UBAPIProfiles::Internal.testFlag(hostProfile());
@@ -783,35 +821,14 @@ void UBOpenBoardAPI::registerObjectEdits()
         {"geometry", frameSchema()}, {"style", textStyleSchema()}}, {"documentId", "pageId", "text", "geometry"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
-        const auto geometry = parameters.value("geometry").toObject();
-        QFont font("Sans Serif", 24);
-        QColor color(Qt::black);
-        if (!validSize(geometry.value("width").toDouble()) || !validSize(geometry.value("height").toDouble()) ||
-            !textStyle(parameters.value("style").toObject(), font, color))
+        QString errorCode;
+        QString errorMessage;
+        auto item = buildTextItem(parameters, errorCode, errorMessage);
+        if (!item)
         {
-            fail(id, "INVALID_ARGUMENT", "Text needs a positive frame and a valid font and color.");
+            fail(id, errorCode, errorMessage);
             return;
         }
-        auto item = std::make_unique<UBGraphicsTextItem>();
-        item->setFont(font);
-        item->setDefaultTextColor(color);
-        item->setColorOnDarkBackground(color);
-        item->setColorOnLightBackground(color);
-        item->setPlainText(parameters.value("text").toString());
-        const QString align = parameters.value("style").toObject().value("align").toString();
-        if (!align.isEmpty())
-        {
-            // A block format is kept in the persisted HTML, unlike a default text option.
-            QTextBlockFormat format;
-            format.setAlignment(UBAPIValue::alignment(align));
-            QTextCursor cursor(item->document());
-            cursor.select(QTextCursor::Document);
-            cursor.mergeBlockFormat(format);
-        }
-        item->setTextWidth(geometry.value("width").toDouble());
-        item->setTextHeight(geometry.value("height").toDouble());
-        item->setPos(geometry.value("x").toDouble(), geometry.value("y").toDouble());
-        item->setFlag(QGraphicsItem::ItemIsMovable, true);
         const auto scene = requireScene(id, parameters.value("documentId").toString(), parameters.value("pageId").toString(), true);
         if (!scene) return;
         QPointer<UBOpenBoardAPI> guard(this);

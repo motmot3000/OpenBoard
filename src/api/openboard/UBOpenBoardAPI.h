@@ -154,7 +154,12 @@ private:
                         QJsonObject result = {}, std::function<QJsonObject()> availability = {},
                         UBAPIHostProfiles allowedProfiles = UBAPIProfiles::Internal);
     // Shared command helpers.
+    std::unique_ptr<QGraphicsItem> buildShapeItem(const QJsonObject& parameters,
+                                                  QString& errorCode, QString& errorMessage) const;
+    std::unique_ptr<QGraphicsItem> buildTextItem(const QJsonObject& parameters,
+                                                 QString& errorCode, QString& errorMessage) const;
     void addResource(const QString& requestId, const QJsonObject& parameters, bool camera = false);
+    void addObjectBatch(const QString& requestId, const QJsonObject& parameters);
     void insertNativeTool(const QString& requestId, const QJsonObject& parameters, const QUrl& url,
                           const QJsonObject& geometry, bool sized);
     void importLibraryResource(const QString& requestId, const QUrl& source, const QByteArray& bytes,
@@ -164,7 +169,9 @@ private:
     UBFeaturesController* library() const;
     QUrl resourceUrl(const QString& resourceId) const;
     void fetchResource(const QString& requestId, const QUrl& url,
-                       const std::function<void(const QUrl&, const QByteArray&)>& complete);
+                       const std::function<void(const QUrl&, const QByteArray&)>& complete,
+                       QObject* context = nullptr,
+                       const std::function<void(const QString&, const QString&)>& onError = {});
     // Identity resolution; each helper reports the request failure before returning empty.
     std::shared_ptr<UBDocument> requireDocument(const QString& requestId, const QString& documentId);
     std::shared_ptr<UBGraphicsScene> requireScene(const QString& requestId, const QString& documentId, const QString& pageId,

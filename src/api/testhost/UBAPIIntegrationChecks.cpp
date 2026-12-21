@@ -318,6 +318,9 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
         ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
         ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
+        const QJsonObject batchText{{"type", "text"}, {"text", "scope"},
+                                    {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
+        ok &= code(callPage("addObjects", onPage(other, {{"objects", QJsonArray{batchText}}}))) == "NOT_FOUND";
         // A widget whose page is not shown can neither switch tools nor read the shown page.
         pageScope->setScopedDocument(document, other);
         ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";

@@ -36,6 +36,69 @@
 #include "domain/UBGraphicsShapeItem.h"
 #include "domain/UBSceneContentChange.h"
 
+std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildShapeItem(const QJsonObject& parameters,
+                                                              QString& errorCode, QString& errorMessage) const
+{
+    errorCode.clear();
+    errorMessage.clear();
+    UBGraphicsShapeItem::Definition definition;
+    if (!UBGraphicsShapeItem::parseKind(parameters.value("shape").toString(), definition.kind))
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "Unsupported shape kind.";
+        return {};
+    }
+    const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle
+                  || definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
+    const auto geometry = parameters.value("geometry").toObject();
+    const QStringList keys = box ? QStringList{"x", "y", "width", "height"} : QStringList{"x1", "y1", "x2", "y2"};
+    if (geometry.size() != keys.size() || std::any_of(keys.cbegin(), keys.cend(),
+                                                      [&geometry](const QString& key) { return !geometry.contains(key); }))
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "The geometry must contain exactly: " + keys.join(", ") + '.';
+        return {};
+    }
+    definition.first = QPointF(geometry.value(keys[0]).toDouble(), geometry.value(keys[1]).toDouble());
+    definition.second = QPointF(geometry.value(keys[2]).toDouble(), geometry.value(keys[3]).toDouble());
+    if (box)
+    {
+        definition.second += definition.first;
+    }
+
+    const auto style = parameters.value("style").toObject();
+    if (!box && style.contains("fill"))
+    {
+        errorCode = "UNSUPPORTED";
+        errorMessage = "Only rectangles and ellipses have a fill style.";
+        return {};
+    }
+    for (const QString& key : {QString("outline"), QString("fill")})
+    {
+        if (!style.contains(key))
+        {
+            continue;
+        }
+        const QColor value = UBAPIValue::color(style.value(key));
+        if (!value.isValid())
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "Colors must use #RRGGBB with a separate opacity.";
+            return {};
+        }
+        (key == "outline" ? definition.outline : definition.fill) = value;
+    }
+    definition.thickness = style.value("thickness").toDouble(definition.thickness);
+    auto item = std::make_unique<UBGraphicsShapeItem>();
+    if (!item->setDefinition(definition))
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "The shape must have finite geometry, positive dimensions and thickness, and distinct line endpoints.";
+        return {};
+    }
+    return item;
+}
+
 void UBOpenBoardAPI::registerObjectCommands()
 {
     const QJsonObject string{{"type", "string"}};
@@ -115,46 +178,12 @@ void UBOpenBoardAPI::registerObjectCommands()
         {"geometry", geometry}, {"style", style}}, {"documentId", "pageId", "shape", "geometry"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
-        UBGraphicsShapeItem::Definition definition;
-        UBGraphicsShapeItem::parseKind(parameters.value("shape").toString(), definition.kind);
-        const bool box = definition.kind == UBGraphicsShapeItem::Kind::Rectangle ||
-                         definition.kind == UBGraphicsShapeItem::Kind::Ellipse;
-        const auto geometry = parameters.value("geometry").toObject();
-        const QStringList keys = box ? QStringList{"x", "y", "width", "height"} : QStringList{"x1", "y1", "x2", "y2"};
-        if (geometry.size() != keys.size() || std::any_of(keys.cbegin(), keys.cend(),
-                                                       [&geometry](const QString& key) { return !geometry.contains(key); }))
+        QString errorCode;
+        QString errorMessage;
+        auto item = buildShapeItem(parameters, errorCode, errorMessage);
+        if (!item)
         {
-            fail(id, "INVALID_ARGUMENT", "The geometry must contain exactly: " + keys.join(", ") + '.');
-            return;
-        }
-        definition.first = QPointF(geometry.value(keys[0]).toDouble(), geometry.value(keys[1]).toDouble());
-        definition.second = QPointF(geometry.value(keys[2]).toDouble(), geometry.value(keys[3]).toDouble());
-        if (box)
-            definition.second += definition.first;
-
-        const auto style = parameters.value("style").toObject();
-        if (!box && style.contains("fill"))
-        {
-            fail(id, "UNSUPPORTED", "Only rectangles and ellipses have a fill style.");
-            return;
-        }
-        for (const QString& key : {QString("outline"), QString("fill")})
-        {
-            if (!style.contains(key))
-                continue;
-            const QColor value = UBAPIValue::color(style.value(key));
-            if (!value.isValid())
-            {
-                fail(id, "INVALID_ARGUMENT", "Colors must use #RRGGBB with a separate opacity.");
-                return;
-            }
-            (key == "outline" ? definition.outline : definition.fill) = value;
-        }
-        definition.thickness = style.value("thickness").toDouble(definition.thickness);
-        auto item = std::make_unique<UBGraphicsShapeItem>();
-        if (!item->setDefinition(definition))
-        {
-            fail(id, "INVALID_ARGUMENT", "The shape must have finite geometry, positive dimensions and thickness, and distinct line endpoints.");
+            fail(id, errorCode, errorMessage);
             return;
         }
         const auto scene = requireScene(id, parameters.value("documentId").toString(),
@@ -180,9 +209,9 @@ void UBOpenBoardAPI::registerObjectCommands()
                 fail(id, "INTERNAL_ERROR", observer->snapshot().error);
                 return;
             }
-            const QString objectId = item->uuid().toString(QUuid::WithoutBraces);
+            const QString objectId = dynamic_cast<UBItem*>(item.get())->uuid().toString(QUuid::WithoutBraces);
             scene->addContentItem(item.release());
-            created = UBAPIObjectObserver::capture(*scene).objects.value(objectId);
+            created = UBAPIObjectObserver::capture(*scene, canUnlock()).objects.value(objectId);
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});

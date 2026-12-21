@@ -235,6 +235,58 @@
         for (const badData of [{"": "empty"}, {bad: 42}, {bad: null}]) {
             await error(api.addObject({...target, source: {url: files.widget}, geometry, widgetData: badData}), "INVALID_ARGUMENT");
         }
+        // Mixed async addObjects batch (shape, text, data URL, image, seeded widget, background SVG) + rollback on failure.
+        const countBeforeBatch = (await objects()).length;
+        const historyBeforeBatch = (await success(api.getState())).history.index;
+        await error(api.addObjects({...target, objects: [
+            {type: "shape", shape: "rect", geometry: {x: 10, y: 10, width: 60, height: 40}},
+            {type: "object", source: {url: files.broken}, geometry}
+        ]}), "UNSUPPORTED");
+        await error(api.addObjects({...target, objects: [
+            {type: "shape", shape: "rect", geometry: {x: 10, y: 10, width: 60, height: 40}},
+            {type: "object", source: {resourceId: nativeTool.resourceId}, geometry}
+        ]}), "UNSUPPORTED");
+        const pendingBatch = api.addObjects({...target, objects: [
+            {type: "shape", shape: "rect", geometry: {x: 10, y: 10, width: 60, height: 40}},
+            {type: "object", source: {url: files.delayed}, geometry}
+        ]});
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await error(pendingBatch, "CONTEXT_CHANGED");
+        await success(api.goToPage(target));
+        assert((await objects()).length === countBeforeBatch
+            && (await success(api.getState())).history.index === historyBeforeBatch,
+            "Failed async addObjects left partial objects or undo history.");
+
+        const mixedBatch = await success(api.addObjects({...target, objects: [
+            {type: "shape", shape: "ellipse", geometry: {x: -80, y: 80, width: 70, height: 40}},
+            {type: "text", text: "Mixed batch", geometry: {x: 0, y: 80, width: 160, height: 45}},
+            {type: "object", source: {url: tinyPng}, geometry: {x: 10, y: 140}},
+            {type: "object", source: {url: files.image}, geometry: {x: 60, y: 140, width: 80, height: 60}},
+            {type: "object", source: {url: files.widget}, geometry: {x: 160, y: 140, width: 120, height: 80},
+             widgetData: {seed: "batch-seed"}},
+            {type: "object", source: {resourceId: map.resourceId}, geometry: {x: 0, y: 0}, background: true}
+        ]}));
+        assert(mixedBatch.objects.length === 6
+            && mixedBatch.objects[0].type === "shape"
+            && mixedBatch.objects[1].type === "text" && mixedBatch.objects[1].text === "Mixed batch"
+            && mixedBatch.objects[2].type === "image"
+            && mixedBatch.objects[3].type === "image"
+            && mixedBatch.objects[4].type === "widget"
+            && mixedBatch.objects[5].type === "svg" && mixedBatch.objects[5].role === "background",
+            "Mixed addObjects returned unexpected descriptors: " + JSON.stringify(mixedBatch));
+        assert((await success(api.getState())).history.index === historyBeforeBatch + 1,
+            "Mixed addObjects must record exactly one undo step.");
+        const batchWidgetPrefs = await native("widgetPreferences", mixedBatch.objects[4].objectId);
+        assert(batchWidgetPrefs.seed === "batch-seed",
+            "Widget inside addObjects did not receive initial widgetData: " + JSON.stringify(batchWidgetPrefs));
+        await historyAction("undo");
+        assert((await objects()).length === countBeforeBatch,
+            "Single undo did not revert the entire mixed addObjects batch.");
+        await historyAction("redo");
+        assert((await objects()).length === countBeforeBatch + 6
+            && (await get(mixedBatch.objects[5].objectId)).role === "background",
+            "Single redo did not restore the entire mixed addObjects batch.");
+        await historyAction("undo");
         const audio = (await success(add({url: files.audio}))).object;
         await success(action("media.play", {...target, objectId: audio.objectId}));
         await success(action("media.pause", {...target, objectId: audio.objectId}));
