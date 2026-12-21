@@ -1,8 +1,8 @@
 # OpenBoard Native API v2.0.0 — Contract Reference
 
-This document summarizes the contract implemented on branch `update-api`
-(`apiVersion: "2.0.0"`). Runtime discovery via `getCapabilities()` is the
-authoritative source for the active host profile and platform availability.
+This reference describes the implementation in this checkout (`apiVersion: "2.0.0"`).
+Use `getCapabilities()` to discover which commands, actions and events the
+current host and platform expose. See the [first request](README.md#first-request).
 
 ## 1. Initialization and transport
 
