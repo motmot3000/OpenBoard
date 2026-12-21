@@ -301,5 +301,85 @@
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         const finalPages = await success(api.getPages({documentId: initial.documentId}));
         await success(api.deletePage(Object.assign({expectedRevision: finalPages.documentRevision, confirmation: "none"}, target)));
+
+        // clearPage and the getObjects filters run on a page of their own: the page above holds native groups.
+        const clearPages = await success(api.getPages({documentId: initial.documentId}));
+        const clearingPage = await success(api.insertPage({documentId: initial.documentId, index: clearPages.pages.length,
+            expectedRevision: clearPages.documentRevision}));
+        const clearTarget = {documentId: initial.documentId, pageId: clearingPage.pageId};
+        const onClearPage = function (parameters) { return Object.assign({}, clearTarget, parameters); };
+        const same = function (first, second) { return JSON.stringify(first) === JSON.stringify(second); };
+        const sortedIds = function (list) { return list.slice().sort(); };
+        const listed = async function (filters) { return ids((await success(api.getObjects(onClearPage(filters)))).objects); };
+        const historyIndex = async function () { return (await success(api.getState())).history.index; };
+        const refused = async function (call, code, message) {
+            const result = await call;
+            assert(!result.ok && result.error.code === code, message + ": " + JSON.stringify(result));
+        };
+        await success(api.goToPage(clearTarget));
+        const kept = (await success(api.addShape(onClearPage(rectangle)))).object;
+        const loose = (await success(api.addShape(onClearPage({shape: "rect", geometry: {x: 400, y: 300, width: 80, height: 40}})))).object;
+        await interaction("beginPen");
+        await interaction("finishPen");
+        const seeded = (await success(api.getObjects(clearTarget))).objects;
+        const seededIds = ids(seeded);
+        const drawnStroke = seeded.find(function (object) { return object.type === "stroke"; });
+        const shapeIds = ids(seeded.filter(function (object) { return object.type === "shape"; }));
+        assert(seeded.length === 3 && drawnStroke && same(sortedIds(shapeIds), sortedIds([kept.objectId, loose.objectId])),
+            "The page for clearPage does not hold two shapes and one stroke.");
+
+        assert(same(await listed({types: ["stroke"]}), [drawnStroke.objectId]), "The type filter did not keep only the stroke.");
+        assert(same(await listed({types: ["shape"]}), shapeIds), "The type filter lost shapes or their order.");
+        assert(same(await listed({types: ["shape", "stroke"]}), seededIds), "Several types did not keep every object in order.");
+        await success(api.setSelection(onClearPage({objectIds: [loose.objectId]})));
+        assert(same(await listed({selectedOnly: true}), [loose.objectId]), "The selection filter did not keep only the selected shape.");
+        assert(same(await listed({types: ["stroke"], selectedOnly: true}), []), "The getObjects filters do not combine.");
+        assert(same(await listed({selectedOnly: false}), seededIds), "selectedOnly: false filtered objects out.");
+        await success(api.setSelection(onClearPage({objectIds: []})));
+        const looseBox = seeded.find(function (object) { return object.objectId === loose.objectId; }).bounds;
+        assert(same(await listed({area: {x: looseBox.x, y: looseBox.y, width: looseBox.width, height: looseBox.height}}), [loose.objectId]),
+            "The area filter did not keep only the object inside it.");
+        assert(same(await listed({area: {x: looseBox.x + looseBox.width, y: looseBox.y, width: 10, height: looseBox.height}}), [loose.objectId]),
+            "The area filter dropped an object touching its edge.");
+        assert(same(await listed({area: {x: 100000, y: 100000, width: 1, height: 1}}), []), "A distant area kept objects.");
+        await refused(api.getObjects(onClearPage({types: []})), "INVALID_ARGUMENT", "An empty type filter was accepted");
+        await refused(api.getObjects(onClearPage({types: ["unknown"]})), "INVALID_ARGUMENT", "An unknown object type was accepted");
+        await refused(api.getObjects(onClearPage({area: {x: 0, y: 0, width: 0, height: 10}})), "INVALID_ARGUMENT", "An empty area was accepted");
+        await refused(api.getObjects(onClearPage({selectedOnly: "yes"})), "INVALID_ARGUMENT", "A text selection filter was accepted");
+        await refused(api.getObject(onClearPage({objectId: loose.objectId, types: ["shape"]})), "INVALID_ARGUMENT", "getObject accepted a filter");
+
+        // Each clear reports its removals and records one history step, or none when nothing is removed.
+        const clearScope = async function (scope, expected) {
+            const before = await historyIndex();
+            start = events.length;
+            const cleared = (await success(api.clearPage(onClearPage({scope: scope})))).objectIds;
+            const removed = events.slice(start).filter(function (event) {
+                return event.pageId === clearingPage.pageId && event.type === "objectRemoved";
+            });
+            assert(same(sortedIds(cleared), sortedIds(expected)) && removed.every(function (event) { return event.origin === "api"; })
+                && same(sortedIds(removed.map(function (event) { return event.data.object.objectId; })), sortedIds(expected)),
+                "clearPage removed the wrong objects with scope " + scope + ": " + JSON.stringify(cleared));
+            assert(await historyIndex() === before + (expected.length > 0 ? 1 : 0), "clearPage did not record one history step: " + scope);
+        };
+        await refused(api.clearPage(onClearPage({scope: "everything"})), "INVALID_ARGUMENT", "An unknown clear scope was accepted");
+        await success(api.updateObject(onClearPage({objectId: kept.objectId, changes: {locked: true}})));
+        await clearScope("objects", [loose.objectId]);
+        assert(same(await listed({}), seededIds.filter(function (objectId) { return objectId !== loose.objectId; })),
+            "Clearing the objects removed the stroke or the protected shape.");
+        await clearScope("annotations", [drawnStroke.objectId]);
+        assert(same(await listed({}), [kept.objectId]), "Clearing the annotations removed the protected shape.");
+        await clearScope("annotations", []);
+        await interaction("undo");
+        await interaction("undo");
+        assert(same(sortedIds(await listed({})), sortedIds(seededIds)), "Undo did not restore the cleared objects.");
+        await clearScope("all", [loose.objectId, drawnStroke.objectId]);
+        assert(same(await listed({}), [kept.objectId]), "Clearing the page removed the protected shape.");
+        await interaction("undo");
+        assert(same(sortedIds(await listed({})), sortedIds(seededIds)), "Undo did not restore the cleared page.");
+        await success(api.updateObject(onClearPage({objectId: kept.objectId, changes: {locked: false}})));
+        await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
+        await refused(api.clearPage(onClearPage({scope: "all"})), "CONTEXT_CHANGED", "clearPage changed a page that is not shown");
+        const clearedPages = await success(api.getPages({documentId: initial.documentId}));
+        await success(api.deletePage(Object.assign({expectedRevision: clearedPages.documentRevision, confirmation: "none"}, clearTarget)));
     };
 }());

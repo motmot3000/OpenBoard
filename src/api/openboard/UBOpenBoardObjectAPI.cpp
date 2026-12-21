@@ -36,6 +36,34 @@
 #include "domain/UBGraphicsShapeItem.h"
 #include "domain/UBSceneContentChange.h"
 
+namespace
+{
+    // Applies the optional filters of getObjects; objects touching the area count as inside it.
+    bool matchesFilters(const QJsonObject& object, const QJsonObject& parameters)
+    {
+        if (parameters.contains("types") && !parameters.value("types").toArray().contains(object.value("type")))
+        {
+            return false;
+        }
+        if (parameters.value("selectedOnly").toBool() && !object.value("selected").toBool())
+        {
+            return false;
+        }
+        if (!parameters.contains("area"))
+        {
+            return true;
+        }
+        const QJsonObject area = parameters.value("area").toObject();
+        const QJsonObject bounds = object.value("bounds").toObject();
+        const qreal x = bounds.value("x").toDouble();
+        const qreal y = bounds.value("y").toDouble();
+        const qreal left = area.value("x").toDouble();
+        const qreal top = area.value("y").toDouble();
+        return x <= left + area.value("width").toDouble() && left <= x + bounds.value("width").toDouble()
+            && y <= top + area.value("height").toDouble() && top <= y + bounds.value("height").toDouble();
+    }
+}
+
 std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildShapeItem(const QJsonObject& parameters,
                                                               QString& errorCode, QString& errorMessage) const
 {
@@ -112,6 +140,14 @@ void UBOpenBoardAPI::registerObjectCommands()
             properties.insert("objectId", string);
             required.append("objectId");
         }
+        else
+        {
+            const QStringList types = UBAPIObjectObserver::objectTypes();
+            properties.insert("types", QJsonObject{{"type", "array"}, {"minItems", 1}, {"maxItems", types.size()},
+                                                   {"items", UBAPIValue::enumeration(types)}});
+            properties.insert("area", UBAPIValue::frameSchema());
+            properties.insert("selectedOnly", UBAPIValue::boolean());
+        }
         registerCommand(command, objectSchema(properties, required),
                         [this, single](const QString& id, const QJsonObject& parameters)
         {
@@ -119,6 +155,12 @@ void UBOpenBoardAPI::registerObjectCommands()
             if (single && objectId.isNull())
             {
                 fail(id, "INVALID_ARGUMENT", "The object identity is invalid.");
+                return;
+            }
+            const QJsonObject area = parameters.value("area").toObject();
+            if (parameters.contains("area") && (area.value("width").toDouble() <= 0 || area.value("height").toDouble() <= 0))
+            {
+                fail(id, "INVALID_ARGUMENT", "The area needs a positive width and height.");
                 return;
             }
             const auto scene = requireScene(id, parameters.value("documentId").toString(),
@@ -160,7 +202,11 @@ void UBOpenBoardAPI::registerObjectCommands()
                 QJsonArray objects;
                 for (const QString& objectId : snapshot.order)
                 {
-                    objects.append(snapshot.objects.value(objectId));
+                    const QJsonObject object = snapshot.objects.value(objectId);
+                    if (matchesFilters(object, parameters))
+                    {
+                        objects.append(object);
+                    }
                 }
                 data.insert("objects", objects);
             }

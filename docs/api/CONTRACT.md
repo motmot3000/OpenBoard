@@ -83,7 +83,7 @@ active document.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
-## 4. Commands (42)
+## 4. Commands (43)
 
 ### Capabilities, state, settings and notifications
 
@@ -145,7 +145,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes, bottom to top |
+| `getObjects({ documentId, pageId, types?, area?, selectedOnly? })` | Board | Snapshot of page objects and logical strokes, bottom to top. The optional filters keep the objects whose `type` is in `types` (1 or more `objectTypes`), whose `bounds` touch `area` (`{ x, y, width, height }` in scene coordinates, positive size, edges included) and, with `selectedOnly: true`, that are selected; filters combine and keep the order |
 | `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
@@ -155,6 +155,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `updateObjects({ documentId, pageId, updates })` | Board | All-or-nothing batch of 1..128 distinct `{ objectId, changes }` updates on the active page, using the same rules as `updateObject`; validates every entry before changing anything, records one native undo entry when at least one change occurs, and returns `{ objects, sequence }` in request order |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
 | `removeObjects({ documentId, pageId, objectIds })` | Board | All-or-nothing batch removal of 1..128 distinct editable objects or logical strokes on the active page, validated before changing anything, recorded as one native undo entry, returning `{ objectIds, sequence }` |
+| `clearPage({ documentId, pageId, scope })` | Internal | Clears the active page like the native Clear actions: `scope` `"annotations"` removes the strokes, `"objects"` the other objects and `"all"` both. Protected objects and the page background stay. Records one native undo entry and returns `{ objectIds, sequence }` with the removed objects; when nothing can be removed it returns `objectIds: []` without a history step |
 | `setSelection({ documentId, pageId, objectIds })` | Board | Replaces the native selection on the active page with 0..256 distinct selectable objects (`[]` clears selection), emitting `selectionChanged` with `origin: "api"` when the selection changes and returning `{ objectIds, sequence }` |
 | `duplicateObject({ documentId, pageId, objectId, offset? })` | Board | Allocates new instance identity while preserving scene placement, or shifted in scene coordinates by optional `offset: { x, y }` (`\|x\|, \|y\| <= 1000000`) |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |

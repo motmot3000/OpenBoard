@@ -25,6 +25,7 @@
 
 #include "core/UBApplication.h"
 #include "core/UBSettings.h"
+#include "domain/UBGraphicsGroupContainerItem.h"
 #include "domain/UBGraphicsItemEditUndoCommand.h"
 #include "domain/UBGraphicsItemUndoCommand.h"
 #include "domain/UBGraphicsPolygonItem.h"
@@ -682,6 +683,22 @@ namespace
         };
         return true;
     }
+
+    // Mirrors the selection of UBGraphicsScene::clearContent, which keeps protected items.
+    bool clearable(const UBGraphicsScene& scene, QGraphicsItem* item, UBGraphicsScene::clearCase scope)
+    {
+        if (!UBGraphicsItem::Delegate(item) || UBGraphicsItem::isProtected(item))
+        {
+            return false;
+        }
+        const bool strokes = item->type() == UBGraphicsStrokesGroup::Type;
+        if (scope == UBGraphicsScene::clearAnnotations)
+        {
+            return strokes;
+        }
+        const bool group = item->type() == UBGraphicsGroupContainerItem::Type;
+        return !group && !scene.isBackgroundObject(item) && (scope != UBGraphicsScene::clearItems || !strokes);
+    }
 }
 
 std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildTextItem(const QJsonObject& parameters,
@@ -1303,4 +1320,50 @@ void UBOpenBoardAPI::registerObjectEdits()
             finish(id, QJsonObject{{"objectIds", selected}, {"sequence", static_cast<double>(mSequence)}});
         }
     }, UBAPIProfiles::Board);
+
+    registerCommand("clearPage", objectSchema({{"documentId", string()}, {"pageId", string()},
+                                               {"scope", enumeration({"all", "annotations", "objects"})}},
+                                              {"documentId", "pageId", "scope"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const QString scopeName = parameters.value("scope").toString();
+        const auto scope = scopeName == "annotations" ? UBGraphicsScene::clearAnnotations
+            : scopeName == "objects" ? UBGraphicsScene::clearItems : UBGraphicsScene::clearItemsAndAnnotations;
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const auto items = scene->items();
+        // clearContent records a history step even when it removes nothing.
+        const bool removable = std::any_of(items.cbegin(), items.cend(), [&scene, scope](QGraphicsItem* item)
+        {
+            return clearable(*scene, item, scope);
+        });
+        QJsonArray removedIds;
+        if (removable)
+        {
+            const auto before = UBAPIObjectObserver::capture(*scene, canUnlock()).order;
+            QPointer<UBOpenBoardAPI> guard(this);
+            {
+                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+                scene->clearContent(scope);
+                scene->updateSelectionFrame();
+            }
+            if (!guard || isClosed())
+            {
+                return;
+            }
+            const auto after = UBAPIObjectObserver::capture(*scene, canUnlock()).objects;
+            for (const QString& objectId : before)
+            {
+                if (!after.contains(objectId))
+                {
+                    removedIds.append(objectId);
+                }
+            }
+        }
+        finish(id, QJsonObject{{"objectIds", removedIds}, {"sequence", static_cast<double>(mSequence)}});
+    }, UBAPIProfiles::Internal);
 }
