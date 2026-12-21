@@ -81,18 +81,59 @@
 
         for (const tool of ["pen", "marker", "eraser"]) {
             const caps = capabilities.toolSettings[tool];
-            assert(caps && Array.isArray(caps.persistence) && caps.persistence.includes("session") && caps.persistence.includes("user"),
-                "Tool settings capabilities must declare session and user persistence for internal hosts: " + tool);
+            assert(caps && Array.isArray(caps.persistence) && caps.persistence.includes("session") && caps.persistence.includes("user")
+                && caps.widthRange && caps.widthRange.min > 0 && caps.widthRange.max > caps.widthRange.min
+                && typeof caps.opacity === "boolean",
+                "Tool settings capabilities are incomplete for: " + tool);
         }
+        assert(capabilities.toolSettings.marker.opacity === true && capabilities.toolSettings.pen.opacity === false
+            && capabilities.toolSettings.pen.colorThemes.includes("onLight") && capabilities.toolSettings.pen.colorThemes.includes("onDark"),
+            "Tool theme or marker opacity capabilities mismatch.");
         const presetIndex = (initial.toolSettings.pen.presetIndex + 1) % 3;
         const settings = await success(api.setToolSettings({tool: "pen", settings: {presetIndex, color: {rgb: "#4278A6", opacity: 0.7}}}));
-        assert(settings.presetIndex === presetIndex && settings.color.rgb === "#4278A6", "Tool settings do not reflect native ink settings.");
+        assert(settings.presetIndex === presetIndex && settings.color.rgb === "#4278A6"
+            && settings.colors.onLight.rgb === "#4278A6" && settings.colors.onDark.rgb === "#4278A6",
+            "Tool settings do not reflect native ink settings.");
+        // Separate light/dark colors and free session width.
+        const themedPen = await success(api.setToolSettings({
+            tool: "pen",
+            settings: {color: {onLight: {rgb: "#112244", opacity: 1}, onDark: {rgb: "#DDEEFF", opacity: 1}}, width: 12.5}
+        }));
+        assert(themedPen.presetIndex === null && Math.abs(themedPen.width - 12.5) < 0.001
+            && themedPen.colors.onLight.rgb === "#112244" && themedPen.colors.onDark.rgb === "#DDEEFF",
+            "Themed pen color or custom width failed: " + JSON.stringify(themedPen));
+        // Updating only one theme preserves the other; restoring a preset clears custom width.
+        const darkOnlyPen = await success(api.setToolSettings({
+            tool: "pen",
+            settings: {color: {onDark: {rgb: "#99EECC", opacity: 1}}, presetIndex}
+        }));
+        assert(darkOnlyPen.presetIndex === presetIndex && darkOnlyPen.colors.onLight.rgb === "#112244"
+            && darkOnlyPen.colors.onDark.rgb === "#99EECC",
+            "Partial themed color update clobbered the other theme or failed to clear custom width: "
+            + JSON.stringify({presetIndex, darkOnlyPen}));
+        // Marker opacity (session and user) and free eraser width.
+        const sessionMarker = await success(api.setToolSettings({tool: "marker", settings: {opacity: 0.3, width: 22}}));
+        assert(sessionMarker.presetIndex === null && Math.abs(sessionMarker.width - 22) < 0.001
+            && Math.abs(sessionMarker.opacity - 0.3) < 0.001 && Math.abs(sessionMarker.color.opacity - 0.3) < 0.01,
+            "Marker session opacity or custom width failed: " + JSON.stringify(sessionMarker));
+        const durableOpacity = await success(api.setToolSettings({tool: "marker", settings: {opacity: 0.4}, persistence: "user"}));
+        assert(Math.abs(durableOpacity.opacity - 0.4) < 0.001, "Durable marker opacity failed.");
+        await success(api.setToolSettings({tool: "marker", settings: {opacity: initial.toolSettings.marker.opacity}, persistence: "user"}));
+        const freeEraser = await success(api.setToolSettings({tool: "eraser", settings: {width: 40}}));
+        assert(freeEraser.presetIndex === null && Math.abs(freeEraser.width - 40) < 0.001, "Free eraser width failed.");
         const durablePreset = (initial.toolSettings.eraser.presetIndex + 1) % 3;
         assert((await success(api.setToolSettings({tool: "eraser", settings: {presetIndex: durablePreset}, persistence: "user"}))).presetIndex === durablePreset,
             "Durable eraser presetIndex was not applied.");
         assert((await success(api.setToolSettings({tool: "eraser", settings: {presetIndex: initial.toolSettings.eraser.presetIndex}, persistence: "user"}))).presetIndex === initial.toolSettings.eraser.presetIndex,
             "Durable eraser presetIndex could not be restored.");
         await error(api.setToolSettings({tool: "pen", settings: {presetIndex: 0}, persistence: "permanent"}), "INVALID_ARGUMENT");
+        await error(api.setToolSettings({tool: "pen", settings: {presetIndex: 0, width: 4}}), "INVALID_ARGUMENT");
+        await error(api.setToolSettings({tool: "pen", settings: {width: 80}}), "INVALID_ARGUMENT");
+        await error(api.setToolSettings({tool: "pen", settings: {color: {}}}), "INVALID_ARGUMENT");
+        await error(api.setToolSettings({tool: "pen", settings: {color: {rgb: "#112233", opacity: 1, onLight: {rgb: "#112233", opacity: 1}}}}), "INVALID_ARGUMENT");
+        await error(api.setToolSettings({tool: "pen", settings: {opacity: 0.5}}), "UNSUPPORTED");
+        await error(api.setToolSettings({tool: "eraser", settings: {opacity: 0.5}}), "UNSUPPORTED");
+        await error(api.setToolSettings({tool: "pen", settings: {width: 5}, persistence: "user"}), "UNSUPPORTED");
         await error(api.setToolSettings({tool: "eraser", settings: {color: {rgb: "#123456", opacity: 1}}}), "UNSUPPORTED");
         await error(api.setSettings({changes: {toolbarPosition: "top"}}), "INVALID_ARGUMENT");
         await error(api.setSettings({changes: {toolbarPosition: "top", theme: "dark"}, persistence: "session"}), "INVALID_ARGUMENT");

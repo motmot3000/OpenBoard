@@ -215,6 +215,8 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     const int durableEraserWidthBefore = preferences->value("Board/EraserCircleWidthIndex", 1).toInt();
     const QColor originalPenLight = preferences->penColor(false);
     const QColor originalPenDark = preferences->penColor(true);
+    const qreal originalMarkerAlpha = preferences->markerAlpha();
+    const qreal durableMarkerAlphaBefore = preferences->value("Board/MarkerAlpha", 0.5).toDouble();
     bool ok = call("setSettings", {{"changes", QJsonObject{{"toolbarPosition", original ? "bottom" : "top"}}},
         {"persistence", "session"}}).value("ok").toBool();
     setting->set(original); // A durable native change must survive removal of the overlay.
@@ -226,7 +228,8 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= call("setToolSettings", {
         {"tool", "pen"},
         {"settings", QJsonObject{{"presetIndex", sessionPenWidth},
-                                 {"color", QJsonObject{{"rgb", "#13579B"}, {"opacity", 0.8}}}}}
+                                 {"color", QJsonObject{{"onLight", QJsonObject{{"rgb", "#13579B"}, {"opacity", 0.8}}},
+                                                       {"onDark", QJsonObject{{"rgb", "#AACCFF"}, {"opacity", 0.9}}}}}}}
     }).value("ok").toBool();
     ok &= call("setToolSettings", {
         {"tool", "eraser"},
@@ -234,15 +237,33 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     }).value("ok").toBool();
     ok &= call("setToolSettings", {
         {"tool", "marker"},
-        {"settings", QJsonObject{{"presetIndex", sessionMarkerWidth}}}
+        {"settings", QJsonObject{{"presetIndex", sessionMarkerWidth}, {"opacity", 0.25}}}
     }).value("ok").toBool();
     ok &= preferences->penWidthIndex() == sessionPenWidth
         && preferences->eraserWidthIndex() == sessionEraserWidth
         && preferences->markerWidthIndex() == sessionMarkerWidth
         && preferences->penColor(false).rgb() == QColor("#13579B").rgb()
-        && preferences->penColor(true).rgb() == QColor("#13579B").rgb()
+        && preferences->penColor(true).rgb() == QColor("#AACCFF").rgb()
+        && qAbs(preferences->markerAlpha() - 0.25) < 0.001
+        && qAbs(preferences->markerColor(false).alphaF() - 0.25) < 0.01
+        && qAbs(preferences->value("Board/MarkerAlpha", 0.5).toDouble() - durableMarkerAlphaBefore) < 0.001
         && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore
         && preferences->value("Board/EraserCircleWidthIndex", 1).toInt() == durableEraserWidthBefore;
+    // Session free width overrides currentPenWidth() and clears cleanly on close.
+    ok &= call("setToolSettings", {
+        {"tool", "pen"},
+        {"settings", QJsonObject{{"width", 11.5}}}
+    }).value("ok").toBool()
+        && preferences->hasCustomPenWidth()
+        && qAbs(preferences->currentPenWidth() - 11.5) < 0.001;
+    // Durable custom width is unsupported; presets remain untouched.
+    const auto unsupportedDurableWidth = call("setToolSettings", {
+        {"tool", "pen"},
+        {"settings", QJsonObject{{"width", 9.0}}},
+        {"persistence", "user"}
+    });
+    ok &= !unsupportedDurableWidth.value("ok").toBool()
+        && unsupportedDurableWidth.value("error").toObject().value("code").toString() == "UNSUPPORTED";
     // A durable native change on marker width during the session takes effect and survives cleanup.
     const int durableMarkerWidth = (originalMarkerWidth + 2) % 3;
     preferences->setMarkerWidthIndex(durableMarkerWidth);
@@ -314,7 +335,7 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= !deniedWebShow.value("ok").toBool()
         && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
     widgetApi.close();
-    ok &= preferences->penWidthIndex() == sessionPenWidth;
+    ok &= preferences->hasCustomPenWidth() && qAbs(preferences->currentPenWidth() - 11.5) < 0.001;
 
     // A page widget reads and edits only the page that contains it.
     {
@@ -537,10 +558,13 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     api.close();
     ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path)
         && preferences->penWidthIndex() == originalPenWidth
+        && !preferences->hasCustomPenWidth()
         && preferences->eraserWidthIndex() == originalEraserWidth
         && preferences->markerWidthIndex() == durableMarkerWidth
         && preferences->penColor(false) == originalPenLight
         && preferences->penColor(true) == originalPenDark
+        && qAbs(preferences->markerAlpha() - originalMarkerAlpha) < 0.001
+        && qAbs(preferences->value("Board/MarkerAlpha", 0.5).toDouble() - durableMarkerAlphaBefore) < 0.001
         && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore
         && preferences->value("Board/EraserCircleWidthIndex", 1).toInt() == durableEraserWidthBefore;
     preferences->setMarkerWidthIndex(originalMarkerWidth);

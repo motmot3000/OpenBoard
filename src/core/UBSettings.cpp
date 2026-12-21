@@ -816,6 +816,11 @@ int UBSettings::penWidthIndex()
     return effectiveWidthIndex(mPenWidthOverrides, "Board/PenLineWidthIndex", 0);
 }
 
+bool UBSettings::hasCustomPenWidth() const
+{
+    return !mPenWidthOverrides.isEmpty() && mPenWidthOverrides.last().width.has_value();
+}
+
 
 void UBSettings::setPenWidthIndex(int index)
 {
@@ -825,6 +830,7 @@ void UBSettings::setPenWidthIndex(int index)
     }
     const int bounded = qBound(0, index, 2);
     const int previousIndex = penWidthIndex();
+    const bool previousCustom = hasCustomPenWidth();
     const qreal previousWidth = currentPenWidth();
     mPenWidthOverrides.clear();
     setValue("Board/PenLineWidthIndex", bounded);
@@ -833,7 +839,8 @@ void UBSettings::setPenWidthIndex(int index)
     {
         emit penWidthIndexChanged(currentIndex);
     }
-    if (currentIndex != previousIndex || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    if (currentIndex != previousIndex || previousCustom != hasCustomPenWidth()
+        || !qFuzzyCompare(currentPenWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -846,6 +853,7 @@ void UBSettings::setTemporaryPenWidthIndex(QObject* owner, int index)
         return;
     }
     const int previousIndex = penWidthIndex();
+    const bool previousCustom = hasCustomPenWidth();
     const qreal previousWidth = currentPenWidth();
     setTemporaryWidthOverride(mPenWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
     const int currentIndex = penWidthIndex();
@@ -853,7 +861,23 @@ void UBSettings::setTemporaryPenWidthIndex(QObject* owner, int index)
     {
         emit penWidthIndexChanged(currentIndex);
     }
-    if (currentIndex != previousIndex || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    if (currentIndex != previousIndex || previousCustom != hasCustomPenWidth()
+        || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryPenWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomPenWidth();
+    const qreal previousWidth = currentPenWidth();
+    setTemporaryWidthOverride(mPenWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentPenWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -862,6 +886,10 @@ void UBSettings::setTemporaryPenWidthIndex(QObject* owner, int index)
 
 qreal UBSettings::currentPenWidth()
 {
+    if (hasCustomPenWidth())
+    {
+        return *mPenWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (penWidthIndex())
@@ -956,6 +984,11 @@ int UBSettings::markerWidthIndex()
     return effectiveWidthIndex(mMarkerWidthOverrides, "Board/MarkerLineWidthIndex", 0);
 }
 
+bool UBSettings::hasCustomMarkerWidth() const
+{
+    return !mMarkerWidthOverrides.isEmpty() && mMarkerWidthOverrides.last().width.has_value();
+}
+
 
 void UBSettings::setMarkerWidthIndex(int index)
 {
@@ -965,6 +998,7 @@ void UBSettings::setMarkerWidthIndex(int index)
     }
     const int bounded = qBound(0, index, 2);
     const int previousIndex = markerWidthIndex();
+    const bool previousCustom = hasCustomMarkerWidth();
     const qreal previousWidth = currentMarkerWidth();
     mMarkerWidthOverrides.clear();
     setValue("Board/MarkerLineWidthIndex", bounded);
@@ -973,7 +1007,8 @@ void UBSettings::setMarkerWidthIndex(int index)
     {
         emit markerWidthIndexChanged(currentIndex);
     }
-    if (currentIndex != previousIndex || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    if (currentIndex != previousIndex || previousCustom != hasCustomMarkerWidth()
+        || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -986,6 +1021,7 @@ void UBSettings::setTemporaryMarkerWidthIndex(QObject* owner, int index)
         return;
     }
     const int previousIndex = markerWidthIndex();
+    const bool previousCustom = hasCustomMarkerWidth();
     const qreal previousWidth = currentMarkerWidth();
     setTemporaryWidthOverride(mMarkerWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
     const int currentIndex = markerWidthIndex();
@@ -993,7 +1029,23 @@ void UBSettings::setTemporaryMarkerWidthIndex(QObject* owner, int index)
     {
         emit markerWidthIndexChanged(currentIndex);
     }
-    if (currentIndex != previousIndex || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    if (currentIndex != previousIndex || previousCustom != hasCustomMarkerWidth()
+        || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryMarkerWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomMarkerWidth();
+    const qreal previousWidth = currentMarkerWidth();
+    setTemporaryWidthOverride(mMarkerWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -1002,6 +1054,10 @@ void UBSettings::setTemporaryMarkerWidthIndex(QObject* owner, int index)
 
 qreal UBSettings::currentMarkerWidth()
 {
+    if (hasCustomMarkerWidth())
+    {
+        return *mMarkerWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (markerWidthIndex())
@@ -1023,6 +1079,11 @@ qreal UBSettings::currentMarkerWidth()
     }
 
     return width;
+}
+
+qreal UBSettings::markerAlpha()
+{
+    return qBound(0.0, boardMarkerAlpha->get().toDouble(), 1.0);
 }
 
 
@@ -1087,7 +1148,13 @@ QList<QColor> UBSettings::markerColors(bool onDarkBackground)
         selected->setColors(normalized);
     }
 
-    return normalized.mid(0, colorPaletteSize);
+    QList<QColor> result = normalized.mid(0, colorPaletteSize);
+    const qreal alpha = markerAlpha();
+    for (QColor& entry : result)
+    {
+        entry.setAlphaF(alpha);
+    }
+    return result;
 }
 
 
@@ -1152,6 +1219,11 @@ int UBSettings::eraserWidthIndex()
     return effectiveWidthIndex(mEraserWidthOverrides, "Board/EraserCircleWidthIndex", 1);
 }
 
+bool UBSettings::hasCustomEraserWidth() const
+{
+    return !mEraserWidthOverrides.isEmpty() && mEraserWidthOverrides.last().width.has_value();
+}
+
 void UBSettings::setEraserWidthIndex(int index)
 {
     if (isPolicyManaged("Board/EraserCircleWidthIndex"))
@@ -1160,10 +1232,12 @@ void UBSettings::setEraserWidthIndex(int index)
     }
     const int bounded = qBound(0, index, 2);
     const int previousIndex = eraserWidthIndex();
+    const bool previousCustom = hasCustomEraserWidth();
     const qreal previousWidth = currentEraserWidth();
     mEraserWidthOverrides.clear();
     setValue("Board/EraserCircleWidthIndex", bounded);
-    if (eraserWidthIndex() != previousIndex || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    if (eraserWidthIndex() != previousIndex || previousCustom != hasCustomEraserWidth()
+        || !qFuzzyCompare(currentEraserWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -1176,9 +1250,26 @@ void UBSettings::setTemporaryEraserWidthIndex(QObject* owner, int index)
         return;
     }
     const int previousIndex = eraserWidthIndex();
+    const bool previousCustom = hasCustomEraserWidth();
     const qreal previousWidth = currentEraserWidth();
     setTemporaryWidthOverride(mEraserWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
-    if (eraserWidthIndex() != previousIndex || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    if (eraserWidthIndex() != previousIndex || previousCustom != hasCustomEraserWidth()
+        || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryEraserWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomEraserWidth();
+    const qreal previousWidth = currentEraserWidth();
+    setTemporaryWidthOverride(mEraserWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentEraserWidth(), previousWidth))
     {
         emit toolSettingsChanged();
     }
@@ -1234,11 +1325,11 @@ void UBSettings::setUserToolColor(bool marker, const QColor& onLight, const QCol
     {
         if (onLight.isValid())
         {
-            overrides[i].onLight = {};
+            overrides[i].onLight = QColor();
         }
         if (onDark.isValid())
         {
-            overrides[i].onDark = {};
+            overrides[i].onDark = QColor();
         }
         if (!overrides.at(i).onLight.isValid() && !overrides.at(i).onDark.isValid())
         {
@@ -1288,6 +1379,80 @@ void UBSettings::setUserToolColor(bool marker, const QColor& onLight, const QCol
     }
 }
 
+void UBSettings::setTemporaryMarkerAlpha(QObject* owner, qreal alpha)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const qreal bounded = qBound(0.0, alpha, 1.0);
+    const qreal previousAlpha = markerAlpha();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    trackTemporaryToolOwner(owner);
+    boardMarkerAlpha->setTemporary(owner, bounded);
+    for (auto& entry : mMarkerColorOverrides)
+    {
+        if (entry.owner == owner)
+        {
+            if (entry.onLight.isValid())
+            {
+                entry.onLight.setAlphaF(bounded);
+            }
+            if (entry.onDark.isValid())
+            {
+                entry.onDark.setAlphaF(bounded);
+            }
+        }
+    }
+    const bool changed = !qFuzzyCompare(markerAlpha() + 1.0, previousAlpha + 1.0)
+        || markerColor(false) != previousLight || markerColor(true) != previousDark;
+    if (changed)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setUserMarkerAlpha(qreal alpha)
+{
+    if (isPolicyManaged(boardMarkerAlpha->path()))
+    {
+        return;
+    }
+    const qreal bounded = qBound(0.0, alpha, 1.0);
+    const qreal previousAlpha = markerAlpha();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    const QList<QObject*> owners = mTemporaryToolOwners.values();
+    for (QObject* owner : owners)
+    {
+        boardMarkerAlpha->clearTemporary(owner);
+    }
+    for (auto& entry : mMarkerColorOverrides)
+    {
+        if (entry.onLight.isValid())
+        {
+            entry.onLight.setAlphaF(bounded);
+        }
+        if (entry.onDark.isValid())
+        {
+            entry.onDark.setAlphaF(bounded);
+        }
+    }
+    boardMarkerLightBackgroundColors->setAlpha(bounded);
+    boardMarkerLightBackgroundSelectedColors->setAlpha(bounded);
+    boardMarkerDarkBackgroundColors->setAlpha(bounded);
+    boardMarkerDarkBackgroundSelectedColors->setAlpha(bounded);
+    boardMarkerAlpha->set(bounded);
+    if (!qFuzzyCompare(markerAlpha() + 1.0, previousAlpha + 1.0)
+        || markerColor(false) != previousLight || markerColor(true) != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
 void UBSettings::clearTemporaryToolSettings(QObject* owner)
 {
     if (!owner)
@@ -1298,9 +1463,13 @@ void UBSettings::clearTemporaryToolSettings(QObject* owner)
     const int prevPenIdx = penWidthIndex();
     const int prevMarkerIdx = markerWidthIndex();
     const int prevEraserIdx = eraserWidthIndex();
+    const bool prevPenCustom = hasCustomPenWidth();
+    const bool prevMarkerCustom = hasCustomMarkerWidth();
+    const bool prevEraserCustom = hasCustomEraserWidth();
     const qreal prevPenWidth = currentPenWidth();
     const qreal prevMarkerWidth = currentMarkerWidth();
     const qreal prevEraserWidth = currentEraserWidth();
+    const qreal prevMarkerAlpha = markerAlpha();
     const QColor prevPenLight = penColor(false);
     const QColor prevPenDark = penColor(true);
     const QColor prevMarkerLight = markerColor(false);
@@ -1321,12 +1490,16 @@ void UBSettings::clearTemporaryToolSettings(QObject* owner)
     removeOwner(mEraserWidthOverrides);
     removeOwner(mPenColorOverrides);
     removeOwner(mMarkerColorOverrides);
+    boardMarkerAlpha->clearTemporary(owner);
 
     const bool penIdxChanged = penWidthIndex() != prevPenIdx;
     const bool markerIdxChanged = markerWidthIndex() != prevMarkerIdx;
-    const bool colorsChanged = penColor(false) != prevPenLight || penColor(true) != prevPenDark
+    const bool alphaChanged = !qFuzzyCompare(markerAlpha() + 1.0, prevMarkerAlpha + 1.0);
+    const bool colorsChanged = alphaChanged || penColor(false) != prevPenLight || penColor(true) != prevPenDark
         || markerColor(false) != prevMarkerLight || markerColor(true) != prevMarkerDark;
     const bool widthsChanged = penIdxChanged || markerIdxChanged || eraserWidthIndex() != prevEraserIdx
+        || hasCustomPenWidth() != prevPenCustom || hasCustomMarkerWidth() != prevMarkerCustom
+        || hasCustomEraserWidth() != prevEraserCustom
         || !qFuzzyCompare(currentPenWidth(), prevPenWidth)
         || !qFuzzyCompare(currentMarkerWidth(), prevMarkerWidth)
         || !qFuzzyCompare(currentEraserWidth(), prevEraserWidth);
@@ -1396,6 +1569,10 @@ void UBSettings::setEraserStrongWidth(qreal width)
 
 qreal UBSettings::currentEraserWidth()
 {
+    if (hasCustomEraserWidth())
+    {
+        return *mEraserWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (eraserWidthIndex())

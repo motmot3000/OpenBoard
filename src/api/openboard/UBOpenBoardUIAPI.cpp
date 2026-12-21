@@ -39,6 +39,59 @@
 #include <QPointer>
 #include <QScrollBar>
 
+namespace
+{
+    constexpr qreal PenMarkerMinWidth = 0.5;
+    constexpr qreal PenMarkerMaxWidth = 50.0;
+    constexpr qreal EraserMinWidth = 1.0;
+    constexpr qreal EraserMaxWidth = 256.0;
+
+    bool parseToolColor(const QJsonValue& value, QColor& onLight, QColor& onDark)
+    {
+        onLight = QColor();
+        onDark = QColor();
+        if (!value.isObject())
+        {
+            return false;
+        }
+        const QJsonObject obj = value.toObject();
+        const bool hasFlat = obj.contains("rgb") || obj.contains("opacity");
+        const bool hasThemed = obj.contains("onLight") || obj.contains("onDark");
+        if (hasFlat == hasThemed)
+        {
+            return false;
+        }
+        if (hasFlat)
+        {
+            const QColor parsed = UBAPIValue::color(value);
+            if (!parsed.isValid())
+            {
+                return false;
+            }
+            onLight = parsed;
+            onDark = parsed;
+            return true;
+        }
+        if (obj.contains("onLight"))
+        {
+            onLight = UBAPIValue::color(obj.value("onLight"));
+            if (!onLight.isValid())
+            {
+                return false;
+            }
+        }
+        if (obj.contains("onDark"))
+        {
+            onDark = UBAPIValue::color(obj.value("onDark"));
+            if (!onDark.isValid())
+            {
+                return false;
+            }
+        }
+        return onLight.isValid() || onDark.isValid();
+    }
+}
+
 QJsonObject UBOpenBoardAPI::viewState() const
 {
     auto* board = UBApplication::boardController;
@@ -107,20 +160,31 @@ QJsonObject UBOpenBoardAPI::toolCapabilities() const
     const QJsonArray persistence = UBAPIProfiles::Internal.testFlag(hostProfile())
         ? QJsonArray{"session", "user"}
         : QJsonArray{"session"};
+    const QJsonArray colorThemes{"onLight", "onDark"};
+    const QJsonObject inkWidthRange{{"min", PenMarkerMinWidth}, {"max", PenMarkerMaxWidth}};
+    const QJsonObject eraserWidthRange{{"min", EraserMinWidth}, {"max", EraserMaxWidth}};
     return {{"pen", QJsonObject{{"color", true},
+                                {"colorThemes", colorThemes},
                                 {"widthPresets", QJsonArray{s->boardPenFineWidth->get().toDouble(),
                                                             s->boardPenMediumWidth->get().toDouble(),
                                                             s->boardPenStrongWidth->get().toDouble()}},
+                                {"widthRange", inkWidthRange},
+                                {"opacity", false},
                                 {"persistence", persistence}}},
             {"marker", QJsonObject{{"color", true},
+                                   {"colorThemes", colorThemes},
                                    {"widthPresets", QJsonArray{s->boardMarkerFineWidth->get().toDouble(),
                                                                s->boardMarkerMediumWidth->get().toDouble(),
                                                                s->boardMarkerStrongWidth->get().toDouble()}},
+                                   {"widthRange", inkWidthRange},
+                                   {"opacity", true},
                                    {"persistence", persistence}}},
             {"eraser", QJsonObject{{"color", false},
                                    {"widthPresets", QJsonArray{s->eraserFineWidth(),
                                                                s->eraserMediumWidth(),
                                                                s->eraserStrongWidth()}},
+                                   {"widthRange", eraserWidthRange},
+                                   {"opacity", false},
                                    {"persistence", persistence}}}};
 }
 
@@ -169,19 +233,32 @@ void UBOpenBoardAPI::registerUICommands()
         if (guard && !isClosed()) finish(id, settings());
     }, UBAPIProfiles::Internal);
 
+    const QJsonObject toolColorSchema = objectSchema({
+        {"rgb", string()},
+        {"opacity", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+        {"onLight", colorSchema()},
+        {"onDark", colorSchema()}
+    });
     registerCommand("setToolSettings", objectSchema({
         {"tool", enumeration({"pen", "marker", "eraser"})},
-        {"settings", objectSchema({{"color", colorSchema()},
-                                   {"presetIndex", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}}})},
+        {"settings", objectSchema({{"color", toolColorSchema},
+                                   {"presetIndex", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}},
+                                   {"width", number()},
+                                   {"opacity", QJsonObject{{"type", "number"}, {"minimum", 0}, {"maximum", 1}}}})},
         {"persistence", enumeration({"session", "user"})}
     }, {"tool", "settings"}), [this, preferences](const QString& id, const QJsonObject& args)
     {
         const auto changes = args.value("settings").toObject();
         const QString tool = args.value("tool").toString();
         const QString persistence = args.value("persistence").toString("session");
-        if (changes.isEmpty() || (changes.contains("color") && !color(changes.value("color")).isValid()))
+        if (changes.isEmpty())
         {
             fail(id, "INVALID_ARGUMENT", "Supply valid tool settings.");
+            return;
+        }
+        if (changes.contains("presetIndex") && changes.contains("width"))
+        {
+            fail(id, "INVALID_ARGUMENT", "Cannot specify both presetIndex and width.");
             return;
         }
         if (tool == "eraser" && changes.contains("color"))
@@ -189,11 +266,39 @@ void UBOpenBoardAPI::registerUICommands()
             fail(id, "UNSUPPORTED", "The eraser has no color setting.");
             return;
         }
+        if (tool != "marker" && changes.contains("opacity"))
+        {
+            fail(id, "UNSUPPORTED", "Only the marker has an opacity setting.");
+            return;
+        }
+        QColor onLight;
+        QColor onDark;
+        if (changes.contains("color") && !parseToolColor(changes.value("color"), onLight, onDark))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply valid tool colors.");
+            return;
+        }
+        if (changes.contains("width"))
+        {
+            const qreal width = changes.value("width").toDouble();
+            const qreal minWidth = tool == "eraser" ? EraserMinWidth : PenMarkerMinWidth;
+            const qreal maxWidth = tool == "eraser" ? EraserMaxWidth : PenMarkerMaxWidth;
+            if (width < minWidth || width > maxWidth)
+            {
+                fail(id, "INVALID_ARGUMENT", "The tool width is outside the supported range.");
+                return;
+            }
+        }
         const bool durable = persistence == "user";
         if (durable && !UBAPIProfiles::Internal.testFlag(hostProfile()))
         {
             fail(id, "PERMISSION_DENIED", "Persistent tool settings are restricted to internal hosts.",
                  {{"hostProfile", UBAPIProfiles::name(hostProfile())}});
+            return;
+        }
+        if (durable && changes.contains("width"))
+        {
+            fail(id, "UNSUPPORTED", "Custom tool widths are only supported with session persistence.");
             return;
         }
         const auto target = context();
@@ -237,20 +342,51 @@ void UBOpenBoardAPI::registerUICommands()
                 }
             }
         }
+        else if (changes.contains("width"))
+        {
+            const qreal width = changes.value("width").toDouble();
+            if (tool == "pen")
+            {
+                preferences->setTemporaryPenWidth(this, width);
+            }
+            else if (tool == "marker")
+            {
+                preferences->setTemporaryMarkerWidth(this, width);
+            }
+            else
+            {
+                preferences->setTemporaryEraserWidth(this, width);
+            }
+        }
         if (!guard || isClosed())
         {
             return;
         }
         if (changes.contains("color"))
         {
-            const QColor parsed = color(changes.value("color"));
             if (durable)
             {
-                preferences->setUserToolColor(tool == "marker", parsed, parsed);
+                preferences->setUserToolColor(tool == "marker", onLight, onDark);
             }
             else
             {
-                preferences->setTemporaryToolColor(this, tool == "marker", parsed, parsed);
+                preferences->setTemporaryToolColor(this, tool == "marker", onLight, onDark);
+            }
+        }
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (changes.contains("opacity"))
+        {
+            const qreal alpha = changes.value("opacity").toDouble();
+            if (durable)
+            {
+                preferences->setUserMarkerAlpha(alpha);
+            }
+            else
+            {
+                preferences->setTemporaryMarkerAlpha(this, alpha);
             }
         }
         if (!guard || isClosed())

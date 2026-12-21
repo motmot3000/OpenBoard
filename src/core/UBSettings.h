@@ -68,6 +68,7 @@ class UBSettings : public QObject
         void save();
 
         int penWidthIndex();
+        bool hasCustomPenWidth() const;
 
         qreal currentPenWidth();
 
@@ -79,7 +80,9 @@ class UBSettings : public QObject
 
         // Marker related
         int markerWidthIndex();
+        bool hasCustomMarkerWidth() const;
         qreal currentMarkerWidth();
+        qreal markerAlpha();
         int markerColorIndex();
         QColor currentMarkerColor();
         QColor markerColor(bool onDarkBackground);
@@ -93,6 +96,7 @@ class UBSettings : public QObject
 
         // Eraser related
         int eraserWidthIndex();
+        bool hasCustomEraserWidth() const;
         qreal eraserFineWidth();
         qreal eraserMediumWidth();
         qreal eraserStrongWidth();
@@ -504,8 +508,13 @@ class UBSettings : public QObject
         void setTemporaryPenWidthIndex(QObject* owner, int index);
         void setTemporaryMarkerWidthIndex(QObject* owner, int index);
         void setTemporaryEraserWidthIndex(QObject* owner, int index);
+        void setTemporaryPenWidth(QObject* owner, qreal width);
+        void setTemporaryMarkerWidth(QObject* owner, qreal width);
+        void setTemporaryEraserWidth(QObject* owner, qreal width);
         void setTemporaryToolColor(QObject* owner, bool marker, const QColor& onLight, const QColor& onDark);
         void setUserToolColor(bool marker, const QColor& onLight, const QColor& onDark);
+        void setTemporaryMarkerAlpha(QObject* owner, qreal alpha);
+        void setUserMarkerAlpha(qreal alpha);
         void clearTemporaryToolSettings(QObject* owner);
         void clearAllTemporaryToolSettings();
         bool sync();

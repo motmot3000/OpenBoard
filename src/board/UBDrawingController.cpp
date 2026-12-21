@@ -364,14 +364,7 @@ void UBDrawingController::setMarkerColor(bool onDarkBackground, const QColor& co
 
 void UBDrawingController::setMarkerAlpha(qreal alpha)
 {
-    UBSettings::settings()->boardMarkerLightBackgroundColors->setAlpha(alpha);
-    UBSettings::settings()->boardMarkerLightBackgroundSelectedColors->setAlpha(alpha);
-
-    UBSettings::settings()->boardMarkerDarkBackgroundColors->setAlpha(alpha);
-    UBSettings::settings()->boardMarkerDarkBackgroundSelectedColors->setAlpha(alpha);
-
-    UBSettings::settings()->boardMarkerAlpha->set(alpha);
-
+    UBSettings::settings()->setUserMarkerAlpha(alpha);
     emit colorPaletteChanged();
 }
 

@@ -113,7 +113,7 @@ viewport; `viewChanged` carries the same object. Resizing the window can change
 | Command | Profiles | Notes |
 |---|---|---|
 | `setTool({ tool })` | Board | `pen`, `eraser`, `marker`, `selector`, `interact`, `hand`, `zoomIn`, `zoomOut`, `pointer`, `line`, `text`, `capture` |
-| `setToolSettings({ tool, settings, persistence? })` | Board | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) and `color` (not on eraser); `persistence` defaults to `"session"` (restored when the host closes without modifying user preferences), `"user"` is restricted to `tutorial` and `test-host` (`PERMISSION_DENIED` otherwise) |
+| `setToolSettings({ tool, settings, persistence? })` | Board | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) or free `width` (`widthRange` per tool in `getCapabilities().toolSettings`, session-only, mutually exclusive with `presetIndex`, reported as `presetIndex: null`), `color` (`{ rgb, opacity }` for both backgrounds or `{ onLight?, onDark? }`, not on eraser; reported as active `color` plus `colors: { onLight, onDark }`), and `opacity` (`0..1` on `marker` only, backed by `boardMarkerAlpha`); `persistence` defaults to `"session"` (restored when the host closes without modifying user preferences), `"user"` is restricted to `tutorial` and `test-host` (`PERMISSION_DENIED` otherwise) |
 | `setBackground({ documentId, pageId, dark, ruling })` | Board | `ruling`: an `id` of the background catalog |
 | `setView({ documentId, pageId, zoom, center })` | Board | Absolute `zoom` (`0.1..20`) and scene `center: { x, y }` |
 | `setMode({ mode })` | Internal | `board`, `documents`, `desktop`, `web` |

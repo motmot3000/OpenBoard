@@ -402,11 +402,25 @@ QJsonObject UBOpenBoardAPI::state() const
     snapshot.insert("mode", modeName());
     snapshot.insert("tool", toolName(UBDrawingController::drawingController()->stylusTool()));
     snapshot.insert("toolSettings", QJsonObject{
-        {"pen", QJsonObject{{"color", UBAPIValue::color(preferences->penColor(dark))}, {"width", preferences->currentPenWidth()},
-                            {"presetIndex", preferences->penWidthIndex()}}},
-        {"marker", QJsonObject{{"color", UBAPIValue::color(preferences->markerColor(dark))}, {"width", preferences->currentMarkerWidth()},
-                               {"presetIndex", preferences->markerWidthIndex()}}},
-        {"eraser", QJsonObject{{"width", preferences->currentEraserWidth()}, {"presetIndex", preferences->eraserWidthIndex()}}}});
+        {"pen", QJsonObject{
+            {"color", UBAPIValue::color(preferences->penColor(dark))},
+            {"colors", QJsonObject{{"onLight", UBAPIValue::color(preferences->penColor(false))},
+                                   {"onDark", UBAPIValue::color(preferences->penColor(true))}}},
+            {"width", preferences->currentPenWidth()},
+            {"presetIndex", preferences->hasCustomPenWidth() ? QJsonValue(QJsonValue::Null)
+                                                             : QJsonValue(preferences->penWidthIndex())}}},
+        {"marker", QJsonObject{
+            {"color", UBAPIValue::color(preferences->markerColor(dark))},
+            {"colors", QJsonObject{{"onLight", UBAPIValue::color(preferences->markerColor(false))},
+                                   {"onDark", UBAPIValue::color(preferences->markerColor(true))}}},
+            {"width", preferences->currentMarkerWidth()},
+            {"presetIndex", preferences->hasCustomMarkerWidth() ? QJsonValue(QJsonValue::Null)
+                                                                : QJsonValue(preferences->markerWidthIndex())},
+            {"opacity", preferences->markerAlpha()}}},
+        {"eraser", QJsonObject{
+            {"width", preferences->currentEraserWidth()},
+            {"presetIndex", preferences->hasCustomEraserWidth() ? QJsonValue(QJsonValue::Null)
+                                                                : QJsonValue(preferences->eraserWidthIndex())}}}});
     snapshot.insert("history", QJsonObject{{"canUndo", history && history->canUndo()},
                                            {"canRedo", history && history->canRedo()},
                                            {"index", history ? history->index() : 0}});
