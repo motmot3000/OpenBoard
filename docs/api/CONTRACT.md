@@ -239,6 +239,10 @@ Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, 
 - **Widget-capable profiles (scoped strictly to the owning widget bridge):**
   `widgetEntered`, `widgetLeft`, `widgetRemoving`, `widgetDropped`
 
+Automatic view adjustments during layout emit `viewChanged` with origin
+`system` and a null `requestId`. A resize triggered synchronously by an API
+command retains that command's origin and request ID.
+
 `objectChanged` carries `{ object, phase, interaction, changedProperties }`.
 `phase` is `end` once the change is committed by a gesture, a command, an undo
 or a redo. A user manipulation on the board (drag, resize, rotate) also reports

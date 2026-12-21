@@ -225,6 +225,11 @@
             "setView({fit: 'content'}) did not frame page annotations: " + JSON.stringify(contentFit));
         assert(events.slice(viewEventIndex).some(event => event.type === "viewChanged" && event.origin === "api"),
             "setView({fit: 'content'}) did not publish an API viewChanged event.");
+        const resizeFrom = events.length;
+        assert(await native("runContentInteraction", "resizeView"), "Cannot resize the board view.");
+        const resizeEvents = events.slice(resizeFrom).filter(event => event.type === "viewChanged");
+        assert(resizeEvents.length && resizeEvents.every(event => event.origin === "system" && event.requestId === null),
+            "Automatic viewport adjustment must have system origin.");
         await success(api.goToPage(target));
         const fitCleanupPages = await success(api.getPages({documentId}));
         await success(api.deletePage({...fitTarget, expectedRevision: fitCleanupPages.documentRevision, confirmation: "none"}));
