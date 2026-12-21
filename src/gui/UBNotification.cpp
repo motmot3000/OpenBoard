@@ -248,13 +248,13 @@ QList<QWidget*> UBNotification::obstacles() const
     QList<QWidget*> obstacles;
 
     // messages are shown in the same corner
-    for (UBMessageWindow* message : mAnchor->findChildren<UBMessageWindow*>(Qt::FindDirectChildrenOnly))
+    for (UBMessageWindow* message : mAnchor->findChildren<UBMessageWindow*>(QString(), Qt::FindDirectChildrenOnly))
     {
         obstacles << message;
     }
 
     // the stylus palette of the board, created again when its orientation changes
-    for (UBStylusPalette* stylusPalette : parentWidget()->findChildren<UBStylusPalette*>(Qt::FindDirectChildrenOnly))
+    for (UBStylusPalette* stylusPalette : parentWidget()->findChildren<UBStylusPalette*>(QString(), Qt::FindDirectChildrenOnly))
     {
         obstacles << stylusPalette;
     }
