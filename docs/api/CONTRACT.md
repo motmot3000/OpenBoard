@@ -152,7 +152,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | Command | Profiles | Notes |
 |---|---|---|
 | `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes, bottom to top |
-| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
+| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor; see `operations` below for the exceptions that let protected objects be unlocked or returned to the content layer |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background?, widgetData? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets an image or SVG as the scene background (replacing any prior background in one undo step; `UNSUPPORTED` on widgets, media and native tools); `widgetData` sets initial widget string preferences (0..128 keys, keys 1..256 chars, ≤ 2 MiB) before the widget first loads (`UNSUPPORTED` on non-widget objects) |
