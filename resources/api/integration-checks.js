@@ -135,6 +135,11 @@
             "The native tool resource did not create a native tool object.");
         assert(toolResult.geometry && toolResult.geometry.width > 0 && toolResult.geometry.height > 0,
             "The native tool insertion did not report its effective geometry.");
+        assert(tool.role === "tool" && !tool.operations.includes("remove")
+            && JSON.stringify(tool.operations) === JSON.stringify(capabilities.objectDescriptors[tool.type].operations),
+            "A native instrument must announce exactly the operations the API accepts.");
+        await error(api.removeObject({...target, objectId: tool.objectId}), "UNSUPPORTED");
+        assert(vector.operations.includes("remove"), "An inserted resource must announce its removal.");
         const image = (await success(add({url: files.image}))).object;
         assert(image.type === "image", "A raster resource has the wrong type.");
         await success(add({url: files.remote}));

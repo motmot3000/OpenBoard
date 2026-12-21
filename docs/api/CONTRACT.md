@@ -125,7 +125,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | Command | Profiles | Notes |
 |---|---|---|
 | `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes, bottom to top |
-| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when protected) |
+| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
@@ -142,8 +142,10 @@ Object commands and object events return one descriptor shape.
 keys of every descriptor of that type, `editable` lists every change that
 `updateObject` accepts for at least one object of that type. Shapes add
 `editableByShape` (`rect`, `ellipse`, `line`, `arrow`), as boxes and lines take
-different coordinates. The `editableProperties` of a descriptor list the
-changes accepted for that object now.
+different coordinates. `operations` lists the operations an unprotected object
+of that type accepts. The `editableProperties` and `operations` of a
+descriptor list what is accepted for that object now; edits also require its
+page to be the current page.
 
 | Key | Content |
 |---|---|
@@ -157,6 +159,7 @@ changes accepted for that object now.
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
+| `operations` | Accepted operations, empty when protected: `move`, `resize` and `rotate` through `updateObject` (strokes do not rotate), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject` |
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |

@@ -98,7 +98,7 @@ namespace
     {
         QStringList properties{"objectId", "type", "role", "bounds", "geometry", "selected", "visible", "opacity",
                                "protection", "zOrder", "parentId", "childIds", "resourceId", "resourceOrigin",
-                               "editableProperties"};
+                               "editableProperties", "operations"};
         if (type == "text")
         {
             properties << "text" << "contentWidth" << "style";
@@ -139,6 +139,38 @@ namespace
             properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color";
         }
         return properties;
+    }
+
+    // Commands accepted for an unprotected object: what updateObject can change, then removeObject,
+    // which needs the native item delegate, and duplicateObject.
+    QStringList operations(const QStringList& editable, bool removable)
+    {
+        QStringList result;
+        if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
+        {
+            result << "move";
+        }
+        if (editable.contains("geometry.width") || editable.contains("geometry.x2"))
+        {
+            result << "resize";
+        }
+        if (editable.contains("geometry.sceneTransform"))
+        {
+            result << "rotate";
+        }
+        if (removable)
+        {
+            result << "remove";
+        }
+        result << "duplicate";
+        return result;
+    }
+
+    // Native instruments other than the curtain have no item delegate.
+    bool removable(const QString& type)
+    {
+        static const QStringList instruments{"ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+        return !instruments.contains(type);
     }
 
     // Native instruments sit on the page without being part of its content.
@@ -293,7 +325,8 @@ QJsonObject UBAPIObjectObserver::descriptors()
     for (const QString& type : objectTypes())
     {
         QJsonObject descriptor{{"readable", QJsonArray::fromStringList(readableProperties(type))},
-                               {"editable", QJsonArray::fromStringList(editableProperties(type))}};
+                               {"editable", QJsonArray::fromStringList(editableProperties(type))},
+                               {"operations", QJsonArray::fromStringList(operations(editableProperties(type), removable(type)))}};
         if (type == "shape")
         {
             QStringList editable;
@@ -422,11 +455,13 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             object.insert("media", QJsonObject{{"state", media->isPlaying() ? "playing" : media->isPaused() ? "paused" : "stopped"},
                 {"position", static_cast<double>(media->mediaPosition())},
                 {"duration", static_cast<double>(media->mediaDuration())}});
-        result.objects.insert(id, object);
         // Same rule as the edit commands: a locked parent or child, or the page background, blocks every change.
-        result.objects[id].insert("editableProperties", UBGraphicsItem::isProtected(graphics)
-                                  ? QJsonArray{}
-                                  : QJsonArray::fromStringList(editable));
+        const bool isProtected = UBGraphicsItem::isProtected(graphics);
+        const bool hasDelegate = UBGraphicsItem::Delegate(graphics) != nullptr;
+        object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
+        object.insert("operations", isProtected ? QJsonArray{}
+                                                : QJsonArray::fromStringList(operations(editable, hasDelegate)));
+        result.objects.insert(id, object);
         objectIds.insert(graphics, id);
         anchors.insert(id, graphics);
         stacking.emplace_back(stackKey(*graphics, paintIndex), id);
@@ -471,9 +506,9 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         {
             return UBGraphicsItem::isProtected(polygon);
         });
-        object.insert("editableProperties", isProtected
-                      ? QJsonArray{}
-                      : QJsonArray::fromStringList(editableProperties("stroke")));
+        const QStringList editable = editableProperties("stroke");
+        object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
+        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

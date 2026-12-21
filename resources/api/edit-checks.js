@@ -75,7 +75,7 @@
         const ungrouped = (await success(api.getObjects(target))).objects.map(object => object.objectId);
         await native([text.objectId, shape.objectId], "group");
         const group = (await success(api.getObjects(target))).objects.find(object => object.type === "group" && !ungrouped.includes(object.objectId));
-        assert(group && group.editableProperties.length > 0, "The native group is missing or not editable.");
+        assert(group && group.editableProperties.length > 0 && group.operations.includes("remove"), "The native group is missing or not editable.");
         const grouped = await read(shape.objectId);
         await success(api.removeObject(Object.assign({objectId: shape.objectId}, target)));
         await history("undo");
@@ -83,8 +83,10 @@
         await history("redo");
         await history("undo");
         await native([shape.objectId], "lock");
-        assert((await read(shape.objectId)).editableProperties.length === 0, "A locked object must not advertise editable properties.");
-        assert((await read(group.objectId)).editableProperties.length === 0, "A group with a locked member must not advertise editable properties.");
+        const lockedShape = await read(shape.objectId);
+        const lockedGroup = await read(group.objectId);
+        assert(lockedShape.editableProperties.length === 0 && lockedShape.operations.length === 0, "A locked object must not advertise edits.");
+        assert(lockedGroup.editableProperties.length === 0 && lockedGroup.operations.length === 0, "A group with a locked member must not advertise edits.");
         for (const id of [shape.objectId, group.objectId]) {
             for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
                 const result = await api[method](Object.assign({objectId: id}, target, method === "updateObject" ? {changes: {geometry: {width: 30}}} : {}));
