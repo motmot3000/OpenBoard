@@ -28,6 +28,13 @@
         const text = (await success(api.addText(Object.assign({}, target, {text: "Hello", geometry: {x: 20.25, y: -140.5, width: 240, height: 100},
             style: {fontFamily: "Sans Serif", fontSize: 20, color: {rgb: "#123456", opacity: 0.6}, align: "justify"}})))).object;
         assert(text.text === "Hello" && text.style.fontSize === 20 && text.style.align === "justify" && text.geometry.width === 240, "Text creation lost its frame or style.");
+        await history("undo");
+        const missingText = await api.getObject({...target, objectId: text.objectId});
+        assert(!missingText.ok && missingText.error.code === "NOT_FOUND", "Undo did not remove the new text.");
+        await history("redo");
+        const restoredText = await read(text.objectId);
+        assert(restoredText.text === text.text && restoredText.style.align === "justify" && near(restoredText.bounds, text.bounds),
+            "Redo changed the text, alignment or placement.");
         await native([text.objectId], "type");
         assert((await read(text.objectId)).text === "Hello native", "Native typing failed.");
         const changed = await edit(text.objectId, {text: "API edit", style: {fontSize: 28, bold: true, color: {rgb: "#AA3300", opacity: 0.8}}, geometry: {x: -40, width: 280}});

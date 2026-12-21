@@ -271,9 +271,14 @@
             fixture.startBundledWidgetCheck();
         });
         assert(widgetCheck.ok, widgetCheck.message || "Live bundled widget checks failed.");
+        const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const vector = (await success(add({resourceId: map.resourceId}))).object;
         assert(vector.type === "svg" && vector.resourceId === map.resourceId && vector.resourceOrigin === map.url,
             "Catalog insertion lost its source identity.");
+        await historyAction("undo");
+        await error(api.getObject({...target, objectId: vector.objectId}), "NOT_FOUND");
+        await historyAction("redo");
+        assert((await get(vector.objectId)).resourceId === map.resourceId, "Redo lost the resource identity.");
         const start = events.length;
         assert(await native("insertNativeResource", map.resourceId), "Native library insertion failed.");
         const nativeMap = (await objects()).find(object => object.objectId !== vector.objectId && object.resourceId === map.resourceId);
@@ -309,7 +314,6 @@
         assert((await get(image.objectId)).hiddenOnDisplay === true, "Image hiddenOnDisplay did not survive page reload.");
         await success(api.updateObject({...target, objectId: image.objectId, changes: {hiddenOnDisplay: false}}));
         // Adding background resources replaces any prior background with clean undo/redo and persistence.
-        const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const bgImg = (await success(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0}, background: true}))).object;
         assert(bgImg.role === "background" && bgImg.protection.background
             && JSON.stringify(bgImg.operations) === JSON.stringify(["background"]),
