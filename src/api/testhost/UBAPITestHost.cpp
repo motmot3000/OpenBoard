@@ -48,6 +48,7 @@
 #include "document/UBDocumentToc.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsTextItem.h"
+#include "domain/UBSceneContentChange.h"
 #include "gui/UBMainWindow.h"
 #include "web/UBWebController.h"
 

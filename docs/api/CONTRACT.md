@@ -233,6 +233,15 @@ Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, 
 - **Widget-capable profiles (scoped strictly to the owning widget bridge):**
   `widgetEntered`, `widgetLeft`, `widgetRemoving`, `widgetDropped`
 
+`objectChanged` carries `{ object, phase, interaction, changedProperties }`.
+`phase` is `end` once the change is committed by a gesture, a command, an undo
+or a redo. A user manipulation on the board (drag, resize, rotate) also reports
+`start` as soon as it changes the object, with `object` as it was before the
+gesture; exactly one `end` follows it. `interaction` is `move`, `resize`,
+`rotate`, `reorder` or `edit`. `changedProperties` lists the descriptor keys
+that changed, `zOrder` included when the object was restacked; it is empty only
+in an `end` whose manipulation brought the object back.
+
 Subscribe before requesting an initial snapshot (`getState`, `getPages`,
 `getObjects`), buffer incoming events, apply the snapshot at its returned
 `sequence`, and replay buffered events with strictly greater `sequence`.

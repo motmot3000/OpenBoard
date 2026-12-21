@@ -53,6 +53,10 @@ void UBGraphicsScene::endContentChange()
 void UBGraphicsScene::notifyContentChange()
 {
     mContentChangePending = true;
+    if (mContentChangeDepth != 0 && mContentGesture == ContentGesture::Manipulation)
+    {
+        emit contentManipulated();
+    }
     if (mContentChangeDepth != 0 || mContentChangeQueued)
         return;
     mContentChangeQueued = true;

@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -37,7 +38,9 @@
  * logical stroke uuid shared by its polygon fragments) and a JSON descriptor.
  * refresh() compares the new snapshot with the previous one and emits
  * objectCreated/objectChanged/objectRemoved, selectionChanged, and the gesture
- * completions strokeCommitted and eraseCommitted.
+ * completions strokeCommitted and eraseCommitted. A committed objectChanged has
+ * the phase "end"; a direct user manipulation also reports its first change with
+ * the phase "start", before it is committed.
  */
 class UBAPIObjectObserver final : public QObject
 {
@@ -73,7 +76,13 @@ signals:
     void objectEvent(const QString& type, const QJsonObject& data, const UBNativeChange& change);
 
 private:
+    // Reports the objects an open user manipulation has started to change.
+    void reportStart();
+
     std::weak_ptr<UBGraphicsScene> mScene;
     bool mCanUnlock = false;
     Snapshot mSnapshot;
+    // Interaction reported with the phase "start", by object, until the manipulation is committed.
+    QHash<QString, QString> mStarted;
+    bool mStartQueued = false;
 };

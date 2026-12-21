@@ -71,6 +71,9 @@
             return original && object.contourRevision !== original.contourRevision && JSON.stringify(object.bounds) === JSON.stringify(original.bounds);
         }), "Partial erasing must retain logical identities and detect changed contours inside unchanged bounds.");
         assert(contentEvents("eraseCommitted", start).length === 1 && contentEvents("eraseCommitted", start)[0].data.objects.length === 2, "The eraser did not report the affected logical strokes.");
+        assert(contentEvents("objectChanged", start).every(function (event) {
+            return event.data.phase === "end" && event.data.interaction === "edit" && event.data.changedProperties.includes("contourRevision");
+        }), "Partial erasing must be reported as an edit of the stroke contours.");
 
         start = events.length;
         await interaction("undo");
@@ -91,9 +94,12 @@
         await interaction("selectPen");
         const selected = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
         assert(selected.selected && contentEvents("selectionChanged", start).length === 1 && contentEvents("objectChanged", start).length === 0, "Selection was confused with a content edit.");
+        start = events.length;
         await interaction("movePen");
         const moved = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
         assert(Math.abs(moved.bounds.x - pen.bounds.x - 30) < 0.01 && Math.abs(moved.bounds.y - pen.bounds.y - 25) < 0.01, "A native group movement was not reflected in stroke geometry.");
+        const penMoves = contentEvents("objectChanged", start);
+        assert(penMoves.length === 1 && penMoves[0].data.phase === "end" && penMoves[0].data.interaction === "move" && penMoves[0].data.changedProperties.includes("bounds"), "A stroke movement was not reported as a move: " + JSON.stringify(penMoves));
         await interaction("undo");
         const restored = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
         assert(JSON.stringify(restored.bounds) === JSON.stringify(pen.bounds), "Undo did not restore the moved stroke geometry.");
@@ -149,15 +155,25 @@
                 start = events.length;
                 const applied = await new Promise(function (resolve) { fixture.runShapeInteraction(shape.objectId, action, resolve); });
                 assert(applied, "Cannot " + action + " the native " + kind + " shape.");
-                const edited = await readShape();
                 if (action === "select") {
+                    const edited = await readShape();
                     assert(edited.selected && contentEvents("selectionChanged", start).length === 1 && contentEvents("objectChanged", start).length === 0, "Shape selection was confused with editing.");
                     const selection = (await success(api.getState())).selection;
                     assert(JSON.stringify(selection) === JSON.stringify([shape.objectId]), "getState does not report the native selection: " + JSON.stringify(selection));
                 } else {
+                    // The manipulation stays open like a drag: its start is reported before the board accepts requests again.
+                    const busy = await api.getObjects(target);
+                    assert(!busy.ok && busy.error.code === "BUSY", "Objects were read during a native manipulation.");
+                    assert(await new Promise(function (resolve) { fixture.runShapeInteraction(shape.objectId, "release", resolve); }), "Cannot release the native " + action + '.');
+                    const edited = await readShape();
                     assert(JSON.stringify(edited.bounds) !== JSON.stringify(shape.bounds), "Native " + action + " did not update the shape bounds.");
                     const changes = contentEvents("objectChanged", start);
-                    assert(changes.length === 1 && changes[0].origin === "user" && changes[0].requestId === null, "Native shape editing lost its provenance.");
+                    assert(changes.length === 2 && changes.every(function (change) {
+                        return change.origin === "user" && change.requestId === null && change.data.object.objectId === shape.objectId
+                            && change.data.interaction === action && JSON.stringify(change.data.changedProperties) === '["bounds","geometry"]';
+                    }), "Native shape editing lost its provenance or interaction: " + JSON.stringify(changes));
+                    assert(changes[0].data.phase === "start" && JSON.stringify(changes[0].data.object.bounds) === JSON.stringify(shape.bounds)
+                        && changes[1].data.phase === "end" && JSON.stringify(changes[1].data.object) === JSON.stringify(edited), "A native " + action + " must report its start, then its end.");
                     await interaction("undo");
                     assert(JSON.stringify((await readShape()).bounds) === JSON.stringify(shape.bounds), "Undo did not restore the shape geometry after " + action + '.');
                     await interaction("redo");
@@ -215,7 +231,8 @@
             const others = function (list) { return ids(list).filter(function (id) { return id !== moved.objectId; }); };
             assert(JSON.stringify(others(after)) === JSON.stringify(others(before)), "Restacking one object reordered the others.");
             const changes = contentEvents("objectChanged", start);
-            assert(changes.length === 1 && changes[0].origin === "user" && changes[0].data.object.objectId === moved.objectId, "Restacking must report the moved object only: " + JSON.stringify(changes));
+            assert(changes.length === 1 && changes[0].origin === "user" && changes[0].data.object.objectId === moved.objectId
+                && changes[0].data.interaction === "reorder" && JSON.stringify(changes[0].data.changedProperties) === '["zOrder"]', "Restacking must report the moved object only: " + JSON.stringify(changes));
         };
         await restack("front");
         await restack("back");
@@ -235,7 +252,8 @@
         const others = function (list) { return ids(list).filter(function (id) { return id !== lowest.objectId; }); };
         assert(JSON.stringify(others(afterApi)) === JSON.stringify(others(beforeApi)), "Restacking through the API reordered the other objects.");
         const raisedChanges = contentEvents("objectChanged", start);
-        assert(raisedChanges.length === 1 && raisedChanges[0].origin === "api" && raisedChanges[0].data.object.objectId === lowest.objectId, "API restacking must report the moved object only: " + JSON.stringify(raisedChanges));
+        assert(raisedChanges.length === 1 && raisedChanges[0].origin === "api" && raisedChanges[0].data.object.objectId === lowest.objectId
+            && raisedChanges[0].data.phase === "end" && raisedChanges[0].data.interaction === "reorder", "API restacking must report the moved object only: " + JSON.stringify(raisedChanges));
         assert(contentEvents("selectionChanged", start).length === 0, "API restacking changed the selection.");
         await interaction("undo");
         assert(JSON.stringify(ids(await objects())) === JSON.stringify(ids(beforeApi)), "Undo did not restore the stacking order.");

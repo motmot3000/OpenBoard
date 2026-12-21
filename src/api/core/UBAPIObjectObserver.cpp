@@ -28,6 +28,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QSet>
+#include <QSizeF>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -353,6 +354,89 @@ namespace
                 result.append(it.key());
         return result;
     }
+
+    // Descriptor keys whose value differs. Selection and stacking are reported separately.
+    QStringList changedProperties(const QJsonObject& before, const QJsonObject& after)
+    {
+        QStringList keys = before.keys() + after.keys();
+        keys.removeDuplicates();
+        keys.sort();
+        QStringList result;
+        for (const QString& key : std::as_const(keys))
+        {
+            if (key != "selected" && key != "zOrder" && before.value(key) != after.value(key))
+            {
+                result.append(key);
+            }
+        }
+        return result;
+    }
+
+    // Size of an object's frame once placed in the scene.
+    QSizeF placedSize(const QJsonObject& geometry)
+    {
+        const QJsonArray transform = geometry.value("sceneTransform").toArray();
+        if (transform.size() != 9)
+        {
+            return {geometry.value("width").toDouble(), geometry.value("height").toDouble()};
+        }
+        const QJsonObject frame = geometry.value("localFrame").toObject();
+        return {std::hypot(transform.at(0).toDouble(), transform.at(1).toDouble()) * frame.value("width").toDouble(),
+                std::hypot(transform.at(3).toDouble(), transform.at(4).toDouble()) * frame.value("height").toDouble()};
+    }
+
+    // Angle between the horizontal axes of two placements; strokes have none.
+    double turn(const QJsonObject& from, const QJsonObject& to)
+    {
+        const QJsonArray a = from.value("sceneTransform").toArray();
+        const QJsonArray b = to.value("sceneTransform").toArray();
+        if (a.size() != 9 || b.size() != 9)
+        {
+            return 0;
+        }
+        const double ax = a.at(0).toDouble();
+        const double ay = a.at(1).toDouble();
+        const double bx = b.at(0).toDouble();
+        const double by = b.at(1).toDouble();
+        return std::atan2(ax * by - ay * bx, ax * bx + ay * by);
+    }
+
+    // Names a change after the native operation it matches, in the vocabulary of `operations`.
+    QString interaction(const QJsonObject& before, const QJsonObject& after, const QStringList& changed)
+    {
+        static const QStringList placement{"bounds", "contentWidth", "contourRevision", "geometry"};
+        constexpr double tolerance = 1e-6;
+        if (changed.isEmpty())
+        {
+            return "reorder";
+        }
+        for (const QString& property : changed)
+        {
+            if (!placement.contains(property))
+            {
+                return "edit";
+            }
+        }
+        const QJsonObject from = before.value("geometry").toObject();
+        const QJsonObject to = after.value("geometry").toObject();
+        const QSizeF growth = placedSize(to) - placedSize(from);
+        const bool sameSize = std::abs(growth.width()) <= tolerance && std::abs(growth.height()) <= tolerance;
+        const bool moved = before.value("bounds") != after.value("bounds");
+        if (!from.contains("sceneTransform") || !to.contains("sceneTransform"))
+        {
+            // Strokes only expose scene bounds: a translation is the only change told apart.
+            return sameSize && moved ? "move" : "edit";
+        }
+        if (std::abs(turn(from, to)) > tolerance)
+        {
+            return "rotate";
+        }
+        if (!sameSize)
+        {
+            return "resize";
+        }
+        return moved ? "move" : "edit";
+    }
 }
 
 UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, bool canUnlock, QObject* parent)
@@ -362,6 +446,16 @@ UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>&
     , mSnapshot(capture(*scene, canUnlock))
 {
     connect(scene.get(), &UBGraphicsScene::contentCommitted, this, &UBAPIObjectObserver::refresh);
+    connect(scene.get(), &UBGraphicsScene::contentManipulated, this, [this]
+    {
+        if (mStartQueued || !mStarted.isEmpty())
+        {
+            return;
+        }
+        // Queued so that every item moved by the same input event is compared at once.
+        mStartQueued = true;
+        QMetaObject::invokeMethod(this, &UBAPIObjectObserver::reportStart, Qt::QueuedConnection);
+    });
 }
 
 QJsonArray UBAPIObjectObserver::selection() const
@@ -651,11 +745,59 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
     return result;
 }
 
+void UBAPIObjectObserver::reportStart()
+{
+    mStartQueued = false;
+    const auto scene = mScene.lock();
+    if (!scene || !mStarted.isEmpty() || !mSnapshot.error.isEmpty() || !scene->isContentChangeInProgress()
+        || scene->contentGesture() != UBGraphicsScene::ContentGesture::Manipulation)
+    {
+        return;
+    }
+    const Snapshot current = capture(*scene, mCanUnlock);
+    if (!current.error.isEmpty())
+    {
+        return;
+    }
+    // The committed snapshot still holds the objects as they were before the manipulation.
+    QList<QJsonObject> events;
+    for (auto it = mSnapshot.objects.cbegin(); it != mSnapshot.objects.cend(); ++it)
+    {
+        const auto now = current.objects.constFind(it.key());
+        if (now == current.objects.cend())
+        {
+            continue;
+        }
+        const QStringList changed = changedProperties(it.value(), *now);
+        if (changed.isEmpty())
+        {
+            continue;
+        }
+        const QString kind = interaction(it.value(), *now, changed);
+        mStarted.insert(it.key(), kind);
+        events.append({{"object", it.value()},
+                       {"phase", "start"},
+                       {"interaction", kind},
+                       {"changedProperties", QJsonArray::fromStringList(changed)}});
+    }
+    const UBNativeChange change = scene->contentChange();
+    QPointer<UBAPIObjectObserver> guard(this);
+    for (const auto& data : events)
+    {
+        emit objectEvent("objectChanged", data, change);
+        if (!guard)
+        {
+            return;
+        }
+    }
+}
+
 void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene::ContentGesture gesture)
 {
     const auto scene = mScene.lock();
     if (!scene || scene->isContentChangeInProgress())
         return;
+    const auto started = std::exchange(mStarted, {});
     Snapshot next = capture(*scene, mCanUnlock);
     if (!next.error.isEmpty())
     {
@@ -688,17 +830,36 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
         }
     for (auto it = mSnapshot.objects.cbegin(); it != mSnapshot.objects.cend(); ++it)
     {
-        QJsonObject before = previous.value(it.key());
-        QJsonObject after = it.value();
-        before.remove("selected");
-        after.remove("selected");
-        before.remove("zOrder");
-        after.remove("zOrder");
-        if (!previous.contains(it.key()) || before != after || moved.contains(it.key()))
+        const auto before = previous.constFind(it.key());
+        if (before == previous.cend())
         {
-            events.append({previous.contains(it.key()) ? "objectChanged" : "objectCreated", {{"object", it.value()}}});
-            if (it.value().value("type") == "stroke")
-                changedStrokes.append(it.value());
+            events.append({"objectCreated", {{"object", it.value()}}});
+        }
+        else
+        {
+            QStringList changed = changedProperties(*before, it.value());
+            const bool restackedObject = moved.contains(it.key());
+            // A manipulation reported as started always ends, even when the object came back.
+            if (changed.isEmpty() && !restackedObject && !started.contains(it.key()))
+            {
+                continue;
+            }
+            const QString kind = started.contains(it.key()) ? started.value(it.key())
+                                                            : interaction(*before, it.value(), changed);
+            if (restackedObject)
+            {
+                changed.append("zOrder");
+                changed.sort();
+            }
+            events.append({"objectChanged",
+                           {{"object", it.value()},
+                            {"phase", "end"},
+                            {"interaction", kind},
+                            {"changedProperties", QJsonArray::fromStringList(changed)}}});
+        }
+        if (it.value().value("type") == "stroke")
+        {
+            changedStrokes.append(it.value());
         }
     }
     const QJsonArray selectedObjects = selection();

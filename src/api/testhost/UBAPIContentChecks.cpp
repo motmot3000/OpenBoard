@@ -110,20 +110,32 @@ bool UBAPITestBridge::runContentInteraction(const QString& action)
 
 bool UBAPITestBridge::runShapeInteraction(const QString& objectId, const QString& action)
 {
+    if (action == "release")
+    {
+        if (!mShapeGesture)
+        {
+            return false;
+        }
+        mShapeGesture.reset();
+        return true;
+    }
     const auto scene = UBApplication::boardController->activeScene();
     if (!UBApplicationProfile::current() || !scene || scene->isContentChangeInProgress())
         return false;
     auto* item = dynamic_cast<UBGraphicsShapeItem*>(scene->itemForUuid(QUuid(objectId)));
     if (!item || !QStringList{"select", "move", "resize", "rotate"}.contains(action))
         return false;
-    UBSceneContentChange change(scene.get(), UBNativeChange::user());
     if (action == "select")
     {
+        UBSceneContentChange change(scene.get(), UBNativeChange::user());
         scene->clearSelection();
         item->setSelected(true);
     }
     else
     {
+        // Stays open until "release", like a drag on the board.
+        mShapeGesture = std::make_unique<UBSceneContentChange>(scene.get(), UBNativeChange::user(),
+                                                               UBGraphicsScene::ContentGesture::Manipulation);
         item->Delegate()->startUndoStep();
         if (action == "move")
             item->setPos(item->pos() + QPointF(30, 25));

@@ -1132,7 +1132,10 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
 
         mContentInteraction.reset();
         if (currentTool == UBStylusTool::Selector || currentTool == UBStylusTool::Play || currentTool == UBStylusTool::Text)
-            mContentInteraction = std::make_unique<UBSceneContentChange>(scene().get(), UBNativeChange::user());
+        {
+            mContentInteraction = std::make_unique<UBSceneContentChange>(scene().get(), UBNativeChange::user(),
+                                                                         UBGraphicsScene::ContentGesture::Manipulation);
+        }
 
         switch (currentTool) {
         case UBStylusTool::ZoomIn :

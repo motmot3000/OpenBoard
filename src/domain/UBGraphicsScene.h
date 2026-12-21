@@ -147,7 +147,7 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         bool inputDeviceMove(const QPointF& scenePos, const qreal& pressure = 1.0, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
         bool inputDeviceRelease(int tool = -1, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 
-        enum class ContentGesture { None, Stroke, Erase };
+        enum class ContentGesture { None, Stroke, Erase, Manipulation };
         Q_ENUM(ContentGesture)
         void beginContentChange(const UBNativeChange& change = {}, ContentGesture gesture = ContentGesture::None);
         void endContentChange();
@@ -155,6 +155,7 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         void flushContentChanges();
     bool isContentChangeInProgress() const { return mContentChangeDepth != 0; }
     UBNativeChange contentChange() const { return mContentChange; }
+    ContentGesture contentGesture() const { return mContentGesture; }
         void initStroke(const UBNativeChange& change);
 
         void leaveEvent (QEvent* event);
@@ -395,6 +396,8 @@ public slots:
 signals:
         void zoomChanged(qreal zoomFactor);
         void contentCommitted(const UBNativeChange& change, UBGraphicsScene::ContentGesture gesture);
+        // Content changed inside an open manipulation, before it is committed.
+        void contentManipulated();
 
     protected:
 

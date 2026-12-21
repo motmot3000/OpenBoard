@@ -25,12 +25,14 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <QWidget>
+#include <memory>
 
 class QLabel;
 class QWebChannel;
 class QWebEngineView;
 class UBGraphicsScene;
 class UBOpenBoardAPI;
+class UBSceneContentChange;
 
 /** Minimal fixture bridge; never expose a QWidget's properties or slots to the page. */
 class UBAPITestBridge final : public QObject
@@ -73,6 +75,7 @@ private:
     QString mBlockedDocumentPath;
     QPointer<QTimer> mConfirmationTimer;
     QPointer<UBGraphicsScene> mGestureScene;
+    std::unique_ptr<UBSceneContentChange> mShapeGesture;
     QPointer<UBOpenBoardAPI> mApi;
 };
 

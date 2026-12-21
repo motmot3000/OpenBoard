@@ -30,11 +30,12 @@
 class UBSceneContentChange final
 {
 public:
-    explicit UBSceneContentChange(UBGraphicsScene* scene, const UBNativeChange& change = {})
+    explicit UBSceneContentChange(UBGraphicsScene* scene, const UBNativeChange& change = {},
+                                  UBGraphicsScene::ContentGesture gesture = UBGraphicsScene::ContentGesture::None)
         : mScene(scene)
     {
         if (mScene)
-            mScene->beginContentChange(change);
+            mScene->beginContentChange(change, gesture);
     }
 
     ~UBSceneContentChange()
