@@ -313,6 +313,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
             {"actions", actionCapabilities()},
             {"modes", QJsonArray{"board", "documents", "desktop", "web"}},
             {"panels", QJsonArray{"left", "right"}},
+            {"panelTabs", panelTabs()},
             {"persistence", QJsonArray{"session", "user"}},
             {"resourceCategories", QJsonArray{UBFeaturesController::picturesPath, UBFeaturesController::audiosPath,
                                               UBFeaturesController::moviesPath, UBFeaturesController::appPath}},

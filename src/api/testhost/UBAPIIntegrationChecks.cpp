@@ -283,6 +283,58 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= !silentDelete.value("ok").toBool()
         && silentDelete.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
 
+    // Switching active tabs on a multi-tab dock palette emits panelChanged with origin "api".
+    if (auto* rightPalette = board->paletteManager() ? board->paletteManager()->rightPalette() : nullptr)
+    {
+        UBDockPaletteWidget* downloadTab = nullptr;
+        for (UBDockPaletteWidget* widget : rightPalette->GetWidgetsList())
+        {
+            if (widget && widget->name() == "DownloadWidget")
+            {
+                downloadTab = widget;
+                break;
+            }
+        }
+        ok &= downloadTab != nullptr;
+        if (downloadTab)
+        {
+            const bool originalExpanded = rightPalette->isExpanded();
+            QJsonObject lastPanelEvent;
+            const auto panelConn = connect(&api, &UBOpenBoardAPI::eventPublished, &api,
+                [&lastPanelEvent](const QJsonObject& event)
+                {
+                    if (event.value("type").toString() == "panelChanged")
+                    {
+                        lastPanelEvent = event;
+                    }
+                });
+            rightPalette->onShowTabWidget(downloadTab);
+            const auto switched = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
+            const auto switchedData = switched.value("data").toObject();
+            ok &= switched.value("ok").toBool()
+                && switchedData.value("activeTab").toString() == "DownloadWidget"
+                && switchedData.value("visible").toBool() == originalExpanded
+                && switchedData.value("tabs").toArray().contains("DownloadWidget")
+                && switchedData.value("tabs").toArray().contains("FeaturesWidget")
+                && lastPanelEvent.value("origin").toString() == "api"
+                && lastPanelEvent.value("data").toObject().value("right").toObject().value("activeTab").toString() == "DownloadWidget";
+            const auto backToFeatures = call("setPanel", {
+                {"panelId", "right"}, {"visible", !originalExpanded}, {"tab", "FeaturesWidget"}
+            });
+            const auto backData = backToFeatures.value("data").toObject();
+            ok &= backToFeatures.value("ok").toBool()
+                && backData.value("activeTab").toString() == "FeaturesWidget"
+                && backData.value("visible").toBool() == !originalExpanded;
+            rightPalette->setExpanded(originalExpanded);
+            rightPalette->onHideTabWidget(downloadTab);
+            rightPalette->setActiveTab("FeaturesWidget");
+            disconnect(panelConn);
+            const auto hiddenTab = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
+            ok &= !hiddenTab.value("ok").toBool()
+                && hiddenTab.value("error").toObject().value("code").toString() == "UNAVAILABLE";
+        }
+    }
+
     const auto widgetScope = std::make_shared<UBAPIWorkScope>();
     widgetScope->adoptDocument(UBDocument::getDocument(board->selectedDocument()));
     UBOpenBoardAPI widgetApi(widgetScope, nullptr, UBAPIHostProfile::WidgetPage);
@@ -397,6 +449,8 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
                                     {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
         ok &= code(callPage("addObjects", onPage(other, {{"objects", QJsonArray{batchText}}}))) == "NOT_FOUND";
         ok &= code(callPage("setBackground", onPage(other, {{"type", "crossed"}, {"gridSize", 40}}))) == "NOT_FOUND";
+        ok &= code(callPage("setView", onPage(other, {{"fit", "page"}}))) == "NOT_FOUND";
+        ok &= code(callPage("setPanel", {{"panelId", "right"}, {"visible", true}})) == "PERMISSION_DENIED";
         // A widget whose page is not shown can neither switch tools nor read the shown page.
         pageScope->setScopedDocument(document, other);
         ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";

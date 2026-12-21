@@ -25,6 +25,7 @@
 #include "board/UBBoardController.h"
 #include "board/UBBoardPaletteManager.h"
 #include "board/UBBoardView.h"
+#include "core/UB.h"
 #include "core/UBApplication.h"
 #include "core/UBApplicationController.h"
 #include "core/UBSettings.h"
@@ -109,12 +110,37 @@ QJsonObject UBOpenBoardAPI::viewState() const
 
 QJsonObject UBOpenBoardAPI::panelState() const
 {
-    auto* manager = UBApplication::boardController->paletteManager();
+    auto* manager = UBApplication::boardController ? UBApplication::boardController->paletteManager() : nullptr;
     QJsonObject result;
-    for (const QString& id : {QString("left"), QString("right")}) {
-        UBDockPalette* panel = id == "left" ? static_cast<UBDockPalette*>(manager->leftPalette()) : manager->rightPalette();
-        result.insert(id, QJsonObject{{"visible", panel && panel->isVisible() && panel->isExpanded()},
-            {"available", panel && panel->isVisible()}, {"activeTab", panel ? panel->activeTab() : QString()}});
+    for (const QString& id : {QString("left"), QString("right")})
+    {
+        UBDockPalette* panel = !manager ? nullptr
+            : (id == "left" ? static_cast<UBDockPalette*>(manager->leftPalette()) : manager->rightPalette());
+        result.insert(id, QJsonObject{
+            {"visible", panel && panel->isVisible() && panel->isExpanded()},
+            {"available", panel && panel->isVisible()},
+            {"activeTab", panel ? panel->activeTab() : QString()},
+            {"tabs", panel ? QJsonArray::fromStringList(panel->tabs()) : QJsonArray{}}
+        });
+    }
+    return result;
+}
+
+QJsonObject UBOpenBoardAPI::panelTabs() const
+{
+    QJsonObject result{{"left", QJsonArray{}}, {"right", QJsonArray{}}};
+    auto* manager = UBApplication::boardController ? UBApplication::boardController->paletteManager() : nullptr;
+    if (!manager)
+    {
+        return result;
+    }
+    if (auto* left = manager->leftPalette())
+    {
+        result.insert("left", QJsonArray::fromStringList(left->registeredTabs()));
+    }
+    if (auto* right = manager->rightPalette())
+    {
+        result.insert("right", QJsonArray::fromStringList(right->registeredTabs()));
     }
     return result;
 }
@@ -515,28 +541,109 @@ void UBOpenBoardAPI::registerUICommands()
         }
     }, UBAPIProfiles::Board);
 
-    registerCommand("setView", objectSchema({{"documentId", string()}, {"pageId", string()},
+    registerCommand("setView", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
         {"zoom", QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"maximum", 20}}},
-        {"center", objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"})}}, {"documentId", "pageId", "zoom", "center"}),
-        [this](const QString& id, const QJsonObject& args) {
-        if (!requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true)) return;
+        {"center", objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"})},
+        {"fit", enumeration({"page", "content"})}
+    }, {"documentId", "pageId"}), [this](const QString& id, const QJsonObject& args)
+    {
+        const bool hasFit = args.contains("fit");
+        const bool hasZoom = args.contains("zoom");
+        const bool hasCenter = args.contains("center");
+        if (hasFit && (hasZoom || hasCenter))
+        {
+            fail(id, "INVALID_ARGUMENT", "Cannot combine fit with zoom or center.");
+            return;
+        }
+        if (!hasFit && (!hasZoom || !hasCenter))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply either fit or both zoom and center.");
+            return;
+        }
+        const auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
         auto* board = UBApplication::boardController;
-        const auto center = args.value("center").toObject();
-        const QPointF point(center.value("x").toDouble(), center.value("y").toDouble());
+        auto* view = board->controlView();
         UBNativeChangeScope origin(UBNativeChange::api(id));
         QPointer<UBOpenBoardAPI> guard(this);
-        board->zoom(args.value("zoom").toDouble() / board->currentZoom(), point);
-        if (!guard || isClosed()) return;
-        board->centerOn(point);
-        // centerOn only replaces the transform: scroll bars moved meanwhile
-        // (an item brought into view, for instance) would leave the point
-        // off-centre. The remaining offset is translated away.
-        auto* view = board->controlView();
-        const QPointF reached = view->mapToScene(view->viewport()->rect().center());
-        view->translate(reached.x() - point.x(), reached.y() - point.y());
-        if (UBApplication::applicationController)
-            UBApplication::applicationController->adjustDisplayView();
-        if (guard && !isClosed()) finish(id, viewState());
+        const auto applyZoomAndCenter = [board, view, &guard, this](qreal targetZoom, const QPointF& point)
+        {
+            board->zoom(targetZoom / board->currentZoom(), point);
+            if (!guard || isClosed())
+            {
+                return false;
+            }
+            board->centerOn(point);
+            // centerOn only replaces the transform: scroll bars moved meanwhile
+            // (an item brought into view, for instance) would leave the point
+            // off-centre. The remaining offset is translated away.
+            const QPointF reached = view->mapToScene(view->viewport()->rect().center());
+            view->translate(reached.x() - point.x(), reached.y() - point.y());
+            board->persistViewPositionOnCurrentScene();
+            if (UBApplication::applicationController)
+            {
+                UBApplication::applicationController->adjustDisplayView();
+            }
+            emit board->controlViewportChanged();
+            return true;
+        };
+        if (hasFit)
+        {
+            const QString fit = args.value("fit").toString();
+            if (fit == "page")
+            {
+                board->zoomRestore();
+            }
+            else
+            {
+                const QRectF content = scene->annotationsBoundingRect();
+                const QRect viewport = view->viewport()->rect();
+                const qreal systemScale = board->systemScaleFactor();
+                if (content.isNull() || (content.width() <= 0.0 && content.height() <= 0.0)
+                    || viewport.width() <= 0 || viewport.height() <= 0 || systemScale <= 0.0)
+                {
+                    board->zoomRestore();
+                }
+                else
+                {
+                    constexpr qreal fitFillRatio = 0.9; // 5% margin on each side.
+                    const qreal availWidth = viewport.width() * fitFillRatio;
+                    const qreal availHeight = viewport.height() * fitFillRatio;
+                    qreal targetScale = systemScale * UB_MAX_ZOOM;
+                    if (content.width() > 0.0)
+                    {
+                        targetScale = qMin(targetScale, availWidth / content.width());
+                    }
+                    if (content.height() > 0.0)
+                    {
+                        targetScale = qMin(targetScale, availHeight / content.height());
+                    }
+                    const qreal targetZoom = qBound(0.1, targetScale / systemScale, static_cast<qreal>(UB_MAX_ZOOM));
+                    if (!applyZoomAndCenter(targetZoom, content.center()))
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+        else
+        {
+            const auto center = args.value("center").toObject();
+            const QPointF point(center.value("x").toDouble(), center.value("y").toDouble());
+            if (!applyZoomAndCenter(args.value("zoom").toDouble(), point))
+            {
+                return;
+            }
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, viewState());
+        }
     }, UBAPIProfiles::Board);
     registerCommand("setMode", objectSchema({{"mode", enumeration({"board", "documents", "desktop", "web"})}}, {"mode"}),
         [this](const QString& id, const QJsonObject& args) {
@@ -553,17 +660,66 @@ void UBOpenBoardAPI::registerUICommands()
         if (modeName() != mode) fail(id, "UNAVAILABLE", "The requested mode is unavailable.");
         else finish(id, QJsonObject{{"mode", modeName()}});
     }, UBAPIProfiles::Internal);
-    registerCommand("setPanel", objectSchema({{"panelId", enumeration({"left", "right"})}, {"visible", boolean()}}, {"panelId", "visible"}),
-        [this](const QString& id, const QJsonObject& args) {
-        if (!mScope->isValid()) { fail(id, "CONTEXT_CHANGED", "The work scope is closed."); return; }
-        auto* manager = UBApplication::boardController->paletteManager();
+    registerCommand("setPanel", objectSchema({
+        {"panelId", enumeration({"left", "right"})},
+        {"visible", boolean()},
+        {"tab", string()}
+    }, {"panelId"}), [this](const QString& id, const QJsonObject& args)
+    {
+        if (!mScope->isValid())
+        {
+            fail(id, "CONTEXT_CHANGED", "The work scope is closed.");
+            return;
+        }
+        const bool hasVisible = args.contains("visible");
+        const bool hasTab = args.contains("tab");
+        if (!hasVisible && !hasTab)
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply visible, tab, or both.");
+            return;
+        }
+        auto* manager = UBApplication::boardController ? UBApplication::boardController->paletteManager() : nullptr;
         const QString panelId = args.value("panelId").toString();
-        UBDockPalette* panel = panelId == "left" ? static_cast<UBDockPalette*>(manager->leftPalette()) : manager->rightPalette();
-        if (!panel || !panel->isVisible()) { fail(id, "UNAVAILABLE", "The panel is unavailable in the current mode."); return; }
+        UBDockPalette* panel = !manager ? nullptr
+            : (panelId == "left" ? static_cast<UBDockPalette*>(manager->leftPalette()) : manager->rightPalette());
+        if (!panel || !panel->isVisible())
+        {
+            fail(id, "UNAVAILABLE", "The panel is unavailable in the current mode.");
+            return;
+        }
+        const QString tab = args.value("tab").toString();
+        if (hasTab)
+        {
+            if (tab.isEmpty() || !panel->registeredTabs().contains(tab))
+            {
+                fail(id, "INVALID_ARGUMENT", "Unknown panel tab.");
+                return;
+            }
+            if (!panel->tabs().contains(tab))
+            {
+                fail(id, "UNAVAILABLE", "The requested panel tab is not currently available.");
+                return;
+            }
+        }
         UBNativeChangeScope origin(UBNativeChange::api(id));
         QPointer<UBOpenBoardAPI> guard(this);
-        panel->setExpanded(args.value("visible").toBool());
-        if (guard && !isClosed()) finish(id, panelState().value(panelId));
+        if (hasTab && !panel->setActiveTab(tab))
+        {
+            fail(id, "UNAVAILABLE", "The requested panel tab could not be activated.");
+            return;
+        }
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (hasVisible)
+        {
+            panel->setExpanded(args.value("visible").toBool());
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, panelState().value(panelId));
+        }
     }, UBAPIProfiles::Internal);
 
     if (!UBAPIProfiles::Board.testFlag(hostProfile()))

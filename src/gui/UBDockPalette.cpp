@@ -332,6 +332,54 @@ void UBDockPalette::showTabWidget(int tabIndex)
     emit panelChanged();
 }
 
+QStringList UBDockPalette::tabs() const
+{
+    QStringList names;
+    for (UBDockPaletteWidget* widget : mTabWidgets)
+    {
+        if (widget && !widget->name().isEmpty())
+        {
+            names.append(widget->name());
+        }
+    }
+    return names;
+}
+
+QStringList UBDockPalette::registeredTabs() const
+{
+    QStringList names;
+    for (UBDockPaletteWidget* widget : mRegisteredWidgets)
+    {
+        if (widget && !widget->name().isEmpty())
+        {
+            names.append(widget->name());
+        }
+    }
+    return names;
+}
+
+bool UBDockPalette::setActiveTab(const QString& tabName)
+{
+    for (UBDockPaletteWidget* widget : mTabWidgets)
+    {
+        if (widget && widget->name() == tabName)
+        {
+            const int stackIndex = mpStackWidget ? mpStackWidget->indexOf(widget) : -1;
+            if (stackIndex < 0)
+            {
+                return false;
+            }
+            showTabWidget(stackIndex);
+            if (mTabPalette)
+            {
+                mTabPalette->update();
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * \brief Toggle the collapse / expand state
  */

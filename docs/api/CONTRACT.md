@@ -89,7 +89,7 @@ active document.
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `getCapabilities()` | All | Returns 23 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `backgrounds`, `actions`, `modes`, `panels`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
+| `getCapabilities()` | All | Returns 24 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `backgrounds`, `actions`, `modes`, `panels`, `panelTabs`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
 | `getState()` | Board | Coherent snapshot with monotonic `sequence`, context, page count, size and selection, mode, tool, tool settings, history, recording state, settings, view, background, panels, work folders |
 | `getSettings()` | All | Returns `{ toolbarPosition, language, theme }` (`language` BCP-47 string, `theme` `"light" \| "dark"`, both read-only) |
 | `setSettings({ changes, persistence })` | Internal | Writable keys only (`toolbarPosition`); `persistence`: `"session"` or `"user"` |
@@ -115,9 +115,9 @@ viewport; `viewChanged` carries the same object. Resizing the window can change
 | `setTool({ tool })` | Board | `pen`, `eraser`, `marker`, `selector`, `interact`, `hand`, `zoomIn`, `zoomOut`, `pointer`, `line`, `text`, `capture` |
 | `setToolSettings({ tool, settings, persistence? })` | Board | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) or free `width` (`widthRange` per tool in `getCapabilities().toolSettings`, session-only, mutually exclusive with `presetIndex`, reported as `presetIndex: null`), `color` (`{ rgb, opacity }` for both backgrounds or `{ onLight?, onDark? }`, not on eraser; reported as active `color` plus `colors: { onLight, onDark }`), and `opacity` (`0..1` on `marker` only, backed by `boardMarkerAlpha`); `persistence` defaults to `"session"` (restored when the host closes without modifying user preferences), `"user"` is restricted to `tutorial` and `test-host` (`PERMISSION_DENIED` otherwise) |
 | `setBackground({ documentId, pageId, dark?, ruling?, type?, intermediateLines?, gridSize? })` | Board | Requires at least one of `dark`, `ruling` (an `id` from `getCapabilities().backgrounds`), `type` (`"plain"`, `"ruled"` or `"crossed"`, optionally qualified by `intermediateLines`, default `false`; mutually exclusive with `ruling`), or `gridSize` (integer within the bounds of `UBBackgroundPalette`, declared in `commandSchemas.setBackground.properties.gridSize`). Omitted fields preserve the current scene values; returns `{ dark, ruling, type, intermediateLines, crossed, ruled, gridSize }` |
-| `setView({ documentId, pageId, zoom, center })` | Board | Absolute `zoom` (`0.1..20`) and scene `center: { x, y }` |
+| `setView({ documentId, pageId, zoom?, center?, fit? })` | Board | Either absolute `zoom` (`0.1..20`) together with scene `center: { x, y }`, or `fit` (`"page"` restores the nominal page view; `"content"` frames the visible page annotations with margin, falling back to `"page"` on an empty page); `fit` cannot be combined with `zoom` or `center` |
 | `setMode({ mode })` | Internal | `board`, `documents`, `desktop`, `web` |
-| `setPanel({ panelId, visible })` | Internal | `left`, `right` |
+| `setPanel({ panelId, visible?, tab? })` | Internal | `panelId`: `"left"` or `"right"`; requires `visible` (expand/collapse), `tab` (an available tab name from `panels[panelId].tabs`; registered tab names per panel are listed in `getCapabilities().panelTabs`; registered-but-hidden tabs fail with `UNAVAILABLE`, unknown names with `INVALID_ARGUMENT`), or both; returns `{ visible, available, activeTab, tabs }` |
 
 `getCapabilities().backgrounds` lists the rulings in the order of the native
 background palette. Each entry is `{ id, name, type, intermediateLines, custom }`:

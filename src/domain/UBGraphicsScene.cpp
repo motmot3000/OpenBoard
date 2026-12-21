@@ -73,6 +73,7 @@
 #include "UBGraphicsTextItem.h"
 #include "UBGraphicsStrokesGroup.h"
 #include "UBSelectionFrame.h"
+#include "UBGraphicsDelegateFrame.h"
 #include "UBGraphicsItemZLevelUndoCommand.h"
 
 #include "domain/UBGraphicsGroupContainerItem.h"
@@ -2118,9 +2119,20 @@ QRectF UBGraphicsScene::annotationsBoundingRect() const
 {
     QRectF boundingRect;
 
-    foreach (QGraphicsItem *item, items()) {
-        if (!mTools.contains(rootItem(item)))
-            boundingRect |= item->sceneBoundingRect();
+    for (QGraphicsItem* item : items())
+    {
+        if (!item || !item->isVisible())
+        {
+            continue;
+        }
+        QGraphicsItem* root = rootItem(item);
+        if (mTools.contains(root) || root == mSelectionFrame
+            || item->type() == UBGraphicsItemType::DelegateButtonType
+            || dynamic_cast<UBGraphicsDelegateFrame*>(root))
+        {
+            continue;
+        }
+        boundingRect |= item->sceneBoundingRect();
     }
 
     return boundingRect;

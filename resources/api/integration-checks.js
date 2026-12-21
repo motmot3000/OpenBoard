@@ -39,7 +39,12 @@
         assert(JSON.stringify(backgrounds.map(entry => entry.id).sort())
             === JSON.stringify(capabilities.commandSchemas.setBackground.properties.ruling.enum.slice().sort()),
             "The background catalog and the setBackground rulings differ.");
-        assert(capabilities.modes.indexOf("board") >= 0 && capabilities.panels.indexOf("left") >= 0, "Modes or panels are missing.");
+        assert(capabilities.modes.indexOf("board") >= 0 && capabilities.panels.indexOf("left") >= 0
+            && capabilities.panelTabs && Array.isArray(capabilities.panelTabs.left)
+            && capabilities.panelTabs.left.includes("PageNavigator")
+            && Array.isArray(capabilities.panelTabs.right)
+            && capabilities.panelTabs.right.includes("FeaturesWidget"),
+            "Modes, panels or panelTabs are missing.");
         assert(capabilities.resourceCategories.length >= 4 && capabilities.exportFormats.indexOf("pdf") >= 0,
             "Resource categories or export formats are missing.");
         for (const [actionId, descriptor] of Object.entries(capabilities.actions)) {
@@ -177,13 +182,62 @@
         const pixel = 1.01 / view.scale;
         assert(visible.width > 0 && visible.height > 0 && Math.abs(visible.x + visible.width / 2 - view.center.x) < pixel
             && Math.abs(visible.y + visible.height / 2 - view.center.y) < pixel, "The visible bounds do not surround the view center: " + JSON.stringify(view));
+        const pageFit = await success(api.setView({...target, fit: "page"}));
+        assert(Math.abs(pageFit.zoom - 1.0) < 0.001 && Math.abs(pageFit.center.x) < 2 / pageFit.scale
+            && Math.abs(pageFit.center.y) < 2 / pageFit.scale,
+            "setView({fit: 'page'}) did not restore the page view: " + JSON.stringify(pageFit));
+        // Empty-page fit: "content" falls back to page fit; populated page frames content cleanly.
+        const fitPages = await success(api.getPages({documentId}));
+        const fitPage = await success(api.insertPage({documentId, index: fitPages.pages.length, expectedRevision: fitPages.documentRevision}));
+        const fitTarget = {documentId, pageId: fitPage.pageId};
+        await success(api.goToPage(fitTarget));
+        await success(api.setView({...fitTarget, zoom: 2.0, center: {x: 120, y: -90}}));
+        const emptyFit = await success(api.setView({...fitTarget, fit: "content"}));
+        assert(Math.abs(emptyFit.zoom - 1.0) < 0.001 && Math.abs(emptyFit.center.x) < 2 / emptyFit.scale
+            && Math.abs(emptyFit.center.y) < 2 / emptyFit.scale,
+            "Empty page fit: 'content' did not fall back to page fit: " + JSON.stringify(emptyFit));
+        const fitShapeA = (await success(api.addShape({...fitTarget, shape: "rect", geometry: {x: 420, y: 260, width: 180, height: 120}}))).object;
+        const fitShapeB = (await success(api.addShape({...fitTarget, shape: "ellipse", geometry: {x: 620, y: 340, width: 120, height: 100}}))).object;
+        await success(api.setSelection({...fitTarget, objectIds: [fitShapeA.objectId, fitShapeB.objectId]}));
+        const viewEventIndex = events.length;
+        const contentFit = await success(api.setView({...fitTarget, fit: "content"}));
+        const fitBounds = contentFit.visibleBounds;
+        const fitCenterTol = Math.max(5, 2 / contentFit.scale);
+        assert(fitBounds.x <= 420 && fitBounds.y <= 260
+            && fitBounds.x + fitBounds.width >= 740 && fitBounds.y + fitBounds.height >= 440
+            && Math.abs(contentFit.center.x - 580) < fitCenterTol
+            && Math.abs(contentFit.center.y - 350) < fitCenterTol,
+            "setView({fit: 'content'}) did not frame page annotations: " + JSON.stringify(contentFit));
+        assert(events.slice(viewEventIndex).some(event => event.type === "viewChanged" && event.origin === "api"),
+            "setView({fit: 'content'}) did not publish an API viewChanged event.");
+        await success(api.goToPage(target));
+        const fitCleanupPages = await success(api.getPages({documentId}));
+        await success(api.deletePage({...fitTarget, expectedRevision: fitCleanupPages.documentRevision, confirmation: "none"}));
+        await error(api.setView({...target}), "INVALID_ARGUMENT");
+        await error(api.setView({...target, zoom: 1.2}), "INVALID_ARGUMENT");
+        await error(api.setView({...target, center: {x: 0, y: 0}}), "INVALID_ARGUMENT");
+        await error(api.setView({...target, fit: "page", zoom: 1.2}), "INVALID_ARGUMENT");
+        await error(api.setView({...target, fit: "content", center: {x: 0, y: 0}}), "INVALID_ARGUMENT");
+        await error(api.setView({...target, fit: "width"}), "INVALID_ARGUMENT");
         const panels = (await success(api.getState())).panels;
         for (const panelId of Object.keys(panels)) {
+            assert(Array.isArray(panels[panelId].tabs), "Panel state is missing its tabs array: " + panelId);
             if (panels[panelId].available) {
-                assert((await success(api.setPanel({panelId, visible: true}))).visible, "The dock did not expand.");
+                const activeTab = panels[panelId].activeTab;
+                const expanded = await success(api.setPanel({panelId, visible: true, tab: activeTab}));
+                assert(expanded.visible && expanded.activeTab === activeTab, "The dock did not expand with active tab.");
+                const tabOnly = await success(api.setPanel({panelId, tab: activeTab}));
+                assert(tabOnly.visible && tabOnly.activeTab === activeTab, "Tab-only setPanel altered panel visibility.");
                 assert(!(await success(api.setPanel({panelId, visible: false}))).visible, "The dock did not collapse.");
             }
         }
+        await error(api.setPanel({panelId: "right"}), "INVALID_ARGUMENT");
+        await error(api.setPanel({panelId: "right", tab: "NoSuchTab"}), "INVALID_ARGUMENT");
+        await error(api.setPanel({panelId: "left", tab: "FeaturesWidget"}), "INVALID_ARGUMENT");
+        await error(api.setPanel({panelId: "right", tab: "DownloadWidget"}), "UNAVAILABLE");
+        await error(api.setPanel({panelId: "right", visible: true, tab: "DownloadWidget"}), "UNAVAILABLE");
+        assert(!(await success(api.getState())).panels.right.visible,
+            "Failed setPanel with unavailable tab must not expand the panel.");
         await success(api.setMode({mode: "documents"}));
         await success(api.setMode({mode: "board"}));
         await success(api.goToPage(target));
