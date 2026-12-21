@@ -5,5 +5,7 @@
         <file alias="object-checks.js">object-checks.js</file>
         <file alias="edit-checks.js">edit-checks.js</file>
         <file alias="integration-checks.js">integration-checks.js</file>
+        <file>seed.html</file>
+        <file>bundled-widget-check.js</file>
     </qresource>
 </RCC>

@@ -44,6 +44,7 @@
 #include "gui/UBFeaturesWidget.h"
 #include "gui/UBMainWindow.h"
 #include "gui/UBToolWidget.h"
+#include "web/simplebrowser/webpage.h"
 
 #include <QAction>
 #include <QBuffer>
@@ -53,8 +54,11 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
+#include <QGraphicsSceneDragDropEvent>
 #include <QImage>
 #include <QJsonArray>
+#include <QMessageBox>
+#include <QMimeData>
 #include <QPixmap>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -96,17 +100,13 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     for (int index = 0; index < samples; ++index) audio << qint16(index % 80 < 40 ? 1000 : -1000);
     if (!write("image.png", png) || !write("sound.wav", wave) || !write("broken.png", "invalid image")
         || !write("page.html", "<!doctype html><title>OpenBoard API fixture</title><p>Loaded locally</p>")) return {};
+    QFile seed(":/api-test/seed.html");
+    if (!seed.open(QIODevice::ReadOnly))
+    {
+        return {};
+    }
     const QString seedWidgetPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
-        QStringLiteral("<script>"
-                       "const seenOnLoad = window.sankore ? window.sankore.preference('seed', 'missing') : 'no-sankore';"
-                       "window.openboardReady.then(async ({openboard}) => {"
-                       "  const res = await openboard.getWidgetData({key: 'seed'});"
-                       "  if (res.ok && res.data.exists) {"
-                       "    await openboard.setWidgetData({key: 'verified', value: seenOnLoad + '|' + res.data.value});"
-                       "  }"
-                       "});"
-                       "</script>"),
-        QDir(directory->path()), QSize(240, 160), QStringLiteral("seed"));
+        QString::fromUtf8(seed.readAll()), QDir(directory->path()), QSize(240, 160), QStringLiteral("seed"));
     if (seedWidgetPath.isEmpty()) return {};
     auto* server = new QTcpServer(this);
     if (!server->listen(QHostAddress::LocalHost)) { delete server; return {}; }
@@ -691,286 +691,249 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     return {{"ok", ok}, {"message", "Session overlays, host profile permissions or temporary library resources failed."}};
 }
 
+namespace
+{
+    class BundledWidgetCheck final : public QObject
+    {
+    public:
+        explicit BundledWidgetCheck(UBAPITestBridge* bridge)
+            : QObject(bridge)
+            , mBridge(bridge)
+            , mScene(UBApplication::boardController->activeScene())
+            , mDirectory(UBApplicationProfile::current()->path("temporary/widgets-XXXXXX"))
+            , mPreviousTool(UBDrawingController::drawingController()->stylusTool())
+            , mPen(UBSettings::settings()->penColor(mScene->isDarkBackground()))
+            , mMarker(UBSettings::settings()->markerColor(mScene->isDarkBackground()))
+        {
+            connect(&mTimer, &QTimer::timeout, this, &BundledWidgetCheck::check);
+        }
+
+        ~BundledWidgetCheck() override
+        {
+            closeWidget();
+        }
+
+        void start()
+        {
+            QFile script(":/api-test/bundled-widget-check.js");
+            if (!mDirectory.isValid() || !script.open(QIODevice::ReadOnly))
+            {
+                finish("Cannot prepare the bundled widget checks.");
+                return;
+            }
+            mScript = QString::fromUtf8(script.readAll());
+            next();
+        }
+
+    private:
+        void closeWidget()
+        {
+            if (mTool)
+            {
+                delete mTool.data();
+                delete mItem.data();
+            }
+            else if (mItem)
+            {
+                if (auto* delegate = UBGraphicsItem::Delegate(mItem.data()))
+                {
+                    delegate->remove(true);
+                }
+            }
+            mItem = nullptr;
+        }
+
+        void finish(QString error = {})
+        {
+            mTimer.stop();
+            closeWidget();
+            const bool dark = mScene->isDarkBackground();
+            if (error.isEmpty() && (UBSettings::settings()->penColor(dark) != mPen
+                                    || UBSettings::settings()->markerColor(dark) != mMarker))
+            {
+                error = "Closing widgets did not restore session colors.";
+            }
+            UBDrawingController::drawingController()->setStylusTool(mPreviousTool);
+            deleteLater();
+            emit mBridge->bundledWidgetCheckFinished({{"ok", error.isEmpty()}, {"message", error}});
+        }
+
+        void next()
+        {
+            closeWidget();
+            if (mRemaining.isEmpty())
+            {
+                finish();
+                return;
+            }
+            mName = mRemaining.takeFirst();
+            qInfo() << "Checking bundled widget" << mName;
+            const QString folder = mName + ".wgt";
+            auto* settings = UBSettings::settings();
+            QString path = settings->applicationApplicationsLibraryDirectory() + "/" + folder;
+            if (mName == "Slider")
+            {
+                // A processed drop writes to the widget's own objects directory.
+                path = mDirectory.filePath(folder);
+                QImage image(4, 4, QImage::Format_RGB32);
+                image.fill(Qt::blue);
+                if (!UBFileSystemUtils::copyDir(settings->applicationInteractivesDirectory() + "/" + folder, path)
+                    || !image.save(mDirectory.filePath("drop.png")))
+                {
+                    finish("Cannot prepare the Slider.wgt drop fixture.");
+                    return;
+                }
+            }
+            if (!QFileInfo::exists(path + "/config.xml"))
+            {
+                finish("Missing " + folder);
+                return;
+            }
+            const auto url = QUrl::fromLocalFile(path);
+            if (mName == "ColorPicker")
+            {
+                mItem = new UBGraphicsW3CWidgetItem(url);
+                mTool = new UBToolWidget(mItem);
+                mTool->show();
+            }
+            else
+            {
+                mItem = mScene->addW3CWidget(url, QPointF(40, 40));
+            }
+            mStatus = "waiting";
+            mElapsed.start();
+            mTimer.start(50);
+        }
+
+        void dispatch()
+        {
+            const auto result = [self = QPointer<BundledWidgetCheck>(this)](const QVariant& value)
+            {
+                if (self)
+                {
+                    self->mStatus = value.isValid() ? value.toString() : QStringLiteral("waiting");
+                }
+            };
+            if (mTool)
+            {
+                if (auto* view = mTool->findChild<UBWebEngineView*>())
+                {
+                    mStatus = "pending";
+                    view->page()->runJavaScript(mScript.arg(mName), result);
+                }
+            }
+            else if (mItem && mItem->hasLoadedSuccessfully())
+            {
+                mStatus = "pending";
+                mItem->evaluateScript(mScript.arg(mName), result);
+            }
+        }
+
+        bool dropRemoved()
+        {
+            const QDir objects(mDirectory.filePath("Slider.wgt/objects"));
+            if (!mDroppedFile.isEmpty())
+            {
+                return !objects.exists(mDroppedFile) && objects.entryList(QDir::Files) == mOriginalFiles;
+            }
+            mOriginalFiles = objects.entryList(QDir::Files);
+            QMimeData source;
+            source.setUrls({QUrl::fromLocalFile(mDirectory.filePath("drop.png"))});
+            QGraphicsSceneDragDropEvent event(QEvent::GraphicsSceneDrop);
+            event.setMimeData(&source);
+            if (mItem->processDropEvent(&event))
+            {
+                delete event.mimeData();
+                auto added = objects.entryList(QDir::Files);
+                for (const auto& name : mOriginalFiles)
+                {
+                    added.removeAll(name);
+                }
+                if (added.size() != 1)
+                {
+                    finish("Slider.wgt did not receive exactly one new file.");
+                    return false;
+                }
+                mDroppedFile = added.first();
+            }
+            return false;
+        }
+
+        bool applied()
+        {
+            const bool dark = mScene->isDarkBackground();
+            const int tool = UBDrawingController::drawingController()->stylusTool();
+            if (mName == "Stopwatch")
+            {
+                return tool == UBStylusTool::Pen && UBSettings::settings()->penColor(dark) == QColor("#112233");
+            }
+            if (mName == "ColorPicker")
+            {
+                return tool == UBStylusTool::Marker && UBSettings::settings()->markerColor(dark).rgb() == QColor("#22aa44").rgb();
+            }
+            if (mName == "Slider")
+            {
+                return dropRemoved();
+            }
+            return mItem->preference("smokeKey") == (mName == "Camera" ? "0" : "smokeVal");
+        }
+
+        void check()
+        {
+            // Camera.wgt can request permission after the next widget has loaded.
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (prompt && prompt->windowTitle() == WebPage::tr("Permission Request"))
+            {
+                prompt->reject();
+                return;
+            }
+            if (!mItem || mElapsed.elapsed() > 15000)
+            {
+                finish(mName + ".wgt timed out: " + mStatus);
+            }
+            else if (mStatus == "waiting")
+            {
+                dispatch();
+            }
+            else if (mStatus == "sent")
+            {
+                if (applied())
+                {
+                    next();
+                }
+            }
+            else if (mStatus != "pending")
+            {
+                finish(mName + ".wgt: " + mStatus);
+            }
+        }
+
+        UBAPITestBridge* mBridge;
+        std::shared_ptr<UBGraphicsScene> mScene;
+        QTemporaryDir mDirectory;
+        const int mPreviousTool;
+        const QColor mPen;
+        const QColor mMarker;
+        QStringList mRemaining{"Html", "Stopwatch", "Papier", "Camera", "Slider", "ColorPicker"};
+        QString mScript;
+        QString mName;
+        QString mStatus;
+        QPointer<UBGraphicsW3CWidgetItem> mItem;
+        QPointer<UBToolWidget> mTool;
+        QTimer mTimer;
+        QElapsedTimer mElapsed;
+        QStringList mOriginalFiles;
+        QString mDroppedFile;
+    };
+}
+
 void UBAPITestBridge::startBundledWidgetCheck()
 {
-    if (!UBApplicationProfile::current())
+    if (!UBApplicationProfile::current() || !UBApplication::boardController || !UBApplication::boardController->activeScene())
     {
-        emit bundledWidgetCheckFinished({{"ok", false}, {"message", "Isolated profile required."}});
+        emit bundledWidgetCheckFinished({{"ok", false}, {"message", "An isolated board is required."}});
         return;
     }
-
-    auto* board = UBApplication::boardController;
-    const auto activeScene = board ? board->activeScene() : nullptr;
-    const QString appsDir = UBSettings::settings()->applicationApplicationsLibraryDirectory();
-    const QString htmlWidgetDir = appsDir + "/Html.wgt";
-    const QString stopwatchDir = appsDir + "/Stopwatch.wgt";
-    const QString colorPickerDir = appsDir + "/ColorPicker.wgt";
-
-    if (!activeScene || !QFileInfo::exists(htmlWidgetDir + "/config.xml")
-        || !QFileInfo::exists(stopwatchDir + "/config.xml")
-        || !QFileInfo::exists(colorPickerDir + "/config.xml"))
-    {
-        emit bundledWidgetCheckFinished({{"ok", false}, {"message", "Bundled widgets directory not found."}});
-        return;
-    }
-
-    struct Runner
-    {
-        QPointer<UBAPITestBridge> bridge;
-        std::shared_ptr<UBGraphicsScene> scene;
-        QString htmlDir;
-        QString stopwatchDir;
-        QString pickerDir;
-        QPointer<QObject> guard;
-        QPointer<UBGraphicsW3CWidgetItem> htmlWidget;
-        QPointer<UBGraphicsW3CWidgetItem> stopwatchWidget;
-        QPointer<UBGraphicsW3CWidgetItem> pickerItem;
-        QPointer<UBToolWidget> toolWidget;
-        int prevTool = 0;
-        QColor prevPenColor;
-        QColor prevMarkerColor;
-        bool finished = false;
-
-        void cleanup()
-        {
-            if (htmlWidget)
-            {
-                if (auto* del = UBGraphicsItem::Delegate(htmlWidget.data()))
-                    del->remove(true);
-                htmlWidget = nullptr;
-            }
-            if (stopwatchWidget)
-            {
-                if (auto* del = UBGraphicsItem::Delegate(stopwatchWidget.data()))
-                    del->remove(true);
-                stopwatchWidget = nullptr;
-            }
-            if (toolWidget)
-            {
-                toolWidget->hide();
-                delete toolWidget.data();
-                toolWidget = nullptr;
-            }
-            if (pickerItem)
-            {
-                delete pickerItem.data();
-                pickerItem = nullptr;
-            }
-            if (guard)
-            {
-                guard->deleteLater();
-                guard = nullptr;
-            }
-        }
-
-        void finish(bool ok, const QString& message)
-        {
-            if (finished) return;
-            finished = true;
-            QString finalMessage = message;
-            const bool dark = scene ? scene->isDarkBackground() : false;
-            cleanup();
-            if (ok && (UBSettings::settings()->penColor(dark) != prevPenColor
-                       || UBSettings::settings()->markerColor(dark) != prevMarkerColor))
-            {
-                ok = false;
-                finalMessage = QStringLiteral("Closing bundled widgets did not restore session tool colors.");
-            }
-            UBDrawingController::drawingController()->setStylusTool(prevTool);
-            if (bridge)
-                emit bridge->bundledWidgetCheckFinished({{"ok", ok}, {"message", finalMessage}});
-        }
-    };
-
-    auto runner = std::make_shared<Runner>();
-    runner->bridge = this;
-    runner->scene = activeScene;
-    runner->htmlDir = htmlWidgetDir;
-    runner->stopwatchDir = stopwatchDir;
-    runner->pickerDir = colorPickerDir;
-    runner->guard = new QObject(this);
-    runner->prevTool = UBDrawingController::drawingController()->stylusTool();
-    runner->prevPenColor = UBSettings::settings()->penColor(activeScene->isDarkBackground());
-    runner->prevMarkerColor = UBSettings::settings()->markerColor(activeScene->isDarkBackground());
-
-    QTimer::singleShot(25000, runner->guard, [runner]
-    {
-        runner->finish(false, QStringLiteral("Live bundled widget check timed out."));
-    });
-
-    // Step 3: ColorPicker.wgt in UBToolWidget (WidgetTool profile).
-    auto runColorPicker = std::make_shared<std::function<void()>>();
-    *runColorPicker = [runner]
-    {
-        if (runner->finished) return;
-        runner->pickerItem = new UBGraphicsW3CWidgetItem(QUrl::fromLocalFile(runner->pickerDir));
-        runner->toolWidget = new UBToolWidget(runner->pickerItem);
-        runner->toolWidget->show();
-        auto* toolView = runner->toolWidget->findChild<UBWebEngineView*>();
-        if (!toolView || !toolView->page())
-        {
-            runner->finish(false, QStringLiteral("UBToolWidget has no web view."));
-            return;
-        }
-        auto* poll = new QTimer(runner->guard);
-        poll->setInterval(50);
-        auto dispatched = std::make_shared<bool>(false);
-        QObject::connect(poll, &QTimer::timeout, runner->guard, [runner, poll, toolView = QPointer<UBWebEngineView>(toolView), dispatched]
-        {
-            if (runner->finished || !toolView || !toolView->page()) return;
-            if (!*dispatched)
-            {
-                toolView->page()->runJavaScript(
-                    "Boolean(window.openboard && window.sankore)",
-                    [runner, toolView, dispatched](const QVariant& ready)
-                    {
-                        if (runner->finished || *dispatched || !ready.toBool() || !toolView || !toolView->page()) return;
-                        *dispatched = true;
-                        toolView->page()->runJavaScript(
-                            "(() => {"
-                            "  window.sankore.setTool('marker');"
-                            "  window.sankore.setMarkerColor('#22aa44');"
-                            "  return { noChannel: window.channel === undefined, noWebOverlay: window.sankore.showWebPage === undefined };"
-                            "})()",
-                            [runner](const QVariant& res)
-                            {
-                                if (runner->finished) return;
-                                const QVariantMap map = res.toMap();
-                                if (!map.value("noChannel").toBool() || !map.value("noWebOverlay").toBool())
-                                {
-                                    runner->finish(false, QStringLiteral("ColorPicker.wgt exposed channel or web overlay."));
-                                }
-                            });
-                    });
-                return;
-            }
-            const bool dark = runner->scene->isDarkBackground();
-            if (UBDrawingController::drawingController()->stylusTool() == UBStylusTool::Marker
-                && UBSettings::settings()->markerColor(dark).rgb() == QColor("#22aa44").rgb())
-            {
-                poll->stop();
-                runner->finish(true, QStringLiteral("Html.wgt, Stopwatch.wgt and ColorPicker.wgt passed."));
-            }
-        });
-        poll->start();
-    };
-
-    // Step 2: Stopwatch.wgt on board (WidgetPage profile).
-    auto runStopwatch = std::make_shared<std::function<void()>>();
-    *runStopwatch = [runner, runColorPicker]
-    {
-        if (runner->finished) return;
-        runner->stopwatchWidget = runner->scene->addW3CWidget(QUrl::fromLocalFile(runner->stopwatchDir), QPointF(40, 40));
-        if (!runner->stopwatchWidget)
-        {
-            runner->finish(false, QStringLiteral("Could not add Stopwatch.wgt."));
-            return;
-        }
-        auto* poll = new QTimer(runner->guard);
-        poll->setInterval(50);
-        auto dispatched = std::make_shared<bool>(false);
-        QObject::connect(poll, &QTimer::timeout, runner->guard, [runner, poll, dispatched, runColorPicker]
-        {
-            if (runner->finished || !runner->stopwatchWidget) return;
-            if (!*dispatched)
-            {
-                if (!runner->stopwatchWidget->hasLoadedSuccessfully()) return;
-                runner->stopwatchWidget->evaluateScript(
-                    "Boolean(window.openboard && window.sankore && window.widget)",
-                    [runner, dispatched](const QVariant& ready)
-                    {
-                        if (runner->finished || *dispatched || !ready.toBool() || !runner->stopwatchWidget) return;
-                        *dispatched = true;
-                        runner->stopwatchWidget->evaluateScript(
-                            "(() => {"
-                            "  window.sankore.setTool('pen');"
-                            "  window.sankore.setPenColor('#112233');"
-                            "  return { noChannel: window.channel === undefined, noWebOverlay: window.sankore.showWebPage === undefined };"
-                            "})()",
-                            [runner](const QVariant& res)
-                            {
-                                if (runner->finished) return;
-                                const QVariantMap map = res.toMap();
-                                if (!map.value("noChannel").toBool() || !map.value("noWebOverlay").toBool())
-                                {
-                                    runner->finish(false, QStringLiteral("Stopwatch.wgt exposed channel or web overlay."));
-                                }
-                            });
-                    });
-                return;
-            }
-            const bool dark = runner->scene->isDarkBackground();
-            if (UBDrawingController::drawingController()->stylusTool() == UBStylusTool::Pen
-                && UBSettings::settings()->penColor(dark) == QColor("#112233"))
-            {
-                poll->stop();
-                if (auto* del = UBGraphicsItem::Delegate(runner->stopwatchWidget.data()))
-                    del->remove(true);
-                runner->stopwatchWidget = nullptr;
-                QTimer::singleShot(0, runner->guard, [runColorPicker] { (*runColorPicker)(); });
-            }
-        });
-        poll->start();
-    };
-
-    // Step 1: Html.wgt on board (WidgetHtml profile).
-    QTimer::singleShot(0, runner->guard, [runner, runStopwatch]
-    {
-        if (runner->finished) return;
-        runner->htmlWidget = runner->scene->addW3CWidget(QUrl::fromLocalFile(runner->htmlDir), QPointF(20, 20));
-        if (!runner->htmlWidget)
-        {
-            runner->finish(false, QStringLiteral("Could not add Html.wgt."));
-            return;
-        }
-        auto* poll = new QTimer(runner->guard);
-        poll->setInterval(50);
-        auto dispatched = std::make_shared<bool>(false);
-        QObject::connect(poll, &QTimer::timeout, runner->guard, [runner, poll, dispatched, runStopwatch]
-        {
-            if (runner->finished || !runner->htmlWidget) return;
-            if (!*dispatched)
-            {
-                if (!runner->htmlWidget->hasLoadedSuccessfully()) return;
-                runner->htmlWidget->evaluateScript(
-                    "Boolean(window.openboard && window.sankore && window.widget)",
-                    [runner, dispatched](const QVariant& ready)
-                    {
-                        if (runner->finished || *dispatched || !ready.toBool() || !runner->htmlWidget) return;
-                        *dispatched = true;
-                        runner->htmlWidget->evaluateScript(
-                            "(() => {"
-                            "  window.sankore.setPreference('smokeKey', 'smokeVal');"
-                            "  return {"
-                            "    noChannel: window.channel === undefined,"
-                            "    hasLang: typeof window.sankore.lang === 'string' && window.sankore.lang.length >= 2,"
-                            "    hasWebOverlay: typeof window.sankore.showWebPage === 'function',"
-                            "    widgetId: window.widget.id"
-                            "  };"
-                            "})()",
-                            [runner](const QVariant& res)
-                            {
-                                if (runner->finished) return;
-                                const QVariantMap map = res.toMap();
-                                if (!map.value("noChannel").toBool() || !map.value("hasLang").toBool()
-                                    || !map.value("hasWebOverlay").toBool()
-                                    || map.value("widgetId").toString() != QLatin1String("http://uniboard.mnemis.com/widgets/htmleditor"))
-                                {
-                                    runner->finish(false, QStringLiteral("Html.wgt shim properties failed."));
-                                }
-                            });
-                    });
-                return;
-            }
-            if (runner->htmlWidget->preference(QStringLiteral("smokeKey")) == QLatin1String("smokeVal"))
-            {
-                poll->stop();
-                if (auto* del = UBGraphicsItem::Delegate(runner->htmlWidget.data()))
-                    del->remove(true);
-                runner->htmlWidget = nullptr;
-                QTimer::singleShot(0, runner->guard, [runStopwatch] { (*runStopwatch)(); });
-            }
-        });
-        poll->start();
-    });
+    auto* check = new BundledWidgetCheck(this);
+    check->start();
 }

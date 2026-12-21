@@ -1,0 +1,9 @@
+<script>
+    const seenOnLoad = window.sankore ? window.sankore.preference("seed", "missing") : "no-sankore";
+    window.openboardReady.then(async ({openboard}) => {
+        const result = await openboard.getWidgetData({key: "seed"});
+        if (result.ok && result.data.exists) {
+            await openboard.setWidgetData({key: "verified", value: seenOnLoad + "|" + result.data.value});
+        }
+    });
+</script>

@@ -475,9 +475,19 @@
             assert(exported.bytes > 100, "Export reported success without a file.");
             const loaded = await success(action("document.import", {folderId: folder.folderId, url: exported.url}));
             assert(loaded.documentId !== documentId, "Import reused the source document identity.");
-            assert(loaded.pageIds.length === (await success(api.getPages({documentId}))).pages.length, "Document import lost pages.");
-            for (const original of (await success(api.getPages({documentId}))).pages)
-                await success(api.getObjects({documentId, pageId: original.pageId}));
+            const originals = (await success(api.getPages({documentId}))).pages;
+            assert(loaded.pageIds.length === originals.length, "Document import lost pages.");
+            for (const [index, pageId] of loaded.pageIds.entries()) {
+                const restored = await success(api.getObjects({documentId: loaded.documentId, pageId}));
+                if (format === "openboard" && originals[index].pageId === target.pageId) {
+                    assert(restored.objects.some(item => item.objectId === seededWidget.objectId && item.type === "widget"),
+                        "The imported archive lost the seeded widget.");
+                    assert(restored.objects.some(item => item.objectId === image.objectId && item.type === "image"
+                        && Math.abs(item.geometry.width - 360) < 0.01), "The imported archive lost the resized image.");
+                    assert(restored.objects.some(item => item.objectId === audio.objectId && item.type === "audio"),
+                        "The imported archive lost the audio object.");
+                }
+            }
         }
         for (const [actionId, parameters] of [["document.import", {folderId}], ["document.export", {documentId, format: "pdf"}],
             ["library.import", {persistence: "session"}]]) {
