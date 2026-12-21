@@ -72,7 +72,10 @@
             await history("redo");
             await history("undo");
         }
+        const ungrouped = (await success(api.getObjects(target))).objects.map(object => object.objectId);
         await native([text.objectId, shape.objectId], "group");
+        const group = (await success(api.getObjects(target))).objects.find(object => object.type === "group" && !ungrouped.includes(object.objectId));
+        assert(group && group.editableProperties.length > 0, "The native group is missing or not editable.");
         const grouped = await read(shape.objectId);
         await success(api.removeObject(Object.assign({objectId: shape.objectId}, target)));
         await history("undo");
@@ -81,9 +84,12 @@
         await history("undo");
         await native([shape.objectId], "lock");
         assert((await read(shape.objectId)).editableProperties.length === 0, "A locked object must not advertise editable properties.");
-        for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
-            const result = await api[method](Object.assign({objectId: shape.objectId}, target, method === "updateObject" ? {changes: {geometry: {width: 30}}} : {}));
-            assert(!result.ok && result.error.code === "PROTECTED_CONTENT", "Protection was bypassed by " + method);
+        assert((await read(group.objectId)).editableProperties.length === 0, "A group with a locked member must not advertise editable properties.");
+        for (const id of [shape.objectId, group.objectId]) {
+            for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
+                const result = await api[method](Object.assign({objectId: id}, target, method === "updateObject" ? {changes: {geometry: {width: 30}}} : {}));
+                assert(!result.ok && result.error.code === "PROTECTED_CONTENT", "Protection was bypassed by " + method);
+            }
         }
         await native([shape.objectId], "delete");
         assert(near((await read(shape.objectId)).bounds, grouped.bounds), "Native deletion bypassed protection.");

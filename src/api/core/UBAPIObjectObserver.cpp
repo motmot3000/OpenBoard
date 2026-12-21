@@ -38,6 +38,7 @@
 #include "domain/UBGraphicsShapeItem.h"
 #include "domain/UBGraphicsStroke.h"
 #include "domain/UBGraphicsTextItem.h"
+#include "domain/UBItem.h"
 #include "domain/UBMediaAssetItem.h"
 
 namespace
@@ -296,7 +297,10 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
                 {"position", static_cast<double>(media->mediaPosition())},
                 {"duration", static_cast<double>(media->mediaDuration())}});
         result.objects.insert(id, object);
-        result.objects[id].insert("editableProperties", locked(*graphics) ? QJsonArray{} : QJsonArray::fromStringList(editable));
+        // Same rule as the edit commands: a locked parent or child, or the page background, blocks every change.
+        result.objects[id].insert("editableProperties", UBGraphicsItem::isProtected(graphics)
+                                  ? QJsonArray{}
+                                  : QJsonArray::fromStringList(editable));
     }
 
     for (auto it = strokes.begin(); it != strokes.end(); ++it)
@@ -328,7 +332,11 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         geometry.insert("coordinateSpace", "scene");
         geometry.insert("extent", rectangle(bounds));
         object.insert("geometry", geometry);
-        object.insert("editableProperties", locked(*first)
+        const bool isProtected = std::any_of(parts.polygons.cbegin(), parts.polygons.cend(), [](const auto* polygon)
+        {
+            return UBGraphicsItem::isProtected(polygon);
+        });
+        object.insert("editableProperties", isProtected
                       ? QJsonArray{}
                       : QJsonArray::fromStringList(editableProperties("stroke")));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));

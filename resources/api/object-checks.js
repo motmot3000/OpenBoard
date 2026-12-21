@@ -174,7 +174,7 @@
         (await objects()).forEach(function (object) {
             const descriptor = descriptors[object.type];
             assert(descriptor && sorted(Object.keys(object)) === sorted(descriptor.readable), "Capabilities do not declare the keys of a " + object.type + " descriptor.");
-            const editable = object.protection.locked ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
+            const editable = object.protection.locked || object.protection.background ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
             assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
             described.add(object.type);
         });

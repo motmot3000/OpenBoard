@@ -118,7 +118,7 @@ with `PERMISSION_DENIED` if invoked directly.
 | Command | Profiles | Notes |
 |---|---|---|
 | `getObjects({ documentId, pageId })` | Board | Snapshot of page objects and logical strokes |
-| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when locked) |
+| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` is empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color/align |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
@@ -146,7 +146,7 @@ changes accepted for that object now.
 | `selected`, `visible`, `opacity` | Native state; `opacity` is the effective opacity |
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
-| `editableProperties` | Accepted changes; empty when the object is locked |
+| `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
