@@ -142,7 +142,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `goToPage({ documentId, pageId })` | Internal | Activates target page by identity |
 | `nextPage({ documentId, fromPageId })` | Internal | Fails with `CONTEXT_CHANGED` or `OUT_OF_RANGE` |
 | `previousPage({ documentId, fromPageId })` | Internal | Symmetric backward navigation |
-| `insertPage({ documentId, index, expectedRevision, background? })` | Internal | Preserves active page by identity. `background` takes the fields of `setBackground` (`dark`, `ruling`, `type`, `intermediateLines`, `gridSize`) with the same rules; omitted fields keep the default of a new page. The page is saved with it before `pagesChanged` |
+| `insertPage({ documentId, index, expectedRevision, background? })` | Internal | Preserves active page by identity. `background` takes the fields of `setBackground` (`dark`, `ruling`, `type`, `intermediateLines`, `gridSize`) with the same rules; an omitted or empty object and omitted fields keep the default of a new page. The page is saved with it before `pagesChanged` |
 | `movePage({ documentId, pageId, toIndex, expectedRevision })` | Internal | Final index in `[0, count - 1]` |
 | `copyPage({ documentId, pageId, toIndex, expectedRevision })` | Internal | Returns `pageId`, `index`, `documentRevision`, `objectIdMap` |
 | `deletePage({ documentId, pageId, expectedRevision, confirmation? })` | Internal | `confirmation` defaults to `"ask"`; `"none"` is `test-host` only |

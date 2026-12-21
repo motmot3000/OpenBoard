@@ -555,7 +555,8 @@ namespace
         bool ok = true;
         // Verify C3 widget services, file confinement, and WidgetHtml web overlay.
         const QString wgtPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
-            QStringLiteral("<p>widget check</p>"), QDir(securityDir.path()), QSize(320, 240), QStringLiteral("check"));
+            QStringLiteral("<p>widget check</p>"), QDir(securityDir.path()), QSize(320, 240),
+            QStringLiteral("check"));
         ok &= !wgtPath.isEmpty();
         if (!wgtPath.isEmpty())
         {
@@ -571,6 +572,12 @@ namespace
                 ok &= f.open(QIODevice::WriteOnly) && f.write("keep") == 4;
             }
             UBGraphicsW3CWidgetItem testWidget(QUrl::fromLocalFile(wgtPath));
+            testWidget.setPreference(QStringLiteral("duplicate"), QStringLiteral("available"));
+            QScopedPointer<UBGraphicsW3CWidgetItem> duplicate(
+                dynamic_cast<UBGraphicsW3CWidgetItem*>(testWidget.deepCopy()));
+            ok &= duplicate
+                && duplicate->preference(QStringLiteral("duplicate")) == QStringLiteral("available")
+                && !duplicate->hasInitialLoadStarted();
             UBWebEngineView overlayView;
             overlayView.resize(400, 300);
             UBOpenBoardAPI htmlApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::WidgetHtml);
@@ -603,6 +610,46 @@ namespace
                 && QFileInfo::exists(wgtPath + "/config.xml");
             ok &= callHtml("removeWidgetFile", {{"path", "objects/sample.txt"}}).value("ok").toBool()
                 && !QFileInfo::exists(objFile);
+            ok &= callHtml("setWidgetDropEnabled", {{"enabled", true}, {"processFileDrop", true}}).value("ok").toBool();
+            const QString dropSource = securityDir.filePath("drop.png");
+            QImage dropImage(4, 4, QImage::Format_ARGB32);
+            dropImage.fill(Qt::blue);
+            ok &= dropImage.save(dropSource, "PNG");
+            const auto processDrop = [&htmlApi, &dropSource] {
+                QMimeData source;
+                source.setUrls({QUrl::fromLocalFile(dropSource)});
+                QGraphicsSceneDragDropEvent event(QEvent::GraphicsSceneDrop);
+                event.setMimeData(&source);
+                const bool processed = htmlApi.processWidgetDropEvent(&event);
+                if (event.mimeData() != &source)
+                {
+                    delete event.mimeData();
+                    event.setMimeData(&source);
+                }
+                return processed;
+            };
+            const QString objectsPath = wgtPath + "/objects";
+            const QString outsidePath = securityDir.filePath("drop-outside");
+            ok &= QDir().rmdir(objectsPath) && QDir().mkpath(outsidePath);
+#ifdef Q_OS_UNIX
+            if (QFile::link(outsidePath, objectsPath))
+            {
+                ok &= !processDrop() && QDir(outsidePath).entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
+                ok &= QFile::remove(objectsPath);
+            }
+            else
+            {
+                ok = false;
+            }
+#endif
+            ok &= processDrop() && QDir(objectsPath).entryList(QDir::Files).size() == 1;
+            const auto firstDrop = QDir(objectsPath).entryInfoList(QDir::Files);
+            ok &= processDrop() && QDir(objectsPath).entryList(QDir::Files).size() == 2;
+            if (firstDrop.size() == 1)
+            {
+                const QFileInfo unchanged(objectsPath + "/" + firstDrop.constFirst().fileName());
+                ok &= unchanged.exists() && unchanged.size() == QFileInfo(dropSource).size();
+            }
             // Reject file:// and javascript: in web.show; allow https:// and web.hide.
             const QJsonObject area{{"x", 0}, {"y", 40}, {"width", 300}, {"height", 200}};
             ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
@@ -797,6 +844,28 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= checkWidgetPageScope();
     ok &= checkMinimalProfiles();
     ok &= checkFileAccess(call);
+    QTemporaryDir recordingDir(UBApplicationProfile::current()->path("temporary/recording-XXXXXX"));
+    const QString recordingFile = recordingDir.filePath("recording.webm");
+    const bool recordingFixtureWritten = recordingDir.isValid()
+        && UBFileSystemUtils::writeFileAtomically(recordingFile, QByteArray("recording"));
+    QList<QJsonObject> recordingEvents;
+    const auto recordingConnection = QObject::connect(&api, &UBOpenBoardAPI::eventPublished, &api,
+        [&recordingEvents](const QJsonObject& event)
+        {
+            if (event.value("type").toString() == "operationFinished"
+                && event.value("data").toObject().value("action").toString() == "recording.stop")
+            {
+                recordingEvents.append(event);
+            }
+        });
+    api.mRecordingStopFile = recordingFile;
+    api.handleRecordingFinished(true, recordingFile);
+    ok &= recordingFixtureWritten && api.mRecordingFile.isEmpty() && api.mRecordingStopRequest.isEmpty()
+        && api.mRecordingStopFile.isEmpty() && recordingEvents.isEmpty();
+    api.mRecordingFile = recordingFile;
+    api.handleRecordingFinished(true, recordingFile);
+    ok &= api.mRecordingFile.isEmpty() && recordingEvents.size() == 1;
+    QObject::disconnect(recordingConnection);
 
     api.close();
     ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path)

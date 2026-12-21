@@ -264,13 +264,7 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
                 });
                 connect(recorder, &UBPodcastController::recordingFinished, this, [this](bool ok, const QString& file)
                 {
-                    if (!mRecordingStopRequest.isEmpty())
-                        return;
-                    QJsonObject result{{"state", ok ? "stopped" : "failed"}, {"url", QUrl::fromLocalFile(file).toString()}};
-                    if (ok)
-                        result.insert("bytes", static_cast<double>(QFileInfo(file).size()));
-                    publishOperation("recording.stop", ok ? UBNativeOutcome::Succeeded : UBNativeOutcome::Failed, result,
-                                     UBNativeChange::user());
+                    handleRecordingFinished(ok, file);
                 });
             }
 
@@ -313,6 +307,27 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
 void UBOpenBoardAPI::authorizeDestination(const QString& directory)
 {
     mScope->authorizeDestination(directory);
+}
+
+void UBOpenBoardAPI::handleRecordingFinished(bool ok, const QString& file)
+{
+    if (mRecordingFile == file)
+    {
+        mRecordingFile.clear();
+    }
+    if (!mRecordingStopFile.isEmpty() && mRecordingStopFile == file)
+    {
+        mRecordingStopRequest.clear();
+        mRecordingStopFile.clear();
+        return;
+    }
+    QJsonObject result{{"state", ok ? "stopped" : "failed"}, {"url", QUrl::fromLocalFile(file).toString()}};
+    if (ok)
+    {
+        result.insert("bytes", static_cast<double>(QFileInfo(file).size()));
+    }
+    publishOperation("recording.stop", ok ? UBNativeOutcome::Succeeded : UBNativeOutcome::Failed, result,
+                     UBNativeChange::user());
 }
 
 UBOpenBoardAPI::~UBOpenBoardAPI()

@@ -52,3 +52,12 @@ add_executable(ub-document-page-removal-test
 target_include_directories(ub-document-page-removal-test PRIVATE ../src)
 target_link_libraries(ub-document-page-removal-test PRIVATE Qt${QT_VERSION}::Test)
 add_test(NAME document-page-removal COMMAND ub-document-page-removal-test)
+
+if(OPENBOARD_ENABLE_API_TEST_HOST)
+    add_test(NAME api-test-smoke
+        COMMAND ${CMAKE_COMMAND}
+            -DOPENBOARD_BINARY=$<TARGET_FILE:${PROJECT_NAME}>
+            -DOPENBOARD_BUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/run-api-smoke.cmake)
+    set_tests_properties(api-test-smoke PROPERTIES TIMEOUT 180)
+endif()

@@ -227,7 +227,8 @@ void UBOpenBoardAPI::registerIntegrationActions()
                 addResource(id, parameters);
             }
         };
-        const auto captured = [guard = QPointer<UBOpenBoardAPI>(this), id, args, insert](const QPixmap& pixmap) {
+        const auto captured = [guard = QPointer<UBOpenBoardAPI>(this), id, args, insert]
+                              (const QPixmap& pixmap, const QRect& sourceGeometry) {
             if (!guard || guard->isClosed()) return;
             if (pixmap.isNull()) { guard->fail(id, "UNAVAILABLE", "Screen capture is unavailable or was denied."); return; }
             if (args.value("selection") == "full") { insert(pixmap); return; }
@@ -238,10 +239,20 @@ void UBOpenBoardAPI::registerIntegrationActions()
             connect(window, &QDialog::finished, guard, [window, insert](int result) {
                 insert(result == QDialog::Accepted ? window->getSelectedPixmap() : QPixmap());
             });
-            window->start(pixmap);
+            window->start(pixmap, sourceGeometry);
         };
-        if (args.value("source") == "board") captured(UBApplication::boardController->controlView()->viewport()->grab());
-        else UBApplication::displayManager->grab(ScreenRole::Control, captured);
+        if (args.value("source") == "board")
+        {
+            auto* viewport = UBApplication::boardController->controlView()->viewport();
+            const QRect geometry(viewport->mapToGlobal(QPoint(0, 0)), viewport->size());
+            captured(viewport->grab(), geometry);
+        }
+        else
+        {
+            const QRect geometry = UBApplication::displayManager->screenGeometry(ScreenRole::Control);
+            UBApplication::displayManager->grab(ScreenRole::Control,
+                                               [captured, geometry](const QPixmap& pixmap) { captured(pixmap, geometry); });
+        }
     },
         objectSchema({{"object", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}, {"sequence", number()},
                       {"resourceId", string()}, {"url", string()}, {"name", string()}, {"categoryId", string()},
@@ -337,21 +348,43 @@ void UBOpenBoardAPI::registerIntegrationActions()
         if (recorder->recordingState() == UBPodcastController::Stopping) { fail(id, "BUSY", "The recording is already stopping."); return; }
         auto* operation = new QTimer(this);
         auto done = std::make_shared<bool>(false);
-        const auto complete = [this, id, operation, done](bool ok, const QString& file) {
+        const QString ownedFile = mRecordingFile;
+        const auto complete = [this, id, operation, done, ownedFile](bool ok, const QString& file, bool timedOut) {
             if (*done || isClosed()) return;
             *done = true;
-            mRecordingStopRequest.clear();
             operation->deleteLater();
-            if (!ok || file != mRecordingFile || QFileInfo(file).size() == 0) { fail(id, "IO_ERROR", "The recording file could not be finalized."); return; }
-            mRecordingFile.clear();
-            finish(id, QJsonObject{{"state", "stopped"}, {"url", QUrl::fromLocalFile(file).toString()}, {"bytes", static_cast<double>(QFileInfo(file).size())}});
+            if (timedOut)
+            {
+                if (mRecordingFile == ownedFile)
+                {
+                    mRecordingFile.clear();
+                }
+                mRecordingStopRequest.clear();
+                fail(id, "IO_ERROR", "The recording file could not be finalized.");
+                return;
+            }
+            mRecordingStopRequest.clear();
+            mRecordingStopFile.clear();
+            if (mRecordingFile == ownedFile)
+            {
+                mRecordingFile.clear();
+            }
+            if (!ok || file != ownedFile || QFileInfo(file).size() == 0)
+            {
+                fail(id, "IO_ERROR", "The recording file could not be finalized.");
+                return;
+            }
+            finish(id, QJsonObject{{"state", "stopped"}, {"url", QUrl::fromLocalFile(file).toString()},
+                                    {"bytes", static_cast<double>(QFileInfo(file).size())}});
         };
-        connect(recorder, &UBPodcastController::recordingFinished, operation, complete);
+        connect(recorder, &UBPodcastController::recordingFinished, operation,
+                [complete](bool ok, const QString& file) { complete(ok, file, false); });
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-        connect(operation, &QTimer::timeout, operation, [complete] { complete(false, {}); });
+        connect(operation, &QTimer::timeout, operation, [complete] { complete(false, {}, true); });
         operation->setSingleShot(true);
         operation->start(60000);
         mRecordingStopRequest = id;
+        mRecordingStopFile = ownedFile;
         recorder->stop();
     },
         objectSchema({{"state", string()}, {"url", string()}, {"bytes", number()}}, {"state", "url", "bytes"}),

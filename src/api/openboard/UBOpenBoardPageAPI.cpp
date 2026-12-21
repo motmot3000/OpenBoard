@@ -216,7 +216,7 @@ void UBOpenBoardAPI::registerPageCommands()
                 return;
             }
             std::optional<BackgroundRequest> background;
-            if (parameters.contains("background"))
+            if (parameters.contains("background") && !parameters.value("background").toObject().isEmpty())
             {
                 background = backgroundRequest(id, parameters.value("background").toObject());
                 if (!background)

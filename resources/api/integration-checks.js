@@ -197,7 +197,14 @@
         await error(api.insertPage({...backgroundInsertion, background: {ruling: "none", type: "plain"}}), "INVALID_ARGUMENT");
         assert((await success(api.getPages({documentId}))).documentRevision === backgroundPages.documentRevision,
             "A refused page background still inserted a page.");
-        const backgroundPage = await success(api.insertPage({...backgroundInsertion,
+        const defaultBackgroundPage = await success(api.insertPage({...backgroundInsertion, background: {}}));
+        const defaultBackgroundTarget = {documentId, pageId: defaultBackgroundPage.pageId};
+        const defaultBackgroundPages = await success(api.getPages({documentId}));
+        await success(api.deletePage({...defaultBackgroundTarget,
+            expectedRevision: defaultBackgroundPages.documentRevision, confirmation: "none"}));
+        const effectiveBackgroundInsertion = await success(api.getPages({documentId}));
+        const backgroundPage = await success(api.insertPage({documentId, index: effectiveBackgroundInsertion.pages.length,
+            expectedRevision: effectiveBackgroundInsertion.documentRevision,
             background: {dark: !reloadedBg.dark, type: "crossed", gridSize: 40}}));
         const backgroundTarget = {documentId, pageId: backgroundPage.pageId};
         await success(api.goToPage(backgroundTarget));

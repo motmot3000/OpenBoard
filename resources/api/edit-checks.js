@@ -17,6 +17,9 @@
     function near(a, b) {
         return ["x", "y", "width", "height"].every(key => Math.abs(a[key] - b[key]) < 0.01);
     }
+    function matrixNear(a, b) {
+        return a.length === 9 && b.length === 9 && a.every((value, index) => Math.abs(value - b[index]) < 0.001);
+    }
     window.runOpenBoardEditChecks = async function (api, fixture, target, strokes, events) {
         const eventLog = events || [];
         const read = async id => (await success(api.getObject(Object.assign({objectId: id}, target)))).object;
@@ -79,7 +82,8 @@
         const originalPen = await read(strokes[0]);
         const originalMarker = await read(strokes[1]);
         const pen = await edit(strokes[0], {geometry: {x: originalPen.bounds.x + 45, width: originalPen.bounds.width * 1.4}, style: {color: {rgb: "#673ABC", opacity: 0.7}}});
-        assert(Math.abs(pen.bounds.x - originalPen.bounds.x - 45) < 0.01 && pen.style.color.rgb === "#673ABC", "Logical stroke edit failed.");
+        assert(Math.abs(pen.bounds.x - originalPen.bounds.x - 45) < 0.01 && pen.style.color.rgb === "#673ABC",
+            "Logical stroke edit failed.");
         assert(near((await read(strokes[1])).bounds, originalMarker.bounds), "Editing one grouped stroke changed another.");
         await history("undo");
         assert(near((await read(strokes[0])).bounds, originalPen.bounds), "Grouped stroke edit undo failed.");
@@ -561,6 +565,28 @@
             && (await read(gShape.objectId)).parentId === apiGroup.objectId
             && (await read(gStroke.objectId)).parentId === apiGroup.objectId,
             "Redoing groupObjects did not restore the group.");
+
+        const transformedGroup = await edit(apiGroup.objectId, {
+            geometry: {sceneTransform: [0, 1.25, 0, -1.5, 0, 0, 80, -30, 1]}
+        });
+        assert(matrixNear(transformedGroup.geometry.sceneTransform, [0, 1.25, 0, -1.5, 0, 0, 80, -30, 1]),
+            "The group rotation and scale were not applied.");
+        const groupedTextTransform = (await read(gText.objectId)).geometry.sceneTransform.slice();
+        groupedTextTransform[6] += 17;
+        groupedTextTransform[7] -= 11;
+        const transformedText = await edit(gText.objectId, {geometry: {sceneTransform: groupedTextTransform}});
+        assert(matrixNear(transformedText.geometry.sceneTransform, groupedTextTransform),
+            "A child scene transform was composed with its transformed parent in the wrong order.");
+        const groupedStroke = await read(gStroke.objectId);
+        const transformedStroke = await edit(gStroke.objectId, {
+            geometry: {x: groupedStroke.bounds.x + 23, y: groupedStroke.bounds.y - 9,
+                       width: groupedStroke.bounds.width * 1.3, height: groupedStroke.bounds.height * 0.8}
+        });
+        assert(Math.abs(transformedStroke.bounds.x - groupedStroke.bounds.x - 23) < 0.01
+            && Math.abs(transformedStroke.bounds.y - groupedStroke.bounds.y + 9) < 0.01
+            && Math.abs(transformedStroke.bounds.width - groupedStroke.bounds.width * 1.3) < 0.01
+            && Math.abs(transformedStroke.bounds.height - groupedStroke.bounds.height * 0.8) < 0.01,
+            "A stroke was transformed in the wrong order relative to its parent.");
 
         // Move the API-created group, verify ungroupObject preserves transformed bounds and child identities.
         await edit(apiGroup.objectId, {geometry: {x: apiGroup.geometry.x + 35, y: apiGroup.geometry.y - 20}});

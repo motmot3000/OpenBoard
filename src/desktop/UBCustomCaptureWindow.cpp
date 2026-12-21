@@ -62,11 +62,12 @@ QPixmap UBCustomCaptureWindow::getSelectedPixmap()
 {
     if (mSelectionBand)
     {
-        QRect r = mSelectionBand->geometry();
-        return mWholeScreenPixmap.copy( r.x()       *mWholeScreenPixmap.devicePixelRatio(),
-                                        r.y()       *mWholeScreenPixmap.devicePixelRatio(),
-                                        r.width()   *mWholeScreenPixmap.devicePixelRatio(),
-                                        r.height()  *mWholeScreenPixmap.devicePixelRatio());
+        const QRect selection = mSelectionBand->geometry();
+        const qreal xScale = width() > 0 ? static_cast<qreal>(mWholeScreenPixmap.width()) / width() : 0;
+        const qreal yScale = height() > 0 ? static_cast<qreal>(mWholeScreenPixmap.height()) / height() : 0;
+        const QRect pixmapSelection(qRound(selection.x() * xScale), qRound(selection.y() * yScale),
+                                    qRound(selection.width() * xScale), qRound(selection.height() * yScale));
+        return mWholeScreenPixmap.copy(pixmapSelection);
     }
     else
     {
@@ -81,11 +82,21 @@ int UBCustomCaptureWindow::execute(const QPixmap &pScreenPixmap)
     return exec();
 }
 
-void UBCustomCaptureWindow::start(const QPixmap& pixmap)
+void UBCustomCaptureWindow::start(const QPixmap& pixmap, const QRect& sourceGeometry)
 {
     mWholeScreenPixmap = pixmap;
-    setGeometry(UBApplication::displayManager->screenGeometry(ScreenRole::Desktop));
-    showFullScreen();
+    if (sourceGeometry.isValid())
+    {
+        setGeometry(sourceGeometry);
+        show();
+        raise();
+        activateWindow();
+    }
+    else
+    {
+        setGeometry(UBApplication::displayManager->screenGeometry(ScreenRole::Desktop));
+        showFullScreen();
+    }
     setWindowOpacity(1.0);
 }
 
@@ -166,5 +177,5 @@ void UBCustomCaptureWindow::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
     QPainter painter(this);
-    painter.drawPixmap(0,0, mWholeScreenPixmap);
+    painter.drawPixmap(rect(), mWholeScreenPixmap);
 }

@@ -49,7 +49,7 @@ class UBCustomCaptureWindow : public QDialog
         // launch the custom capture window based on pSreenPixmap.
         // The function returns a DialogCode result.
         int execute(const QPixmap &pScreenPixmap);
-        void start(const QPixmap& pixmap);
+        void start(const QPixmap& pixmap, const QRect& sourceGeometry = {});
         // return the selected area pixmap.
         QPixmap getSelectedPixmap();
 

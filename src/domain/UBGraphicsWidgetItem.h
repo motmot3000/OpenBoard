@@ -115,6 +115,7 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
 
         QSize nominalSize() const;
 
+        bool hasInitialLoadStarted() const;
         bool hasLoadedSuccessfully() const;
 
         bool freezable() const;
@@ -160,6 +161,7 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
 
         bool mFirstReleaseAfterMove;
         bool mInitialLoadDone;
+        bool mInitialLoadRequested;
         bool mIsFreezable;
         bool mIsResizable;
         bool mLoadIsErronous;

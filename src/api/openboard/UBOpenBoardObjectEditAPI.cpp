@@ -808,11 +808,15 @@ namespace
                 const auto parentInverse = item->parentItem()
                     ? item->parentItem()->sceneTransform().inverted(&parentInvertible)
                     : QTransform();
+                // Normalize for Qt's local * parent scene composition.
+                const QTransform normalizedSceneTransform = item->parentItem()
+                    ? item->parentItem()->sceneTransform() * sceneTransform * parentInverse
+                    : sceneTransform;
                 after.position = {};
                 after.origin = {};
                 after.rotation = 0;
                 after.scale = 1;
-                after.transform = sceneTransform * parentInverse;
+                after.transform = parentInverse * normalizedSceneTransform;
             }
             bool textEdited = false;
             if (text && (changes.contains("text") || changes.contains("runs") || changes.contains("style")))

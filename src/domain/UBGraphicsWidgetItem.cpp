@@ -140,6 +140,7 @@ const QMap<QString, QString> UBGraphicsWidgetItem::sAccentedCharacters
 UBGraphicsWidgetItem::UBGraphicsWidgetItem(const QUrl &pWidgetUrl, QGraphicsItem *parent)
     : QGraphicsProxyWidget(parent)
     , mInitialLoadDone(false)
+    , mInitialLoadRequested(false)
     , mIsFreezable(true)
     , mIsResizable(false)
     , mLoadIsErronous(false)
@@ -237,7 +238,12 @@ QUrl UBGraphicsWidgetItem::mainHtml() const
 
 void UBGraphicsWidgetItem::loadMainHtml()
 {
+    if (mInitialLoadRequested)
+    {
+        return;
+    }
     qDebug() << "load main HTML";
+    mInitialLoadRequested = true;
     mInitialLoadDone = false;
     mWebEngineView->load(mMainHtmlUrl);
 }
@@ -428,6 +434,11 @@ QSize UBGraphicsWidgetItem::nominalSize() const
 bool UBGraphicsWidgetItem::hasLoadedSuccessfully() const
 {
     return (mInitialLoadDone && !mLoadIsErronous);
+}
+
+bool UBGraphicsWidgetItem::hasInitialLoadStarted() const
+{
+    return mInitialLoadRequested;
 }
 
 bool UBGraphicsWidgetItem::freezable() const
@@ -1118,7 +1129,6 @@ UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphi
 
     setOwnFolder(pWidgetUrl);
     initialize();
-    mWebEngineView->load(mMainHtmlUrl);
 }
 
 UBGraphicsW3CWidgetItem::~UBGraphicsW3CWidgetItem()

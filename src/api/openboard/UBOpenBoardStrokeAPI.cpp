@@ -153,11 +153,15 @@ bool UBOpenBoardAPI::prepareStrokeUpdate(const std::shared_ptr<UBGraphicsScene>&
                 const auto parentInverse = polygon->parentItem()
                     ? polygon->parentItem()->sceneTransform().inverted(&invertible)
                     : QTransform();
+                // Normalize for Qt's local * parent scene composition.
+                const QTransform normalizedSceneTransform = polygon->parentItem()
+                    ? polygon->parentItem()->sceneTransform() * polygon->sceneTransform() * delta * parentInverse
+                    : polygon->sceneTransform() * delta;
                 state.position = {};
                 state.origin = {};
                 state.rotation = 0;
                 state.scale = 1;
-                state.transform = polygon->sceneTransform() * delta * parentInverse;
+                state.transform = parentInverse * normalizedSceneTransform;
             }
             if (hasColor)
             {

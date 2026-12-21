@@ -85,6 +85,22 @@
 
 #define DEFAULT_Z_VALUE 0.0
 
+namespace
+{
+    void initializeWidget(QGraphicsItem* item)
+    {
+        if (auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(item))
+        {
+            widget->initAPI();
+            widget->loadMainHtml();
+        }
+        for (auto* child : item->childItems())
+        {
+            initializeWidget(child);
+        }
+    }
+}
+
 qreal UBZLayerController::errorNumber = -20000001.0;
 
 UBZLayerController::UBZLayerController(QGraphicsScene *scene) :
@@ -2029,12 +2045,7 @@ void UBGraphicsScene::addItem(QGraphicsItem* item)
         setModified(true);
     }
 
-    auto widget = dynamic_cast<UBGraphicsWidgetItem*>(item);
-
-    if (widget)
-    {
-        widget->initAPI();
-    }
+    initializeWidget(item);
 
     UBGraphicsItem* ubitem = dynamic_cast<UBGraphicsItem*>(item);
 

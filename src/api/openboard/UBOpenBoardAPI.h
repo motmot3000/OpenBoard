@@ -118,6 +118,9 @@ signals:
     void eventPublished(const QJsonObject& event);
 
 private:
+    friend class UBAPITestBridge;
+
+    void handleRecordingFinished(bool ok, const QString& file);
     // Capability and state reads.
     QJsonObject capabilities() const;
     QJsonObject state() const;
@@ -226,6 +229,7 @@ private:
     QJsonObject mPreviousToolSettings;            ///< Last published tool settings, for toolSettingsChanged.
     QString mRecordingFile;                       ///< Recording owned by this connection; empty when none.
     QString mRecordingStopRequest;                ///< Pending recording.stop request id.
+    QString mRecordingStopFile;                   ///< API-owned completion to suppress after request settlement.
     bool mApiRecordingStart = false;              ///< Suppresses the event of an API-initiated recording start.
     UBAPIWidgetHost mWidgetHost;                  ///< Bound widget item and view (empty for non-widget hosts).
     bool mWidgetProcessFileDrop = false;          ///< Whether dropped files are copied/downloaded into widget objects/.

@@ -33,8 +33,10 @@
 #include <QGraphicsView>
 #include <QJsonArray>
 #include <QMimeData>
+#include <QSaveFile>
 #include <QUrl>
 #include <QXmlStreamWriter>
+#include <algorithm>
 #include <cmath>
 
 #include "board/UBBoardController.h"
@@ -111,6 +113,26 @@ namespace
      * Rejects absolute paths, drive prefixes, backslashes, NUL bytes, parent traversal,
      * symlinks anywhere along the path, directories, and core widget package entrypoints.
      */
+    QString canonicalWidgetRoot(const UBGraphicsWidgetItem* widget)
+    {
+        if (!widget)
+        {
+            return {};
+        }
+        const QString ownFolder = widget->getOwnFolder().toLocalFile();
+        if (ownFolder.isEmpty())
+        {
+            return {};
+        }
+        const QFileInfo rootInfo(ownFolder);
+        const QString canonicalRoot = rootInfo.canonicalFilePath();
+        if (rootInfo.isSymLink() || canonicalRoot.isEmpty() || !rootInfo.isDir())
+        {
+            return {};
+        }
+        return canonicalRoot;
+    }
+
     QString resolveSafeWidgetFile(const UBGraphicsWidgetItem* widget, const QString& relativePath)
     {
         if (!widget || relativePath.isEmpty() || relativePath.contains(QChar::Null)
@@ -129,15 +151,8 @@ namespace
             }
         }
 
-        const QString ownFolder = widget->getOwnFolder().toLocalFile();
-        if (ownFolder.isEmpty())
-        {
-            return {};
-        }
-
-        const QFileInfo rootInfo(ownFolder);
-        const QString canonicalRoot = rootInfo.canonicalFilePath();
-        if (canonicalRoot.isEmpty() || !rootInfo.isDir())
+        const QString canonicalRoot = canonicalWidgetRoot(widget);
+        if (canonicalRoot.isEmpty())
         {
             return {};
         }
@@ -174,6 +189,84 @@ namespace
         }
 
         return canonicalTarget;
+    }
+
+    bool widgetObjectsDirectory(const UBGraphicsWidgetItem* widget, QString& directory)
+    {
+        const QString canonicalRoot = canonicalWidgetRoot(widget);
+        if (canonicalRoot.isEmpty())
+        {
+            return false;
+        }
+        const QString objectsPath = canonicalRoot + QLatin1Char('/') + ObjectsSubdir;
+        QFileInfo objectsInfo(objectsPath);
+        if (!objectsInfo.exists())
+        {
+            if (!QDir(canonicalRoot).mkdir(ObjectsSubdir))
+            {
+                objectsInfo.refresh();
+                if (!objectsInfo.exists())
+                {
+                    return false;
+                }
+            }
+            objectsInfo.refresh();
+        }
+        const QString canonicalObjects = objectsInfo.canonicalFilePath();
+        if (objectsInfo.isSymLink() || canonicalObjects != objectsPath || !objectsInfo.isDir())
+        {
+            return false;
+        }
+        directory = canonicalObjects;
+        return true;
+    }
+
+    bool widgetDropDestination(const UBGraphicsWidgetItem* widget, const QString& extension,
+                               QString& relativePath, QString& destination)
+    {
+        if (extension.isEmpty() || extension.size() > 16
+            || !std::all_of(extension.cbegin(), extension.cend(), [](QChar character)
+            {
+                return character.isLetterOrNumber();
+            }))
+        {
+            return false;
+        }
+        QString objectsPath;
+        if (!widgetObjectsDirectory(widget, objectsPath))
+        {
+            return false;
+        }
+        const QString fileName = QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char('.') + extension;
+        destination = objectsPath + QLatin1Char('/') + fileName;
+        const QFileInfo destinationInfo(destination);
+        if (destinationInfo.exists() || destinationInfo.isSymLink()
+            || destinationInfo.absolutePath() != objectsPath)
+        {
+            return false;
+        }
+        relativePath = ObjectsSubdir + QLatin1Char('/') + fileName;
+        return true;
+    }
+
+    bool copyWidgetFileAtomically(const QString& source, const QString& destination)
+    {
+        QFile input(source);
+        QSaveFile output(destination);
+        if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
+        {
+            return false;
+        }
+        while (!input.atEnd())
+        {
+            const QByteArray block = input.read(64 * 1024);
+            if (block.isEmpty() || output.write(block) != block.size())
+            {
+                output.cancelWriting();
+                return false;
+            }
+        }
+        return input.error() == QFileDevice::NoError && output.commit();
     }
 }
 
@@ -377,11 +470,10 @@ bool UBOpenBoardAPI::processWidgetDropEvent(QGraphicsSceneDragDropEvent* event)
 
             if (isSupportedDropMimeType(contentType))
             {
-                const QString objDir = ownFolder + QLatin1Char('/') + ObjectsSubdir + QLatin1Char('/');
-                const QString rel = ObjectsSubdir + QLatin1Char('/') + QUuid::createUuid().toString()
-                                    + QLatin1Char('.') + extension;
-                const QString destPath = ownFolder + QLatin1Char('/') + rel;
-                if (!QDir().mkpath(objDir) || !UBFileSystemUtils::copyFile(fileName, destPath))
+                QString rel;
+                QString destPath;
+                if (!widgetDropDestination(mWidgetHost.widgetItem, extension, rel, destPath)
+                    || !copyWidgetFileAtomically(fileName, destPath))
                 {
                     delete dropMimeData;
                     return false;
@@ -431,18 +523,11 @@ void UBOpenBoardAPI::onWidgetDownloadFinished(bool success, sDownloadFileDesc de
         return;
     }
 
-    const QString objDir = ownFolder + QLatin1Char('/') + ObjectsSubdir + QLatin1Char('/');
-    if (!QDir().mkpath(objDir))
-    {
-        return;
-    }
-
     const QString extension = UBFileSystemUtils::fileExtensionFromMimeType(contentType);
-    const QString relativePath = ObjectsSubdir + QLatin1Char('/') + QUuid::createUuid().toString()
-                                 + QLatin1Char('.') + extension;
-    const QString destPath = ownFolder + QLatin1Char('/') + relativePath;
-
-    if (!UBFileSystemUtils::writeFileAtomically(destPath, data))
+    QString relativePath;
+    QString destPath;
+    if (!widgetDropDestination(mWidgetHost.widgetItem, extension, relativePath, destPath)
+        || !UBFileSystemUtils::writeFileAtomically(destPath, data))
     {
         return;
     }
