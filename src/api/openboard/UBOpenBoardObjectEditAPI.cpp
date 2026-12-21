@@ -198,7 +198,7 @@ void UBOpenBoardAPI::registerObjectEdits()
         }, UBAPIProfiles::Board);
 
     registerCommand("addText", objectSchema({{"documentId", string()}, {"pageId", string()}, {"text", string()},
-        {"geometry", frameSchema()}, {"style", textStyleSchema(true)}}, {"documentId", "pageId", "text", "geometry"}),
+        {"geometry", frameSchema()}, {"style", textStyleSchema()}}, {"documentId", "pageId", "text", "geometry"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
         const auto geometry = parameters.value("geometry").toObject();
@@ -499,12 +499,21 @@ void UBOpenBoardAPI::registerObjectEdits()
                 cursor.select(QTextCursor::Document);
                 if (changes.contains("text")) cursor.insertText(changes.value("text").toString());
                 cursor.select(QTextCursor::Document);
-                if (changes.contains("style"))
+                QJsonObject characterStyle = style;
+                characterStyle.remove("align");
+                // Changing only the alignment keeps the formatting of each run.
+                if (!characterStyle.isEmpty())
                 {
                     QTextCharFormat format;
                     format.setFont(after.font);
                     format.setForeground(after.color);
                     cursor.mergeCharFormat(format);
+                }
+                if (style.contains("align"))
+                {
+                    QTextBlockFormat format;
+                    format.setAlignment(UBAPIValue::alignment(style.value("align").toString()));
+                    cursor.mergeBlockFormat(format);
                 }
                 cursor.endEditBlock();
                 textEdited = text->document()->availableUndoSteps() > previousSteps;

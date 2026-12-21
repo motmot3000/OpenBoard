@@ -136,7 +136,8 @@ namespace
         QStringList properties = frame + QStringList{"geometry.sceneTransform"};
         if (type == "text")
         {
-            properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color";
+            properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color"
+                       << "style.align";
         }
         return properties;
     }

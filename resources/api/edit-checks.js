@@ -38,6 +38,14 @@
         await history("redo");
         await history("redo");
         assert((await read(text.objectId)).text === "API edit", "Text redo failed.");
+        const centered = await edit(text.objectId, {style: {align: "center"}});
+        assert(centered.style.align === "center" && centered.style.bold && centered.style.fontSize === 28 && centered.text === "API edit", "Changing the alignment lost the text formatting.");
+        await history("undo");
+        assert((await read(text.objectId)).style.align === "justify", "Undo did not restore the text alignment.");
+        await history("redo");
+        assert((await read(text.objectId)).style.align === "center", "Redo did not apply the text alignment.");
+        const unknownAlignment = await api.updateObject(Object.assign({objectId: text.objectId, changes: {style: {align: "middle"}}}, target));
+        assert(!unknownAlignment.ok && unknownAlignment.error.code === "INVALID_ARGUMENT", "An unknown alignment must be rejected.");
 
         const shape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: 15, y: 30, width: 120, height: 60}})))).object;
         const styled = await edit(shape.objectId, {geometry: {width: 170.25}, style: {fill: {rgb: "#347856", opacity: 0.4}, thickness: 5}});
