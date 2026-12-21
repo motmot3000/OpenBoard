@@ -110,8 +110,17 @@ void UBOpenBoardAPI::registerActionCommands()
     connect(this, &UBAPIRequestDispatcher::requestFinished, this, [this](const QString& id, const QJsonObject& result) {
         if (!mActionRequests.contains(id)) return;
         auto target = mActionRequests.take(id);
-        const auto action = target.take("action");
-        publish("operationFinished", {{"action", action}, {"result", result}}, UBNativeChange::api(id), target);
+        const auto action = target.take("action").toString();
+        auto outcome = UBNativeOutcome::Failed;
+        if (result.value("ok").toBool())
+        {
+            outcome = UBNativeOutcome::Succeeded;
+        }
+        else if (result.value("error").toObject().value("code").toString() == "CANCELLED")
+        {
+            outcome = UBNativeOutcome::Cancelled;
+        }
+        publishOperation(action, outcome, result, UBNativeChange::api(id), target);
     });
 }
 

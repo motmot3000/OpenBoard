@@ -1891,6 +1891,7 @@ void UBDocumentController::createNewDocumentGroup()
     mDocumentUI->documentTreeView->setSelectedAndExpanded(newIndex, true, true);
 
     pageSelectionChanged();
+    emit folderCreationFinished(newIndex.isValid() ? UBNativeOutcome::Succeeded : UBNativeOutcome::Failed);
 }
 
 
@@ -3001,9 +3002,9 @@ void UBDocumentController::exportDocument()
 
     std::shared_ptr<UBDocumentProxy> proxy = firstSelectedTreeProxy();
 
-    selectedExportAdaptor->persist(proxy);
+    const auto outcome = selectedExportAdaptor->persist(proxy);
     emit exportDone();
-
+    emit exportFinished(outcome.status, outcome.file);
 }
 
 void UBDocumentController::exportDocumentSet()
@@ -3035,6 +3036,7 @@ void UBDocumentController::importFile()
 
     //same behavior as with an ubx : if multiples files are imported, we don't change the selection.
     bool multipleFilesImported = filePaths.size() > 1;
+    auto outcome = filePaths.isEmpty() ? UBNativeOutcome::Cancelled : UBNativeOutcome::Succeeded;
 
     for (auto& filePath : filePaths)
     {
@@ -3044,7 +3046,12 @@ void UBDocumentController::importFile()
         {
             UBApplication::boardController->ClearUndoStack();
 
-            UBPersistenceManager::persistenceManager()->createDocumentProxiesStructure(docManager->importUbx(filePath, UBSettings::userDocumentDirectory()), true);
+            const QFileInfoList imported = docManager->importUbx(filePath, UBSettings::userDocumentDirectory());
+            if (imported.isEmpty())
+            {
+                outcome = UBNativeOutcome::Failed;
+            }
+            UBPersistenceManager::persistenceManager()->createDocumentProxiesStructure(imported, true);
         }
         else
         {
@@ -3070,6 +3077,10 @@ void UBDocumentController::importFile()
                 UBApplication::showMessage(tr("Importing file %1...").arg(fileInfo.baseName()), true);
 
                 createdDocument = docManager->importFile(selectedFile, groupName);
+                if (!createdDocument)
+                {
+                    outcome = UBNativeOutcome::Failed;
+                }
 
                 if (createdDocument && !multipleFilesImported) {
                     selectDocument(createdDocument->proxy(), true, true, true);
@@ -3085,7 +3096,7 @@ void UBDocumentController::importFile()
     }
 
     QApplication::restoreOverrideCursor();
-
+    emit importFinished(outcome);
 }
 
 void UBDocumentController::addFolderOfImages()

@@ -46,7 +46,7 @@ class UBExportFullPDF : public UBExportAdaptor
 
         virtual QString exportName();
         virtual QString exportExtention();
-        virtual void persist(std::shared_ptr<UBDocumentProxy> pDocument);
+        virtual Outcome persist(std::shared_ptr<UBDocumentProxy> pDocument);
         virtual bool associatedActionactionAvailableFor(const QModelIndex &selectedIndex);
 
         virtual bool persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename);

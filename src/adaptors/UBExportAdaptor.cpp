@@ -114,10 +114,12 @@ QString UBExportAdaptor::askForDirName(std::shared_ptr<UBDocumentProxy> pDocumen
     return dirname;
 }
 
-void UBExportAdaptor::persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& pDialogTitle)
+UBExportAdaptor::Outcome UBExportAdaptor::persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& pDialogTitle)
 {
     if (!pDocumentProxy)
-        return;
+    {
+        return {};
+    }
 
     QString filename = askForFileName(pDocumentProxy, pDialogTitle);
 
@@ -143,7 +145,7 @@ void UBExportAdaptor::persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentP
 
             QApplication::restoreOverrideCursor();
 
-            return;
+            return {};
         }
 
         bool persisted = this->persistsDocument(pDocumentProxy, filename);
@@ -152,7 +154,17 @@ void UBExportAdaptor::persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentP
             UBApplication::showMessage(tr("Export successful."));
 
         QApplication::restoreOverrideCursor();
+
+        // The full PDF export reports success even when its fallback writes nothing.
+        if (persisted && QFileInfo::exists(filename))
+        {
+            return {UBNativeOutcome::Succeeded, filename};
+        }
+
+        return {};
     }
+
+    return {UBNativeOutcome::Cancelled, {}};
 }
 
 bool UBExportAdaptor::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename)

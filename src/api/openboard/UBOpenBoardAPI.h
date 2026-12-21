@@ -188,6 +188,8 @@ private:
     void publish(const QString& type, const QJsonObject& data, const UBNativeChange& change = {},
                  const QJsonObject& target = {});
     void publishContextChanged(const UBNativeChange& change);
+    void publishOperation(const QString& action, UBNativeOutcome outcome, const QJsonObject& result,
+                          const UBNativeChange& change, const QJsonObject& target = {});
     static QString toolName(int tool);
     static QString modeName();
 

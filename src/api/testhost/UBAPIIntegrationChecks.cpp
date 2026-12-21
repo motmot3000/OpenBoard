@@ -22,6 +22,7 @@
 #include "api/testhost/UBAPITestHost.h"
 #include "api/core/UBAPIWidgetHost.h"
 #include "api/core/UBAPIWorkScope.h"
+#include "adaptors/UBExportAdaptor.h"
 #include "api/openboard/UBOpenBoardAPI.h"
 #include "board/UBBoardController.h"
 #include "board/UBBoardPaletteManager.h"
@@ -29,17 +30,22 @@
 #include "board/UBFeaturesController.h"
 #include "core/UBApplication.h"
 #include "core/UBApplicationProfile.h"
+#include "core/UBDocumentManager.h"
 #include "core/UBSettings.h"
 #include "document/UBDocument.h"
+#include "document/UBDocumentController.h"
 #include "document/UBDocumentToc.h"
 #include "domain/UBGraphicsItemDelegate.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsWidgetItem.h"
 #include "domain/UBWebEngineView.h"
 #include "frameworks/UBFileSystemUtils.h"
+#include "gui/UBActionPalette.h"
 #include "gui/UBFeaturesWidget.h"
+#include "gui/UBMainWindow.h"
 #include "gui/UBToolWidget.h"
 
+#include <QAction>
 #include <QBuffer>
 #include <QDataStream>
 #include <QApplication>
@@ -49,6 +55,7 @@
 #include <QFileDialog>
 #include <QImage>
 #include <QJsonArray>
+#include <QPixmap>
 #include <QSaveFile>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -182,6 +189,65 @@ bool UBAPITestBridge::insertNativeResource(const QString& resourceId)
         }
     }
     return false;
+}
+
+bool UBAPITestBridge::runNativeOperation(const QString& operation)
+{
+    auto* board = UBApplication::boardController;
+    auto* documents = UBApplication::documentController;
+    auto* window = UBApplication::mainWindow;
+    if (!UBApplicationProfile::current() || !board || !documents || !window)
+    {
+        return false;
+    }
+
+    if (operation == "capture" || operation == "discard")
+    {
+        QPixmap capture(40, 30);
+        capture.fill(Qt::darkCyan);
+        board->paletteManager()->addItem(capture);
+        if (operation == "capture")
+        {
+            window->actionAddItemToCurrentPage->trigger();
+        }
+        else
+        {
+            board->paletteManager()->addItemPalette()->close();
+        }
+        return true;
+    }
+
+    // The documents interface acts on its selection: select the board's document.
+    documents->selectDocument(board->selectedDocument());
+    documents->pageSelectionChanged();
+    QAction* action = nullptr;
+    if (operation == "import")
+    {
+        action = window->actionImport;
+    }
+    else if (operation == "folder")
+    {
+        action = window->actionNewFolder;
+    }
+    else if (operation == "export")
+    {
+        for (auto* adaptor : UBDocumentManager::documentManager()->supportedExportAdaptors())
+        {
+            if (adaptor->associatedAction() && adaptor->associatedAction()->isEnabled())
+            {
+                action = adaptor->associatedAction();
+                break;
+            }
+        }
+    }
+    if (!action || !action->isEnabled() || (operation != "folder" && !armFileDialogCancellation()))
+    {
+        return false;
+    }
+
+    // Native file dialogs run a nested event loop: trigger once this call has returned.
+    QTimer::singleShot(0, action, &QAction::trigger);
+    return true;
 }
 
 QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, const QString& sourceUrl)

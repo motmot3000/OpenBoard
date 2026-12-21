@@ -33,6 +33,7 @@
 #include "document/UBDocumentContainer.h"
 #include "core/UBApplicationController.h"
 #include "core/UBApplication.h"
+#include "core/UBNativeChange.h"
 
 
 #include "document/UBSortFilterProxyModel.h"
@@ -472,6 +473,10 @@ class UBDocumentController : public UBDocumentContainer
     signals:
         void exportDone();
         void reorderDocumentsRequested();
+        // Outcomes of operations started from the documents interface.
+        void exportFinished(UBNativeOutcome outcome, const QString& file);
+        void importFinished(UBNativeOutcome outcome);
+        void folderCreationFinished(UBNativeOutcome outcome);
 
     public slots:
         void createNewDocument();

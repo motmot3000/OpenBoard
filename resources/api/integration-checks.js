@@ -453,8 +453,28 @@
             await error(action(actionId, parameters), "CANCELLED");
         }
         await error(action("unknown.action", {}), "UNSUPPORTED");
-        assert(events.some(event => event.type === "operationFinished" && event.origin === "api" && event.requestId),
-            "Action completion events were not published.");
+        const finished = (from, origin, actionId, status) => events.slice(from).filter(event => event.type === "operationFinished"
+            && event.origin === origin && event.data.action === actionId && event.data.status === status);
+        assert(finished(0, "api", "document.export", "succeeded").some(event => event.requestId && event.data.result.ok)
+            && finished(0, "api", "document.export", "failed").some(event => event.data.result.error.code === "INVALID_ARGUMENT")
+            && finished(0, "api", "document.import", "cancelled").some(event => event.data.result.error.code === "CANCELLED"),
+            "Action completion events lost their status.");
+        // Operations started from OpenBoard's own interface report how they ended; cancelling is not a success.
+        for (const [operation, actionId, status] of [["import", "document.import", "cancelled"],
+            ["export", "document.export", "cancelled"], ["capture", "capture.start", "succeeded"],
+            ["discard", "capture.start", "cancelled"], ["folder", "folder.create", "succeeded"]]) {
+            const from = events.length;
+            assert(await native("runNativeOperation", operation), "Cannot run the native " + operation + " operation.");
+            for (let attempt = 0; attempt < 200 && finished(from, "user", actionId, status).length === 0; ++attempt)
+                await new Promise(resolve => window.setTimeout(resolve, 50));
+            const reported = finished(from, "user", actionId, status);
+            assert(reported.length === 1 && reported[0].requestId === null
+                && events.slice(from).filter(event => event.type === "operationFinished").length === 1,
+                "The native " + operation + " operation was not reported once as " + status + ".");
+            if (operation === "capture")
+                assert(events.slice(from, events.indexOf(reported[0])).some(event => event.type === "objectCreated"
+                    && event.origin === "user" && event.pageId === target.pageId), "The placed capture lost its provenance.");
+        }
         for (const type of ["toolSettingsChanged", "settingsChanged", "backgroundChanged", "viewChanged", "panelChanged"])
             assert(events.some(event => event.type === type && event.origin === "api"), "Missing native event: " + type);
         assert(events.some(event => event.type === "contextChanged" && event.data.previous),

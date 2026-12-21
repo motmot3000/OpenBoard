@@ -32,6 +32,8 @@
 
 #include <QtGui>
 
+#include "core/UBNativeChange.h"
+
 class UBDocumentProxy;
 
 class UBExportAdaptor : public QObject
@@ -39,12 +41,19 @@ class UBExportAdaptor : public QObject
     Q_OBJECT
 
     public:
+        /** What an export started from the interface produced; file is set once it succeeded. */
+        struct Outcome
+        {
+            UBNativeOutcome status{UBNativeOutcome::Failed};
+            QString file;
+        };
+
         UBExportAdaptor(QObject *parent = 0);
         virtual ~UBExportAdaptor();
 
         virtual QString exportName() = 0;
         virtual QString exportExtention() { return "";}
-        virtual void persist(std::shared_ptr<UBDocumentProxy> pDocument) = 0;
+        virtual Outcome persist(std::shared_ptr<UBDocumentProxy> pDocument) = 0;
         virtual bool persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename);
         virtual bool associatedActionactionAvailableFor(const QModelIndex &selectedIndex) {Q_UNUSED(selectedIndex); return false;}
         QAction *associatedAction() {return mAssociatedAction;}
@@ -64,7 +73,7 @@ class UBExportAdaptor : public QObject
         QString askForFileName(std::shared_ptr<UBDocumentProxy> pDocument, const QString& pDialogTitle);
         QString askForDirName(std::shared_ptr<UBDocumentProxy> pDocument, const QString& pDialogTitle);
 
-        virtual void persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString &pDialogTitle);
+        virtual Outcome persistLocally(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString &pDialogTitle);
 
         void showErrorsList(QList<QString> errorsList);
 

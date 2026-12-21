@@ -242,6 +242,15 @@ gesture; exactly one `end` follows it. `interaction` is `move`, `resize`,
 that changed, `zOrder` included when the object was restacked; it is empty only
 in an `end` whose manipulation brought the object back.
 
+`operationFinished` carries `{ action, status, result }`. `status` is
+`succeeded`, `cancelled` or `failed`; closing a dialog is a cancellation, not a
+success. For an action requested through `triggerAction`, `result` is its
+Result envelope. Operations started from OpenBoard's own interface (document
+export and import, folder creation, placing or discarding a capture, recording)
+are reported to Internal profiles only, with origin `user` and the action name
+of their `triggerAction` equivalent: `result` holds what they produced
+(`{ url, bytes }` for an export, the recording state) or is empty.
+
 Subscribe before requesting an initial snapshot (`getState`, `getPages`,
 `getObjects`), buffer incoming events, apply the snapshot at its returned
 `sequence`, and replay buffered events with strictly greater `sequence`.

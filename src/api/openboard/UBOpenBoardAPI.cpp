@@ -33,6 +33,7 @@
 #include <utility>
 
 #include "board/UBBoardController.h"
+#include "board/UBBoardPaletteManager.h"
 #include "board/UBDrawingController.h"
 #include "board/UBFeaturesController.h"
 #include "core/UBApplication.h"
@@ -41,6 +42,7 @@
 #include "core/UBPersistenceManager.h"
 #include "core/UBSettings.h"
 #include "core/UBThemeManager.h"
+#include "document/UBDocumentController.h"
 #include "document/UBDocumentProxy.h"
 #include "document/UBDocument.h"
 #include "document/UBDocumentToc.h"
@@ -250,10 +252,10 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
                         return;
                     auto* current = UBPodcastController::instance();
                     const QString file = current ? current->recordingFile() : QString();
-                    publish("operationFinished", {{"action", "recording.start"},
-                                                  {"result", QJsonObject{{"state", "recording"},
-                                                                         {"url", file.isEmpty() ? QJsonValue() : QJsonValue(QUrl::fromLocalFile(file).toString())}}}},
-                            UBNativeChange::user());
+                    publishOperation("recording.start", UBNativeOutcome::Succeeded,
+                                     {{"state", "recording"},
+                                      {"url", file.isEmpty() ? QJsonValue() : QJsonValue(QUrl::fromLocalFile(file).toString())}},
+                                     UBNativeChange::user());
                 });
                 connect(recorder, &UBPodcastController::recordingFinished, this, [this](bool ok, const QString& file)
                 {
@@ -262,7 +264,38 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
                     QJsonObject result{{"state", ok ? "stopped" : "failed"}, {"url", QUrl::fromLocalFile(file).toString()}};
                     if (ok)
                         result.insert("bytes", static_cast<double>(QFileInfo(file).size()));
-                    publish("operationFinished", {{"action", "recording.stop"}, {"result", result}}, UBNativeChange::user());
+                    publishOperation("recording.stop", ok ? UBNativeOutcome::Succeeded : UBNativeOutcome::Failed, result,
+                                     UBNativeChange::user());
+                });
+            }
+
+            if (auto* documents = UBApplication::documentController)
+            {
+                connect(documents, &UBDocumentController::exportFinished, this, [this](UBNativeOutcome outcome, const QString& file)
+                {
+                    QJsonObject result;
+                    if (outcome == UBNativeOutcome::Succeeded)
+                    {
+                        result = {{"url", QUrl::fromLocalFile(file).toString()},
+                                  {"bytes", static_cast<double>(QFileInfo(file).size())}};
+                    }
+                    publishOperation("document.export", outcome, result, UBNativeChange::user());
+                });
+                connect(documents, &UBDocumentController::importFinished, this, [this](UBNativeOutcome outcome)
+                {
+                    publishOperation("document.import", outcome, {}, UBNativeChange::user());
+                });
+                connect(documents, &UBDocumentController::folderCreationFinished, this, [this](UBNativeOutcome outcome)
+                {
+                    publishOperation("folder.create", outcome, {}, UBNativeChange::user());
+                });
+            }
+
+            if (auto* palettes = UBApplication::boardController ? UBApplication::boardController->paletteManager() : nullptr)
+            {
+                connect(palettes, &UBBoardPaletteManager::captureFinished, this, [this](UBNativeOutcome outcome)
+                {
+                    publishOperation("capture.start", outcome, {}, UBNativeChange::user());
                 });
             }
         }
@@ -470,4 +503,19 @@ void UBOpenBoardAPI::publishContextChanged(const UBNativeChange& change)
                                {"previous", mPreviousContext.isEmpty() ? QJsonValue(QJsonValue::Null)
                                                                        : QJsonValue(mPreviousContext)}}, change);
     mPreviousContext = current;
+}
+
+void UBOpenBoardAPI::publishOperation(const QString& action, UBNativeOutcome outcome, const QJsonObject& result,
+                                      const UBNativeChange& change, const QJsonObject& target)
+{
+    QString status = "failed";
+    if (outcome == UBNativeOutcome::Succeeded)
+    {
+        status = "succeeded";
+    }
+    else if (outcome == UBNativeOutcome::Cancelled)
+    {
+        status = "cancelled";
+    }
+    publish("operationFinished", {{"action", action}, {"status", status}, {"result", result}}, change, target);
 }

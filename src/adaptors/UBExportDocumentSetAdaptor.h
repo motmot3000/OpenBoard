@@ -51,7 +51,7 @@ class UBExportDocumentSetAdaptor : public UBExportAdaptor
         virtual QString exportName();
         virtual QString exportExtention();
 
-        virtual void persist(std::shared_ptr<UBDocumentProxy> pDocument);
+        virtual Outcome persist(std::shared_ptr<UBDocumentProxy> pDocument);
         bool persistData(const QModelIndex &pRootIndex, QString filename);
         bool addDocumentToZip(const QModelIndex &pIndex, UBDocumentTreeModel *model, QuaZip &zip);
 

@@ -60,6 +60,7 @@ public slots:
     void startBundledWidgetCheck();
     bool armFileDialogCancellation();
     bool insertNativeResource(const QString& resourceId);
+    bool runNativeOperation(const QString& operation);
     bool runContentInteraction(const QString& action);
     bool runShapeInteraction(const QString& objectId, const QString& action);
     bool runObjectInteraction(const QStringList& objectIds, const QString& action);

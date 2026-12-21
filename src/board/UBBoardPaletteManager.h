@@ -37,6 +37,7 @@
 #include "gui/UBCachePropertiesWidget.h"
 #include "gui/UBDockDownloadWidget.h"
 #include "core/UBApplicationController.h"
+#include "core/UBNativeChange.h"
 #include "gui/UBFeaturesWidget.h"
 
 
@@ -96,12 +97,17 @@ class UBBoardPaletteManager : public QObject
 
         void toggleErasePalette(bool ckecked);
 
+    signals:
+        // A captured image offered by the add-item palette was placed or discarded.
+        void captureFinished(UBNativeOutcome outcome);
+
     private:
 
         void setupPalettes();
         void connectPalettes();
         void positionFreeDisplayPalette();
         void setupDockPaletteWidgets();
+        void finishCapture(UBNativeOutcome outcome);
 
         QWidget* mContainer;
         UBBoardController *mBoardControler;
@@ -125,6 +131,7 @@ class UBBoardPaletteManager : public QObject
         QPixmap mPixmap;
         QPointF mPos;
         qreal mScaleFactor;
+        bool mCapturePending{false};
 
         QTime mPageButtonPressedTime;
         bool mPendingPageButtonPressed;
