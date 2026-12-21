@@ -3,8 +3,29 @@
 This directory documents the unified native JavaScript API exposed to trusted
 embedded Qt WebEngine pages through Qt WebChannel (`openboardBridge`).
 
-See [CONTRACT.md](CONTRACT.md) for the exact v2.0.0 command, action, event,
-error, capability, and compatibility shim reference.
+## First request
+
+Wait for the bridge and check the host's capabilities before reading the board.
+For example, a page widget can read board state, but startup hints cannot.
+
+```js
+async function showPageCount() {
+    const { openboard } = await window.openboardReady;
+    const capabilities = await openboard.getCapabilities();
+    if (!capabilities.ok) throw new Error(capabilities.error.message);
+    if (!capabilities.data.methods.includes("getState")) return;
+
+    const state = await openboard.getState();
+    if (!state.ok) throw new Error(state.error.message);
+    console.log("Page count:", state.data.pageCount);
+}
+
+showPageCount().catch(console.error);
+```
+
+Commands return a result with `ok`, while transport failures reject the promise.
+See [the contract](CONTRACT.md) for the result format, host permissions,
+commands, actions, events and legacy compatibility rules.
 
 ## Architecture
 
@@ -99,9 +120,7 @@ env OPENBOARD_BASE="$PWD/stage" \
 
 Run from the build directory. If Qt is installed outside the system search
 path, use its library directory in `LD_LIBRARY_PATH` on Linux. Wait for
-`API test passed` and exit code `0`. The smoke host uses a temporary profile,
-including separate interactive content and favorites. A subsequent isolated
-launch recovers abandoned profiles after a crash.
+`API test passed` and exit code `0`. The smoke host uses a temporary profile.
 
 ### Production builds (test host excluded)
 
@@ -112,13 +131,12 @@ without `CONFIG+=api_test_host`) omit `UBAPITestHost` and reject
 ## Compatibility checks
 
 Keep `getCapabilities()`, `CONTRACT.md` and the corresponding tests in sync.
-The smoke suite imports a synthetic 4.2 `.ubz` with a page UUID, no table of
-contents and no text object ID. It also checks the installed widget bridges,
-including a Slider image drop and `removeFile`, switches startup hints from
-light to dark and passes an empty result to the Pixabay handler offline.
+Run the unit tests and smoke suite on both Qt 5.15 and Qt 6. Check these
+cases separately before release:
 
-Use copies of historical `.ubz` files for manual checks: edit, undo, redo,
-save, close and reopen, then compare page contents and object properties.
-Check the HTML editor, paper generator, camera, color picker and image drops
-in the bundled widgets, startup hints in both themes and Pixabay search.
-The offscreen suite does not exercise camera hardware or live search results.
+| Area | Manual check | Limits of automated coverage |
+|---|---|---|
+| Documents | Edit a copy of a historical `.ubz`, undo, redo, save, close and reopen. Compare page contents and object properties. | The synthetic 4.2 archive (`writeLegacyDocument` in the extended smoke suite) lacks a table of contents and a text object ID, but **has** a page UUID. It cannot test missing page UUIDs. |
+| Widgets | Exercise the HTML editor, paper generator, camera, color picker, image drops and file removal. | A Slider drop and `removeFile` check the bridge, not camera hardware. |
+| Startup and search | Open startup hints in both themes and run a real Pixabay search. | An empty offline response checks the handler, not the live service. |
+| Profile recovery | After an interrupted smoke run, start another isolated run. Check that it reclaims abandoned profiles and leaves active profiles, favorites and interactive content intact. | A clean exit alone does not exercise recovery. |
