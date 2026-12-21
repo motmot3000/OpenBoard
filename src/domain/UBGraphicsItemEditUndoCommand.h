@@ -49,6 +49,7 @@ public:
         QColor darkColor;
         QColor lightColor;
         UBGraphicsShapeItem::Definition shape;
+        qreal stackValue;
     };
 
     UBGraphicsItemEditUndoCommand(QGraphicsItem* item, const State& before, bool textEdited);

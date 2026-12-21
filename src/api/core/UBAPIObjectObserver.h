@@ -57,6 +57,8 @@ public:
     static QStringList objectTypes();
     // Readable keys and accepted changes per type, as reported by getCapabilities.
     static QJsonObject descriptors();
+    // Whether the item lies in a native z layer where its siblings can be ordered.
+    static bool isRestackable(const QGraphicsItem& item);
     const Snapshot& snapshot() const { return mSnapshot; }
     // Identities of the selected objects, as reported by selectionChanged.
     QJsonArray selection() const;

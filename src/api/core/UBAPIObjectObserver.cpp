@@ -141,9 +141,9 @@ namespace
         return properties;
     }
 
-    // Commands accepted for an unprotected object: what updateObject can change, then removeObject,
-    // which needs the native item delegate, and duplicateObject.
-    QStringList operations(const QStringList& editable, bool removable)
+    // Commands accepted for an unprotected object: what updateObject can change or restack, then
+    // removeObject, which needs the native item delegate, and duplicateObject.
+    QStringList operations(const QStringList& editable, bool removable, bool restackable)
     {
         QStringList result;
         if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
@@ -158,6 +158,10 @@ namespace
         {
             result << "rotate";
         }
+        if (restackable)
+        {
+            result << "reorder";
+        }
         if (removable)
         {
             result << "remove";
@@ -171,6 +175,12 @@ namespace
     {
         static const QStringList instruments{"ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
         return !instruments.contains(type);
+    }
+
+    // Strokes only accept a frame and a color, and a PDF page always lies in the background layer.
+    bool restackable(const QString& type)
+    {
+        return type != "stroke" && type != "pdf";
     }
 
     // Native instruments sit on the page without being part of its content.
@@ -324,6 +334,13 @@ QStringList UBAPIObjectObserver::objectTypes()
             "curtain", "ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
 }
 
+bool UBAPIObjectObserver::isRestackable(const QGraphicsItem& item)
+{
+    // The background layer has a single z value, so its objects cannot be ordered.
+    const int layer = item.data(UBGraphicsItemData::itemLayerType).toInt();
+    return layer != itemLayerType::NoLayer && layer != itemLayerType::BackgroundItem;
+}
+
 QJsonObject UBAPIObjectObserver::descriptors()
 {
     QJsonObject result;
@@ -331,7 +348,8 @@ QJsonObject UBAPIObjectObserver::descriptors()
     {
         QJsonObject descriptor{{"readable", QJsonArray::fromStringList(readableProperties(type))},
                                {"editable", QJsonArray::fromStringList(editableProperties(type))},
-                               {"operations", QJsonArray::fromStringList(operations(editableProperties(type), removable(type)))}};
+                               {"operations", QJsonArray::fromStringList(operations(editableProperties(type), removable(type),
+                                                                                    restackable(type)))}};
         if (type == "shape")
         {
             QStringList editable;
@@ -465,7 +483,8 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         const bool hasDelegate = UBGraphicsItem::Delegate(graphics) != nullptr;
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
         object.insert("operations", isProtected ? QJsonArray{}
-                                                : QJsonArray::fromStringList(operations(editable, hasDelegate)));
+                                                : QJsonArray::fromStringList(operations(editable, hasDelegate,
+                                                                                        isRestackable(*graphics))));
         result.objects.insert(id, object);
         objectIds.insert(graphics, id);
         anchors.insert(id, graphics);
@@ -513,7 +532,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         });
         const QStringList editable = editableProperties("stroke");
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true)));
+        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

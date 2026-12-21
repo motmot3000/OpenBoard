@@ -34,6 +34,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QUndoStack>
+#include <algorithm>
 #include <cmath>
 
 namespace
@@ -59,6 +60,38 @@ namespace
         if (style.contains("italic")) font.setItalic(style.value("italic").toBool());
         if (style.contains("color")) color = UBAPIValue::color(style.value("color"));
         return color.isValid();
+    }
+
+    // The own value ignores the temporary top layer of a selected object.
+    qreal stackValue(const QGraphicsItem* item)
+    {
+        const QVariant ownZ = item->data(UBGraphicsItemData::ItemOwnZValue);
+        return ownZ.isValid() ? ownZ.toReal() : item->zValue();
+    }
+
+    // Objects sharing the parent and the native z layer of an item, from bottom to top; empty when the
+    // item cannot be restacked.
+    QList<QGraphicsItem*> stackedSiblings(const UBGraphicsScene& scene, const QGraphicsItem* item)
+    {
+        if (!UBAPIObjectObserver::isRestackable(*item))
+        {
+            return {};
+        }
+        const int layer = item->data(UBGraphicsItemData::itemLayerType).toInt();
+        QList<QGraphicsItem*> siblings;
+        for (auto* candidate : scene.items(Qt::AscendingOrder))
+        {
+            if (candidate->parentItem() == item->parentItem() && dynamic_cast<UBItem*>(candidate)
+                && candidate->data(UBGraphicsItemData::itemLayerType).toInt() == layer)
+            {
+                siblings.append(candidate);
+            }
+        }
+        std::stable_sort(siblings.begin(), siblings.end(), [](const QGraphicsItem* lower, const QGraphicsItem* upper)
+        {
+            return stackValue(lower) < stackValue(upper);
+        });
+        return siblings;
     }
 
     QJsonObject descriptor(const UBGraphicsScene& scene, QGraphicsItem* item)
@@ -206,6 +239,66 @@ void UBOpenBoardAPI::registerObjectEdits()
         auto* shape = dynamic_cast<UBGraphicsShapeItem*>(item);
         auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
         const auto changes = parameters.value("changes").toObject();
+        if (changes.contains("zOrder"))
+        {
+            static const QStringList destinations{"front", "back", "forward", "backward"};
+            const QString destination = changes.value("zOrder").toString();
+            if (changes.size() != 1 || !destinations.contains(destination))
+            {
+                fail(id, "INVALID_ARGUMENT", "zOrder takes front, back, forward or backward, without other changes.");
+                return;
+            }
+            auto siblings = stackedSiblings(*scene, item);
+            const int from = siblings.indexOf(item);
+            if (from < 0)
+            {
+                fail(id, "UNSUPPORTED", "This object has no native stacking layer.");
+                return;
+            }
+            const int last = static_cast<int>(siblings.size()) - 1;
+            const int to = destination == "front" ? last
+                         : destination == "back" ? 0
+                         : destination == "forward" ? std::min(from + 1, last)
+                         : std::max(from - 1, 0);
+            QPointer<UBOpenBoardAPI> guard(this);
+            QJsonObject updated;
+            {
+                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+                if (to != from)
+                {
+                    siblings.move(from, to);
+                    // Raising the object, then every sibling now above it, keeps the other objects in place.
+                    const auto touched = siblings.mid(to);
+                    QList<UBGraphicsItemEditUndoCommand::State> before;
+                    for (auto* sibling : touched)
+                    {
+                        before.append(UBGraphicsItemEditUndoCommand::State(sibling));
+                    }
+                    // The native restacking selects each raised object: the selection is put back afterwards.
+                    const auto selection = scene->selectedItems();
+                    for (auto* sibling : touched)
+                    {
+                        scene->changeZLevelTo(sibling, UBZLayerController::top);
+                    }
+                    scene->clearSelection();
+                    for (auto* selected : selection)
+                    {
+                        selected->setSelected(true);
+                    }
+                    scene->setModified(true);
+                    if (scene->isURStackIsEnabled())
+                    {
+                        UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(touched, before));
+                    }
+                }
+                updated = descriptor(*scene, item);
+            }
+            if (guard && !isClosed())
+            {
+                finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
+            }
+            return;
+        }
         QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", number()},
             {"minItems", 9}, {"maxItems", 9}}}};
         const bool box = shape && (shape->definition().kind == UBGraphicsShapeItem::Kind::Rectangle ||

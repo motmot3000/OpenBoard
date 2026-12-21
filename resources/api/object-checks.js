@@ -212,6 +212,53 @@
         await restack("front");
         await restack("back");
 
+        const reorder = function (objectId, zOrder) {
+            return api.updateObject(Object.assign({}, target, {objectId: objectId, changes: {zOrder: zOrder}}));
+        };
+        const topLevel = function (list) { return list.filter(function (object) { return object.parentId === null; }); };
+        const beforeApi = await objects();
+        const lowest = topShapes(beforeApi)[0];
+        assert(lowest.operations.includes("reorder"), "A shape must announce its restacking.");
+        start = events.length;
+        const raised = (await success(reorder(lowest.objectId, "front"))).object;
+        const afterApi = await objects();
+        const raisedOrder = ids(topLevel(afterApi));
+        assert(raisedOrder[raisedOrder.length - 1] === lowest.objectId && raised.zOrder === afterApi.findIndex(function (object) { return object.objectId === lowest.objectId; }), "The API did not bring the shape to the front.");
+        const others = function (list) { return ids(list).filter(function (id) { return id !== lowest.objectId; }); };
+        assert(JSON.stringify(others(afterApi)) === JSON.stringify(others(beforeApi)), "Restacking through the API reordered the other objects.");
+        const raisedChanges = contentEvents("objectChanged", start);
+        assert(raisedChanges.length === 1 && raisedChanges[0].origin === "api" && raisedChanges[0].data.object.objectId === lowest.objectId, "API restacking must report the moved object only: " + JSON.stringify(raisedChanges));
+        assert(contentEvents("selectionChanged", start).length === 0, "API restacking changed the selection.");
+        await interaction("undo");
+        assert(JSON.stringify(ids(await objects())) === JSON.stringify(ids(beforeApi)), "Undo did not restore the stacking order.");
+        await interaction("redo");
+        assert(JSON.stringify(ids(await objects())) === JSON.stringify(ids(afterApi)), "Redo did not restack the shape again.");
+
+        const shift = async function (zOrder) {
+            const before = topLevel(await objects());
+            const from = ids(before).indexOf(lowest.objectId);
+            const to = zOrder === "forward" ? from + 1 : from - 1;
+            assert(before[to] && before[to].type === "shape", "The restacking check needs a neighbouring shape.");
+            start = events.length;
+            await success(reorder(lowest.objectId, zOrder));
+            const expected = ids(before);
+            expected.splice(from, 1);
+            expected.splice(to, 0, lowest.objectId);
+            assert(JSON.stringify(ids(topLevel(await objects()))) === JSON.stringify(expected), "The API did not move the shape " + zOrder + '.');
+            const moved = contentEvents("objectChanged", start).map(function (event) { return event.data.object.objectId; }).sort();
+            assert(JSON.stringify(moved) === JSON.stringify([lowest.objectId, before[to].objectId].sort()), "Swapping neighbours must report both objects: " + JSON.stringify(moved));
+        };
+        await shift("backward");
+        await shift("forward");
+        const stroke = (await objects()).find(function (object) { return object.type === "stroke"; });
+        assert(!stroke.operations.includes("reorder"), "A stroke must not announce restacking.");
+        for (const invalid of [reorder(lowest.objectId, "sideways"),
+                               api.updateObject(Object.assign({}, target, {objectId: lowest.objectId, changes: {zOrder: "front", geometry: {x: 0}}})),
+                               reorder(stroke.objectId, "front")]) {
+            const result = await invalid;
+            assert(!result.ok && result.error.code === "INVALID_ARGUMENT", "An invalid restacking was accepted: " + JSON.stringify(result));
+        }
+
         const savedOrder = ids(await objects());
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));

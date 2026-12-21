@@ -150,7 +150,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
-| `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT` |
+| `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT`. `changes: { zOrder }` alone restacks the object among the siblings of its native layer: `front`, `back`, `forward` or `backward` (one step past its neighbour), keeping the selection and adding one undo entry; not for strokes or the page background |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
 | `duplicateObject({ documentId, pageId, objectId })` | Board | Allocates new instance identity while preserving scene placement |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
@@ -180,7 +180,7 @@ page to be the current page.
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
-| `operations` | Accepted operations, empty when protected: `move`, `resize` and `rotate` through `updateObject` (strokes do not rotate), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject` |
+| `operations` | Accepted operations, empty when protected: `move`, `resize`, `rotate` and `reorder` through `updateObject` (strokes neither rotate nor reorder), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject` |
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |

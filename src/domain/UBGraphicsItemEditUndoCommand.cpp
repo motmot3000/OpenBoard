@@ -25,6 +25,19 @@
 #include "UBResizableGraphicsItem.h"
 #include "UBSceneContentChange.h"
 
+namespace
+{
+    // A selected item stays in the temporary selection layer and takes its own value back once deselected.
+    void restack(QGraphicsItem* item, qreal value)
+    {
+        item->setData(UBGraphicsItemData::ItemOwnZValue, value);
+        if (!item->isSelected())
+        {
+            item->setZValue(value);
+        }
+    }
+}
+
 UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
     : position(item->pos()), transform(item->transform()), origin(item->transformOriginPoint()),
       rotation(item->rotation()), scale(item->scale())
@@ -46,6 +59,8 @@ UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
     }
     if (auto* nativeShape = dynamic_cast<UBGraphicsShapeItem*>(item))
         shape = nativeShape->definition();
+    const QVariant ownZ = item->data(UBGraphicsItemData::ItemOwnZValue);
+    stackValue = ownZ.isValid() ? ownZ.toReal() : item->zValue();
 }
 
 void UBGraphicsItemEditUndoCommand::State::apply(QGraphicsItem* item) const
@@ -98,7 +113,15 @@ void UBGraphicsItemEditUndoCommand::undo()
                                 UBNativeChange::system(UBNativeChange::Cause::Undo));
     if (mTextEdited)
         static_cast<UBGraphicsTextItem*>(mItems.first())->document()->undo();
-    for (int index = 0; index < mItems.size(); ++index) mBefore[index].apply(mItems[index]);
+    for (int index = 0; index < mItems.size(); ++index)
+    {
+        mBefore[index].apply(mItems[index]);
+        // Only the stacking this edit changed is restored, so a later native restacking is kept.
+        if (mBefore[index].stackValue != mAfter[index].stackValue)
+        {
+            restack(mItems[index], mBefore[index].stackValue);
+        }
+    }
 }
 
 void UBGraphicsItemEditUndoCommand::redo()
@@ -112,5 +135,12 @@ void UBGraphicsItemEditUndoCommand::redo()
                                 UBNativeChange::system(UBNativeChange::Cause::Redo));
     if (mTextEdited)
         static_cast<UBGraphicsTextItem*>(mItems.first())->document()->redo();
-    for (int index = 0; index < mItems.size(); ++index) mAfter[index].apply(mItems[index]);
+    for (int index = 0; index < mItems.size(); ++index)
+    {
+        mAfter[index].apply(mItems[index]);
+        if (mBefore[index].stackValue != mAfter[index].stackValue)
+        {
+            restack(mItems[index], mAfter[index].stackValue);
+        }
+    }
 }
