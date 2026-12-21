@@ -592,5 +592,100 @@
             "Redoing ungroupObject did not dissolve the group again.");
         // Undo once more so apiGroup remains grouped for the page reload persistence check in object-checks.js.
         await history("undo");
+
+        // Rich text runs: creation, literal HTML safety, partial style updates, updateObject({runs}), undo/redo, addObjects.
+        const richText = (await success(api.addText(Object.assign({}, target, {
+            geometry: {x: 120, y: 180, width: 320, height: 110},
+            style: {fontFamily: "Sans Serif", fontSize: 18, color: {rgb: "#112233", opacity: 1}, align: "center"},
+            runs: [
+                {text: "Bold ", style: {bold: true, color: {rgb: "#CC2200", opacity: 1}}},
+                {text: "italic ", style: {italic: true, underline: true, fontSize: 22}},
+                {text: "<b>not html</b>\nLine 2", style: {color: {rgb: "#0055AA", opacity: 1}}}
+            ]
+        })))).object;
+        assert(richText.text === "Bold italic <b>not html</b>\nLine 2"
+            && richText.runs.length === 3
+            && richText.runs.map(run => run.text).join("") === richText.text
+            && richText.runs[0].style.bold === true && richText.runs[0].style.italic === false
+            && richText.runs[0].style.color.rgb === "#CC2200" && richText.runs[0].style.fontSize === 18
+            && richText.runs[1].style.italic === true && richText.runs[1].style.underline === true
+            && richText.runs[1].style.fontSize === 22 && richText.runs[1].style.color.rgb === "#112233"
+            && richText.runs[2].text === "<b>not html</b>\nLine 2" && richText.runs[2].style.color.rgb === "#0055AA"
+            && richText.style.bold === true && richText.style.underline === false && richText.style.align === "center",
+            "Rich text runs creation or readback mismatch: " + JSON.stringify(richText));
+
+        // Partial style update (underline: true) preserves distinct per-run bold/italic/color formatting.
+        const underlinedRich = await edit(richText.objectId, {style: {underline: true}});
+        assert(underlinedRich.runs.length === 3
+            && underlinedRich.runs.every(run => run.style.underline === true)
+            && underlinedRich.runs[0].style.bold === true && underlinedRich.runs[0].style.color.rgb === "#CC2200"
+            && underlinedRich.runs[1].style.italic === true && underlinedRich.runs[1].style.fontSize === 22
+            && underlinedRich.runs[2].style.color.rgb === "#0055AA",
+            "Partial underline style update clobbered per-run formatting: " + JSON.stringify(underlinedRich));
+        await history("undo");
+        assert((await read(richText.objectId)).runs[0].style.underline === false
+            && (await read(richText.objectId)).runs[1].style.underline === true,
+            "Undoing underline update did not restore per-run underline state.");
+
+        // Updating runs via updateObject integrates with native undo/redo.
+        const updatedRich = await edit(richText.objectId, {
+            runs: [
+                {text: "Title: ", style: {bold: true, underline: true, fontSize: 24, color: {rgb: "#334455", opacity: 1}}},
+                {text: "Body", style: {italic: true, fontSize: 16, color: {rgb: "#667788", opacity: 1}}}
+            ],
+            style: {align: "right"}
+        });
+        assert(updatedRich.text === "Title: Body" && updatedRich.runs.length === 2
+            && updatedRich.runs[0].style.bold && updatedRich.runs[0].style.underline
+            && updatedRich.runs[0].style.fontSize === 24 && updatedRich.runs[0].style.color.rgb === "#334455"
+            && updatedRich.runs[1].style.italic && !updatedRich.runs[1].style.underline
+            && updatedRich.runs[1].style.fontSize === 16 && updatedRich.runs[1].style.color.rgb === "#667788"
+            && updatedRich.style.align === "right",
+            "Updating text runs failed: " + JSON.stringify(updatedRich));
+        await history("undo");
+        const revertedRich = await read(richText.objectId);
+        assert(revertedRich.text === "Bold italic <b>not html</b>\nLine 2" && revertedRich.runs.length === 3
+            && revertedRich.style.align === "center" && revertedRich.runs[0].style.color.rgb === "#CC2200",
+            "Undoing updateObject({runs}) did not restore original runs: " + JSON.stringify(revertedRich));
+        await history("redo");
+        assert((await read(richText.objectId)).text === "Title: Body" && (await read(richText.objectId)).runs.length === 2,
+            "Redoing updateObject({runs}) failed.");
+        // Undo once more so the 3-run rich text (with literal HTML and newline) is verified across page reload in object-checks.js.
+        await history("undo");
+
+        // addObjects accepts rich text runs entries too.
+        const richBatch = await success(api.addObjects(Object.assign({
+            objects: [{
+                type: "text",
+                geometry: {x: 120, y: 310, width: 220, height: 50},
+                runs: [{text: "Batch ", style: {bold: true}}, {text: "rich", style: {underline: true}}]
+            }]
+        }, target)));
+        assert(richBatch.objects.length === 1 && richBatch.objects[0].runs.length === 2
+            && richBatch.objects[0].runs[0].style.bold && richBatch.objects[0].runs[1].style.underline,
+            "addObjects with rich text runs failed: " + JSON.stringify(richBatch));
+        await history("undo");
+
+        // Reject invalid rich text arguments on addText and updateObject.
+        for (const badParams of [
+            {geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {text: "both", runs: [{text: "both"}], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [{text: "bad", style: {fontSize: -2}}], geometry: {x: 0, y: 0, width: 100, height: 40}},
+            {runs: [{text: "bad", style: {color: {rgb: "red", opacity: 1}}}], geometry: {x: 0, y: 0, width: 100, height: 40}}
+        ]) {
+            const rejected = await api.addText(Object.assign({}, target, badParams));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid rich addText was accepted: " + JSON.stringify(rejected));
+        }
+        for (const badChanges of [
+            {text: "a", runs: [{text: "a"}]},
+            {runs: []},
+            {runs: [{text: "bad", style: {fontSize: 0}}]}
+        ]) {
+            const rejected = await api.updateObject(Object.assign({objectId: richText.objectId, changes: badChanges}, target));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid rich updateObject was accepted: " + JSON.stringify(rejected));
+        }
     };
 }());

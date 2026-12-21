@@ -109,7 +109,7 @@ namespace
                                "resourceId", "resourceOrigin", "editableProperties", "operations"};
         if (type == "text")
         {
-            properties << "text" << "contentWidth" << "style";
+            properties << "text" << "contentWidth" << "style" << "runs";
         }
         else if (type == "shape")
         {
@@ -145,8 +145,8 @@ namespace
         QStringList properties = frame + QStringList{"geometry.sceneTransform"};
         if (type == "text")
         {
-            properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color"
-                       << "style.align";
+            properties << "text" << "runs" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic"
+                       << "style.underline" << "style.color" << "style.align";
         }
         if (removable(type))
         {
@@ -634,21 +634,86 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         }
         if (const auto* text = dynamic_cast<const UBGraphicsTextItem*>(graphics))
         {
-            QTextCursor cursor(text->document());
-            cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
-            const QTextCharFormat format = cursor.charFormat();
-            const QFont font = text->toPlainText().isEmpty() ? text->font() : format.font();
-            const qreal points = font.pointSizeF() > 0 ? font.pointSizeF()
-                                : font.pixelSize() / text->pixelsPerPoint();
-            object.insert("text", text->toPlainText());
+            const auto runStyle = [text](const QTextCharFormat& format) -> QJsonObject
+            {
+                const QFont resolved = format.font().resolve(text->font());
+                const qreal points = resolved.pointSizeF() > 0 ? resolved.pointSizeF()
+                                     : resolved.pixelSize() / text->pixelsPerPoint();
+                const QColor foreground = format.foreground().style() == Qt::NoBrush
+                    ? text->defaultTextColor() : format.foreground().color();
+                return {{"fontFamily", resolved.family()}, {"fontSize", points},
+                        {"bold", resolved.bold()}, {"italic", resolved.italic()},
+                        {"underline", resolved.underline()},
+                        {"color", UBAPIValue::color(foreground)}};
+            };
+            QJsonArray runs;
+            auto appendRun = [&runs](const QString& piece, const QJsonObject& style)
+            {
+                if (piece.isEmpty())
+                {
+                    return;
+                }
+                if (!runs.isEmpty())
+                {
+                    QJsonObject previous = runs.last().toObject();
+                    if (previous.value("style").toObject() == style)
+                    {
+                        previous.insert("text", previous.value("text").toString() + piece);
+                        runs.replace(runs.size() - 1, previous);
+                        return;
+                    }
+                }
+                runs.append(QJsonObject{{"text", piece}, {"style", style}});
+            };
+            const QString plain = text->toPlainText();
+            if (!plain.isEmpty())
+            {
+                bool firstBlock = true;
+                for (QTextBlock block = text->document()->begin(); block.isValid(); block = block.next())
+                {
+                    if (!firstBlock)
+                    {
+                        const QJsonObject newlineStyle = runs.isEmpty()
+                            ? runStyle(block.charFormat())
+                            : runs.last().toObject().value("style").toObject();
+                        appendRun(QStringLiteral("\n"), newlineStyle);
+                    }
+                    firstBlock = false;
+                    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+                    {
+                        const QTextFragment fragment = it.fragment();
+                        if (!fragment.isValid())
+                        {
+                            continue;
+                        }
+                        QString piece = fragment.text();
+                        piece.replace(QChar::LineSeparator, QLatin1Char('\n'));
+                        appendRun(piece, runStyle(fragment.charFormat()));
+                    }
+                }
+            }
+            QJsonObject firstStyle;
+            if (!runs.isEmpty())
+            {
+                firstStyle = runs.first().toObject().value("style").toObject();
+            }
+            else
+            {
+                const QFont font = text->font();
+                const qreal points = font.pointSizeF() > 0 ? font.pointSizeF()
+                                     : font.pixelSize() / text->pixelsPerPoint();
+                firstStyle = {{"fontFamily", font.family()}, {"fontSize", points},
+                              {"bold", font.bold()}, {"italic", font.italic()},
+                              {"underline", font.underline()},
+                              {"color", UBAPIValue::color(text->defaultTextColor())}};
+            }
+            firstStyle.insert("align", UBAPIValue::alignment(text->document()->firstBlock().blockFormat().alignment()));
+            object.insert("text", plain);
             // Width really taken by the lines (frame margins included), so
             // that a caller can lay texts out next to each other.
             object.insert("contentWidth", text->document()->idealWidth());
-            object.insert("style", QJsonObject{{"fontFamily", font.family()}, {"fontSize", points},
-                {"bold", font.bold()}, {"italic", font.italic()},
-                {"color", UBAPIValue::color(format.foreground().style() == Qt::NoBrush
-                               ? text->defaultTextColor() : format.foreground().color())},
-                {"align", UBAPIValue::alignment(text->document()->firstBlock().blockFormat().alignment())}});
+            object.insert("style", firstStyle);
+            object.insert("runs", runs);
         }
         if (const auto* media = dynamic_cast<const UBGraphicsMediaItem*>(graphics))
             object.insert("media", QJsonObject{{"state", media->isPlaying() ? "playing" : media->isPaused() ? "paused" : "stopped"},

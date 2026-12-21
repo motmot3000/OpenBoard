@@ -88,8 +88,70 @@ namespace
         }
         if (style.contains("bold")) font.setBold(style.value("bold").toBool());
         if (style.contains("italic")) font.setItalic(style.value("italic").toBool());
+        if (style.contains("underline")) font.setUnderline(style.value("underline").toBool());
         if (style.contains("color")) color = UBAPIValue::color(style.value("color"));
         return color.isValid();
+    }
+
+    struct ResolvedTextRun
+    {
+        QString text;
+        QFont font;
+        QColor color;
+    };
+
+    bool parseTextRuns(const QJsonArray& runs, const QFont& baseFont, const QColor& baseColor,
+                       QList<ResolvedTextRun>& out)
+    {
+        out.clear();
+        if (runs.isEmpty())
+        {
+            return false;
+        }
+        out.reserve(runs.size());
+        for (const auto& entryValue : runs)
+        {
+            const QJsonObject entry = entryValue.toObject();
+            QFont runFont = baseFont;
+            QColor runColor = baseColor;
+            if (entry.contains("style") && !textStyle(entry.value("style").toObject(), runFont, runColor))
+            {
+                return false;
+            }
+            out.append({entry.value("text").toString(), runFont, runColor});
+        }
+        return true;
+    }
+
+    // Apply only explicitly requested character style keys so unrelated per-run styles survive.
+    QTextCharFormat partialTextCharFormat(const QJsonObject& style, const QFont& font, const QColor& color)
+    {
+        QTextCharFormat format;
+        if (style.contains("fontFamily"))
+        {
+            format.setFontFamilies({font.family()});
+        }
+        if (style.contains("fontSize"))
+        {
+            format.setFontPointSize(font.pointSizeF());
+        }
+        if (style.contains("bold"))
+        {
+            format.setFontWeight(font.bold() ? QFont::Bold : QFont::Normal);
+        }
+        if (style.contains("italic"))
+        {
+            format.setFontItalic(font.italic());
+        }
+        if (style.contains("underline"))
+        {
+            format.setFontUnderline(font.underline());
+        }
+        if (style.contains("color"))
+        {
+            format.setForeground(color);
+        }
+        return format;
     }
 
     // The own value ignores the temporary top layer of a selected object.
@@ -489,6 +551,7 @@ namespace
         if (text)
         {
             properties.insert("text", string());
+            properties.insert("runs", textRunsSchema());
             properties.insert("style", textStyleSchema());
         }
         for (auto it = changes.begin(); it != changes.end(); ++it)
@@ -513,12 +576,18 @@ namespace
             }
         }
         if (changes.isEmpty() || !UBAPIRequestDispatcher::validate(changes, UBAPIRequestDispatcher::objectSchema(properties))
-            || (!changes.contains("text") && !changes.contains("hiddenOnDisplay")
+            || (!changes.contains("text") && !changes.contains("runs") && !changes.contains("hiddenOnDisplay")
                 && changes.value("geometry").toObject().isEmpty()
                 && changes.value("style").toObject().isEmpty()))
         {
             errorCode = "INVALID_ARGUMENT";
             errorMessage = "Provide a nonempty, typed set of editable properties.";
+            return false;
+        }
+        if (changes.contains("text") && changes.contains("runs"))
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "Supply either text or runs, not both.";
             return false;
         }
 
@@ -577,6 +646,14 @@ namespace
         {
             validated.darkColor = validated.lightColor = validated.color;
         }
+        QList<ResolvedTextRun> resolvedRuns;
+        if (text && changes.contains("runs")
+            && !parseTextRuns(changes.value("runs").toArray(), validated.font, validated.color, resolvedRuns))
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "Each text run must have a valid font and color.";
+            return false;
+        }
 
         QTransform sceneTransform = item->sceneTransform();
         if (geometry.contains("sceneTransform"))
@@ -622,13 +699,13 @@ namespace
             return false;
         }
 
-        prepared.apply = [item, shape, text, changes, style, validated, sceneTransform, applyTransform](const UndoPusher& pushUndo)
+        prepared.apply = [item, shape, text, changes, style, validated, resolvedRuns, sceneTransform, applyTransform](const UndoPusher& pushUndo)
         {
             const bool hasHiddenOnDisplay = changes.contains("hiddenOnDisplay");
             const bool hideOnDisplay = hasHiddenOnDisplay && changes.value("hiddenOnDisplay").toBool();
             const int targetLayer = hideOnDisplay ? UBItemLayerType::Control : UBItemLayerType::Object;
             if (hasHiddenOnDisplay && !changes.contains("geometry") && !changes.contains("style")
-                && !changes.contains("text") && matchesDisplayVisibility(item, targetLayer))
+                && !changes.contains("text") && !changes.contains("runs") && matchesDisplayVisibility(item, targetLayer))
             {
                 return;
             }
@@ -659,7 +736,7 @@ namespace
                 after.transform = sceneTransform * parentInverse;
             }
             bool textEdited = false;
-            if (text && (changes.contains("text") || changes.contains("style")))
+            if (text && (changes.contains("text") || changes.contains("runs") || changes.contains("style")))
             {
                 // One QTextDocument edit block preserves earlier native typing history.
                 QSignalBlocker block(text);
@@ -667,23 +744,35 @@ namespace
                 QTextCursor cursor(text->document());
                 cursor.beginEditBlock();
                 cursor.select(QTextCursor::Document);
-                if (changes.contains("text"))
+                if (changes.contains("runs"))
                 {
-                    cursor.insertText(changes.value("text").toString());
+                    cursor.removeSelectedText();
+                    for (const auto& run : resolvedRuns)
+                    {
+                        QTextCharFormat format;
+                        format.setFont(run.font);
+                        format.setForeground(run.color);
+                        cursor.insertText(run.text, format);
+                    }
                 }
-                cursor.select(QTextCursor::Document);
-                QJsonObject characterStyle = style;
-                characterStyle.remove("align");
-                // Changing only the alignment keeps the formatting of each run.
-                if (!characterStyle.isEmpty())
+                else
                 {
-                    QTextCharFormat format;
-                    format.setFont(after.font);
-                    format.setForeground(after.color);
-                    cursor.mergeCharFormat(format);
+                    if (changes.contains("text"))
+                    {
+                        cursor.insertText(changes.value("text").toString());
+                    }
+                    cursor.select(QTextCursor::Document);
+                    QJsonObject characterStyle = style;
+                    characterStyle.remove("align");
+                    // Changing only the alignment or specific keys preserves unrelated per-run formatting.
+                    if (!characterStyle.isEmpty())
+                    {
+                        cursor.mergeCharFormat(partialTextCharFormat(characterStyle, after.font, after.color));
+                    }
                 }
                 if (style.contains("align"))
                 {
+                    cursor.select(QTextCursor::Document);
                     QTextBlockFormat format;
                     format.setAlignment(UBAPIValue::alignment(style.value("align").toString()));
                     cursor.mergeBlockFormat(format);
@@ -711,6 +800,14 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildTextItem(const QJsonObject& 
 {
     errorCode.clear();
     errorMessage.clear();
+    const bool hasText = parameters.contains("text");
+    const bool hasRuns = parameters.contains("runs");
+    if (hasText == hasRuns)
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "Supply either text or runs, not both.";
+        return {};
+    }
     const auto geometry = parameters.value("geometry").toObject();
     QFont font("Sans Serif", 24);
     QColor color(Qt::black);
@@ -721,12 +818,33 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildTextItem(const QJsonObject& 
         errorMessage = "Text needs a positive frame and a valid font and color.";
         return {};
     }
+    QList<ResolvedTextRun> resolvedRuns;
+    if (hasRuns && !parseTextRuns(parameters.value("runs").toArray(), font, color, resolvedRuns))
+    {
+        errorCode = "INVALID_ARGUMENT";
+        errorMessage = "Each text run must have a valid font and color.";
+        return {};
+    }
     auto item = std::make_unique<UBGraphicsTextItem>();
     item->setFont(font);
     item->setDefaultTextColor(color);
     item->setColorOnDarkBackground(color);
     item->setColorOnLightBackground(color);
-    item->setPlainText(parameters.value("text").toString());
+    if (hasRuns)
+    {
+        QTextCursor cursor(item->document());
+        for (const auto& run : resolvedRuns)
+        {
+            QTextCharFormat format;
+            format.setFont(run.font);
+            format.setForeground(run.color);
+            cursor.insertText(run.text, format);
+        }
+    }
+    else
+    {
+        item->setPlainText(parameters.value("text").toString());
+    }
     const QString align = parameters.value("style").toObject().value("align").toString();
     if (!align.isEmpty())
     {
@@ -737,6 +855,7 @@ std::unique_ptr<QGraphicsItem> UBOpenBoardAPI::buildTextItem(const QJsonObject& 
         cursor.select(QTextCursor::Document);
         cursor.mergeBlockFormat(format);
     }
+    item->document()->clearUndoRedoStacks();
     item->setTextWidth(geometry.value("width").toDouble());
     item->setTextHeight(geometry.value("height").toDouble());
     item->setPos(geometry.value("x").toDouble(), geometry.value("y").toDouble());
@@ -839,8 +958,9 @@ void UBOpenBoardAPI::registerObjectEdits()
         }, UBAPIProfiles::Board);
     }
 
-    registerCommand("addText", objectSchema({{"documentId", string()}, {"pageId", string()}, {"text", string()},
-        {"geometry", frameSchema()}, {"style", textStyleSchema()}}, {"documentId", "pageId", "text", "geometry"}),
+    registerCommand("addText", objectSchema({{"documentId", string()}, {"pageId", string()},
+        {"text", string()}, {"runs", textRunsSchema()},
+        {"geometry", frameSchema()}, {"style", textStyleSchema()}}, {"documentId", "pageId", "geometry"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
         QString errorCode;

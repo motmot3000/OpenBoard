@@ -76,8 +76,21 @@ namespace UBAPIValue
     inline QJsonObject textStyleSchema()
     {
         return UBAPIRequestDispatcher::objectSchema({{"fontFamily", string()}, {"fontSize", number()},
-            {"bold", boolean()}, {"italic", boolean()}, {"color", colorSchema()},
+            {"bold", boolean()}, {"italic", boolean()}, {"underline", boolean()}, {"color", colorSchema()},
             {"align", enumeration({"left", "center", "right", "justify"})}});
+    }
+    inline QJsonObject textRunStyleSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"fontFamily", string()}, {"fontSize", number()},
+            {"bold", boolean()}, {"italic", boolean()}, {"underline", boolean()}, {"color", colorSchema()}});
+    }
+    inline QJsonObject textRunSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"text", string()}, {"style", textRunStyleSchema()}}, {"text"});
+    }
+    inline QJsonObject textRunsSchema()
+    {
+        return {{"type", "array"}, {"items", textRunSchema()}, {"minItems", 1}, {"maxItems", 1024}};
     }
     // Paragraph alignment names; anything else reads as left, like the native text editor.
     inline QString alignment(Qt::Alignment value)

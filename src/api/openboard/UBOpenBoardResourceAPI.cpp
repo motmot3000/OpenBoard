@@ -742,9 +742,10 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
     const QJsonObject textEntrySchema = objectSchema({
         {"type", string()},
         {"text", string()},
+        {"runs", textRunsSchema()},
         {"geometry", frameSchema()},
         {"style", textStyleSchema()}
-    }, {"type", "text", "text", "geometry"});
+    }, {"type", "geometry"});
     const QJsonObject resourceEntrySchema = objectSchema({
         {"type", string()},
         {"source", objectSchema({{"resourceId", string()}, {"url", string()}})},

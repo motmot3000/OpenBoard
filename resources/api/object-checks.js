@@ -290,6 +290,8 @@
 
         const savedOrder = ids(await objects());
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
+        const savedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
+        assert(savedRichTexts.length > 0, "Expected at least one multi-run rich text before page reload.");
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         await success(api.goToPage(target));
         assert(JSON.stringify(ids(await objects())) === JSON.stringify(savedOrder), "Page navigation changed the stacking order.");
@@ -298,6 +300,22 @@
             const saved = savedShapes.find(function (candidate) { return candidate.objectId === object.objectId; });
             return saved && saved.shape === object.shape && JSON.stringify(saved.bounds) === JSON.stringify(object.bounds) && JSON.stringify(saved.style) === JSON.stringify(object.style);
         }), "Page navigation lost shape content, styles or identities.");
+        const reopenedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
+        assert(reopenedRichTexts.length === savedRichTexts.length && reopenedRichTexts.every(function (object) {
+            const saved = savedRichTexts.find(function (candidate) { return candidate.objectId === object.objectId; });
+            return saved && saved.text === object.text && saved.style.align === object.style.align
+                && saved.runs.length === object.runs.length
+                && saved.runs.every(function (run, idx) {
+                    const reloadedRun = object.runs[idx];
+                    return run.text === reloadedRun.text
+                        && run.style.bold === reloadedRun.style.bold
+                        && run.style.italic === reloadedRun.style.italic
+                        && run.style.underline === reloadedRun.style.underline
+                        && run.style.fontFamily === reloadedRun.style.fontFamily
+                        && Math.abs(run.style.fontSize - reloadedRun.style.fontSize) < 0.01
+                        && run.style.color.rgb === reloadedRun.style.color.rgb;
+                });
+        }), "Page navigation lost rich text runs or formatting.");
 
         const state = await success(api.getState());
         assert(events.every(function (event) { return event.sequence <= state.sequence; }), "Object events exceed the snapshot sequence.");
