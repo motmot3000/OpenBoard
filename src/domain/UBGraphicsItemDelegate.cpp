@@ -583,8 +583,8 @@ void UBGraphicsItemDelegate::remove(bool canUndo)
             groups.insert(group, dynamic_cast<UBItem*>(mDelegated)->uuid());
             group->removeFromGroup(mDelegated);
         }
-    UBGraphicsItem::detach(mDelegated);
-    scene->removeItem(mDelegated);
+        UBGraphicsItem::detach(mDelegated);
+        scene->removeItem(mDelegated);
 
         if (canUndo)
         {
