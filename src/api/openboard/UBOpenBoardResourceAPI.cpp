@@ -77,6 +77,26 @@ struct PreparedItem {
     std::unique_ptr<QGraphicsItem> item;
     QStringList files;
     bool committed = false;
+
+    bool prepareFrame(bool sized, double width, double height)
+    {
+        if (!item || item->boundingRect().isEmpty())
+        {
+            return false;
+        }
+        if (sized)
+        {
+            const QRectF frame = item->boundingRect();
+            const auto transform = QTransform::fromScale(width / frame.width(), height / frame.height());
+            if (!UBAPIValue::validSceneTransform(transform))
+            {
+                return false;
+            }
+            item->setTransform(transform);
+        }
+        return true;
+    }
+
     ~PreparedItem()
     {
         item.reset();
@@ -588,10 +608,11 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
                 fail(id, "CONTEXT_CHANGED", "The target page was reloaded during resource loading."); return;
             }
             auto* item = prepared->item.get();
-            const QRectF frame = item->boundingRect();
-            if (frame.isEmpty()) { fail(id, "INVALID_ARGUMENT", "The resource has an empty frame."); return; }
-            if (sized)
-                item->setTransform(QTransform::fromScale(width / frame.width(), height / frame.height()));
+            if (!prepared->prepareFrame(sized, width, height))
+            {
+                fail(id, "INVALID_ARGUMENT", "The resource frame is empty or its scale is out of range.");
+                return;
+            }
             item->setPos(geometry.value("x").toDouble(), geometry.value("y").toDouble());
             item->setFlag(QGraphicsItem::ItemIsMovable);
             item->setFlag(QGraphicsItem::ItemIsSelectable);
@@ -725,17 +746,13 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         return;
     }
 
-    const QJsonObject shapeGeometrySchema = objectSchema({
-        {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
-        {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()}
-    });
     const QJsonObject shapeStyleSchema = objectSchema({
-        {"outline", colorSchema()}, {"fill", colorSchema()}, {"thickness", number()}
+        {"outline", colorSchema()}, {"fill", colorSchema()}, {"thickness", coordinate()}
     });
     const QJsonObject shapeEntrySchema = objectSchema({
         {"type", string()},
         {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
-        {"geometry", shapeGeometrySchema},
+        {"geometry", shapeGeometrySchema()},
         {"style", shapeStyleSchema},
         {"background", boolean()}
     }, {"type", "shape", "geometry"});
@@ -946,10 +963,10 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         }
         for (const auto& slot : state->entries)
         {
-            if (slot.isResource && (!slot.prepared || !slot.prepared->item || slot.prepared->item->boundingRect().isEmpty()))
+            if (slot.isResource && (!slot.prepared || !slot.prepared->prepareFrame(slot.sized, slot.width, slot.height)))
             {
                 state->entries.clear();
-                fail(id, "INVALID_ARGUMENT", "The resource has an empty frame.");
+                fail(id, "INVALID_ARGUMENT", "The resource frame is empty or its scale is out of range.");
                 return;
             }
         }
@@ -970,11 +987,6 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
                 auto* item = slot.prepared->item.get();
                 if (slot.isResource)
                 {
-                    const QRectF frame = item->boundingRect();
-                    if (slot.sized)
-                    {
-                        item->setTransform(QTransform::fromScale(slot.width / frame.width(), slot.height / frame.height()));
-                    }
                     item->setPos(slot.geometry.value("x").toDouble(), slot.geometry.value("y").toDouble());
                     item->setFlag(QGraphicsItem::ItemIsMovable);
                     item->setFlag(QGraphicsItem::ItemIsSelectable);

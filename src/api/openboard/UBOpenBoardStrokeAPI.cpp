@@ -101,8 +101,23 @@ bool UBOpenBoardAPI::prepareStrokeUpdate(const std::shared_ptr<UBGraphicsScene>&
         errorMessage = "The stroke frame and color must be valid.";
         return true;
     }
+    const bool hasGeometry = !geometry.isEmpty();
+    QTransform delta;
+    if (hasGeometry)
+    {
+        delta = QTransform::fromTranslate(-bounds.x(), -bounds.y())
+              * QTransform::fromScale(width / bounds.width(), height / bounds.height())
+              * QTransform::fromTranslate(geometry.value("x").toDouble(bounds.x()),
+                                          geometry.value("y").toDouble(bounds.y()));
+    }
     for (auto* polygon : polygons)
     {
+        if (hasGeometry && !validSceneTransform(polygon->sceneTransform() * delta))
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "The resulting stroke transform is out of range.";
+            return true;
+        }
         if (polygon->parentItem() && !polygon->parentItem()->sceneTransform().isInvertible())
         {
             errorCode = "UNSUPPORTED";
@@ -111,24 +126,8 @@ bool UBOpenBoardAPI::prepareStrokeUpdate(const std::shared_ptr<UBGraphicsScene>&
         }
     }
 
-    const bool hasGeometry = !geometry.isEmpty();
-    apply = [polygons, geometry, hasGeometry, hasColor, color](const std::function<void(QUndoCommand*)>& pushUndo)
+    apply = [polygons, delta, hasGeometry, hasColor, color](const std::function<void(QUndoCommand*)>& pushUndo)
     {
-        QRectF currentBounds;
-        for (auto* polygon : polygons)
-        {
-            currentBounds = currentBounds.united(polygon->sceneBoundingRect());
-        }
-        QTransform delta;
-        if (hasGeometry && !currentBounds.isEmpty())
-        {
-            const qreal targetWidth = geometry.value("width").toDouble(currentBounds.width());
-            const qreal targetHeight = geometry.value("height").toDouble(currentBounds.height());
-            delta = QTransform::fromTranslate(-currentBounds.x(), -currentBounds.y())
-                  * QTransform::fromScale(targetWidth / currentBounds.width(), targetHeight / currentBounds.height())
-                  * QTransform::fromTranslate(geometry.value("x").toDouble(currentBounds.x()),
-                                              geometry.value("y").toDouble(currentBounds.y()));
-        }
         QList<QGraphicsItem*> items;
         QList<UBGraphicsItemEditUndoCommand::State> before;
         QList<UBGraphicsItemEditUndoCommand::State> after;

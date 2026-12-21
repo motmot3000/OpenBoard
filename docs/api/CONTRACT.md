@@ -81,6 +81,12 @@ active document.
 - **Revisions:** structural page mutations require `expectedRevision`; stale
   revisions fail with `CONTEXT_CHANGED`.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
+  Input frame coordinates, shape coordinates, thickness, view centers and transform translations
+  have absolute value at most 1,000,000. Dimensions and thickness must be positive.
+  `geometry.sceneTransform` is an invertible affine matrix `[a,b,0,c,d,0,x,y,1]`.
+  Each axis vector of the matrix and its inverse has length at most 10,000. This scale limit
+  also applies to transforms computed when resizing objects, strokes and resources.
+  Out-of-range geometry returns `INVALID_ARGUMENT` before the edit enters the undo stack.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
 ## 4. Commands (42)

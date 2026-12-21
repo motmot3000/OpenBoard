@@ -546,7 +546,7 @@ void UBOpenBoardAPI::registerUICommands()
         {"documentId", string()},
         {"pageId", string()},
         {"zoom", QJsonObject{{"type", "number"}, {"minimum", 0.1}, {"maximum", 20}}},
-        {"center", objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"})},
+        {"center", objectSchema({{"x", coordinate()}, {"y", coordinate()}}, {"x", "y"})},
         {"fit", enumeration({"page", "content"})}
     }, {"documentId", "pageId"}), [this](const QString& id, const QJsonObject& args)
     {

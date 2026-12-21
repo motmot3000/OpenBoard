@@ -80,6 +80,14 @@
         const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         const inlineImg = await success(api.addObject({...target, source: {url: tinyPng}, geometry: {x: 15, y: 25}}));
         assert(inlineImg.object && inlineImg.object.type === "image", "Inline data:image/png addObject failed.");
+        const oversized = {source: {url: tinyPng}, geometry: {x: 0, y: 0, width: 500000, height: 20}};
+        const beforeOversized = (await success(api.getState())).history.index;
+        await error(api.addObject({...target, ...oversized}), "INVALID_ARGUMENT");
+        await error(api.addObjects({...target, objects: [
+            {type: "object", source: {url: files.image}, geometry}, {type: "object", ...oversized}
+        ]}), "INVALID_ARGUMENT");
+        assert((await objects()).length === 2 && (await success(api.getState())).history.index === beforeOversized,
+            "Out-of-range image scaling changed the page or history.");
         await error(api.addObject({...target, source: {url: "data:text/plain;base64,aGVsbG8="}, geometry: {x: 0, y: 0}}), "UNSUPPORTED");
         await success(api.showNotification({message: "API smoke notification"}));
         await success(api.triggerAction({actionId: "library.showMetadata", parameters: {metadata: {Title: "Smoke"}}}));

@@ -50,6 +50,18 @@
         assert(!unknownAlignment.ok && unknownAlignment.error.code === "INVALID_ARGUMENT", "An unknown alignment must be rejected.");
 
         const shape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: 15, y: 30, width: 120, height: 60}})))).object;
+        const shapeIndex = (await success(api.getState())).history.index;
+        for (const geometry of [
+            {sceneTransform: [1e200, 0, 0, 0, 1, 0, 0, 0, 1]},
+            {sceneTransform: [1, 1, 0, 1, 1.00000001, 0, 0, 0, 1]},
+            {sceneTransform: [1, 0, 0, 0, 1, 0, -1e200, 0, 1]},
+            {x: 1e200}
+        ]) {
+            const rejected = await api.updateObject({...target, objectId: shape.objectId, changes: {geometry}});
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT", "Unsafe geometry was accepted.");
+        }
+        assert((await success(api.getState())).history.index === shapeIndex
+            && near((await read(shape.objectId)).bounds, shape.bounds), "Rejected geometry changed the scene.");
         const styled = await edit(shape.objectId, {geometry: {width: 170.25}, style: {fill: {rgb: "#347856", opacity: 0.4}, thickness: 5}});
         assert(styled.geometry.width === 170.25 && styled.style.thickness === 5, "Shape update failed.");
         await history("undo");
@@ -198,6 +210,10 @@
         };
         for (const [updates, expectedCode] of [
             [[], "INVALID_ARGUMENT"],
+            [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}},
+              {objectId: batchText.objectId, changes: {geometry: {
+                  sceneTransform: [1, 0, 0, 0, 1e200, 0, 0, 0, 1]
+              }}}], "INVALID_ARGUMENT"],
             [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: batchShape.objectId, changes: {geometry: {width: 100}}}], "INVALID_ARGUMENT"],
             [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: batchText.objectId, changes: {style: {fontSize: -5}}}], "INVALID_ARGUMENT"],
             [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: "00000000-0000-4000-8000-000000000777", changes: {geometry: {width: 40}}}], "NOT_FOUND"],

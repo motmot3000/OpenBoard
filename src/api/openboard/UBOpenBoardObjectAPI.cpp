@@ -168,11 +168,9 @@ void UBOpenBoardAPI::registerObjectCommands()
         }, UBAPIProfiles::Board);
     }
 
-    const QJsonObject number{{"type", "number"}};
-    const QJsonObject geometry = objectSchema({{"x", number}, {"y", number}, {"width", number}, {"height", number},
-        {"x1", number}, {"y1", number}, {"x2", number}, {"y2", number}});
+    const QJsonObject geometry = UBAPIValue::shapeGeometrySchema();
     const QJsonObject style = objectSchema({{"outline", UBAPIValue::colorSchema()}, {"fill", UBAPIValue::colorSchema()},
-        {"thickness", number}});
+        {"thickness", UBAPIValue::coordinate()}});
     registerCommand("addShape", objectSchema({{"documentId", string}, {"pageId", string},
         {"shape", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"rect", "ellipse", "line", "arrow"}}}},
         {"geometry", geometry}, {"style", style}}, {"documentId", "pageId", "shape", "geometry"}),
