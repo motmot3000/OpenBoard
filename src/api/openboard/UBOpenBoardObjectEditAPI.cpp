@@ -24,11 +24,17 @@
 #include "api/core/UBAPIValue.h"
 
 #include "core/UBApplication.h"
+#include "core/UBSettings.h"
 #include "domain/UBGraphicsItemEditUndoCommand.h"
 #include "domain/UBGraphicsItemUndoCommand.h"
+#include "domain/UBGraphicsPolygonItem.h"
+#include "domain/UBGraphicsStroke.h"
+#include "domain/UBGraphicsStrokesGroup.h"
 #include "domain/UBGraphicsTextItem.h"
 #include "domain/UBSceneContentChange.h"
 
+#include <QHash>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QTextBlockFormat>
 #include <QTextCursor>
@@ -39,6 +45,9 @@
 
 namespace
 {
+    constexpr int MaximumBatchItems = 128;
+    constexpr int MaximumSelectionItems = 256;
+
     bool validSize(qreal value) { return std::isfinite(value) && value > 0 && value <= 1000000; }
 
     bool textStyle(const QJsonObject& style, QFont& font, QColor& color)
@@ -114,6 +123,413 @@ namespace
         }
         return false;
     }
+
+    bool hasAncestorIn(const QGraphicsItem* item, const QSet<QGraphicsItem*>& candidates)
+    {
+        for (auto* ancestor = item ? item->parentItem() : nullptr; ancestor; ancestor = ancestor->parentItem())
+        {
+            if (candidates.contains(ancestor))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    using UndoPusher = std::function<void(QUndoCommand*)>;
+
+    struct PreparedItemUpdate
+    {
+        QGraphicsItem* item = nullptr;
+        bool isLock = false;
+        bool lockingChanged = false;
+        std::function<void(const UndoPusher&)> apply;
+    };
+
+    bool prepareItemUpdate(const std::shared_ptr<UBGraphicsScene>& scene,
+                           const UBAPIObjectObserver::Snapshot& snapshot,
+                           const QUuid& uuid,
+                           const QJsonObject& changes,
+                           bool canUnlock,
+                           PreparedItemUpdate& prepared,
+                           QString& errorCode,
+                           QString& errorMessage)
+    {
+        using namespace UBAPIValue;
+        prepared = {};
+        errorCode.clear();
+        errorMessage.clear();
+
+        const QString canonical = uuid.toString(QUuid::WithoutBraces);
+        if (changes.contains("locked"))
+        {
+            if (changes.size() != 1 || !changes.value("locked").isBool())
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "locked takes a boolean, without other changes.";
+                return false;
+            }
+            const bool requested = changes.value("locked").toBool();
+            if (!requested && !canUnlock)
+            {
+                errorCode = "PERMISSION_DENIED";
+                errorMessage = "Only internal hosts can unlock objects.";
+                return false;
+            }
+            if (!snapshot.objects.contains(canonical))
+            {
+                errorCode = "NOT_FOUND";
+                errorMessage = "The object does not exist on the requested page.";
+                return false;
+            }
+            auto* item = scene->itemForUuid(uuid);
+            if (!item)
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This logical object must be edited through its native stroke group.";
+                return false;
+            }
+            prepared.item = item;
+            auto* delegate = UBGraphicsItem::Delegate(item);
+            if (!delegate)
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This object cannot be locked.";
+                return false;
+            }
+            const bool changed = isLockedOrInLockedGroup(item) != requested;
+            // Locking a group or a background would also overwrite locks that undo cannot give back.
+            if (changed && requested && UBGraphicsItem::isProtected(item))
+            {
+                errorCode = "PROTECTED_CONTENT";
+                errorMessage = "The object or its group is protected.";
+                return false;
+            }
+            if (changed && !requested && !UBAPIObjectObserver::isUnlockable(*item, *scene))
+            {
+                errorCode = "PROTECTED_CONTENT";
+                errorMessage = "The object is locked through its group or lies in the page background.";
+                return false;
+            }
+            prepared.isLock = true;
+            prepared.lockingChanged = changed && requested;
+            prepared.apply = [scene, item, delegate, requested, changed](const UndoPusher& pushUndo)
+            {
+                if (!changed)
+                {
+                    return;
+                }
+                UBGraphicsItemEditUndoCommand::State before(item);
+                delegate->lock(requested);
+                scene->setModified(true);
+                pushUndo(new UBGraphicsItemEditUndoCommand(item, before, false));
+            };
+            return true;
+        }
+
+        if (!snapshot.objects.contains(canonical))
+        {
+            errorCode = "NOT_FOUND";
+            errorMessage = "The object does not exist on the requested page.";
+            return false;
+        }
+        auto* item = scene->itemForUuid(uuid);
+        if (!item)
+        {
+            errorCode = "UNSUPPORTED";
+            errorMessage = "This logical object must be edited through its native stroke group.";
+            return false;
+        }
+        prepared.item = item;
+
+        if (UBGraphicsItem::isProtected(item))
+        {
+            errorCode = "PROTECTED_CONTENT";
+            errorMessage = "The object or its group is protected.";
+            return false;
+        }
+
+        if (changes.contains("zOrder"))
+        {
+            static const QStringList destinations{"front", "back", "forward", "backward"};
+            const QString destination = changes.value("zOrder").toString();
+            if (changes.size() != 1 || !destinations.contains(destination))
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "zOrder takes front, back, forward or backward, without other changes.";
+                return false;
+            }
+            if (stackedSiblings(*scene, item).indexOf(item) < 0)
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This object has no native stacking layer.";
+                return false;
+            }
+            prepared.apply = [scene, item, destination](const UndoPusher& pushUndo)
+            {
+                auto siblings = stackedSiblings(*scene, item);
+                const int from = siblings.indexOf(item);
+                if (from < 0)
+                {
+                    return;
+                }
+                const int last = static_cast<int>(siblings.size()) - 1;
+                const int to = destination == "front" ? last
+                             : destination == "back" ? 0
+                             : destination == "forward" ? std::min(from + 1, last)
+                             : std::max(from - 1, 0);
+                if (to == from)
+                {
+                    return;
+                }
+                siblings.move(from, to);
+                // Raising the object, then every sibling now above it, keeps the other objects in place.
+                const auto touched = siblings.mid(to);
+                QList<UBGraphicsItemEditUndoCommand::State> before;
+                for (auto* sibling : touched)
+                {
+                    before.append(UBGraphicsItemEditUndoCommand::State(sibling));
+                }
+                // The native restacking selects each raised object: the selection is put back afterwards.
+                const auto selection = scene->selectedItems();
+                for (auto* sibling : touched)
+                {
+                    scene->changeZLevelTo(sibling, UBZLayerController::top);
+                }
+                scene->clearSelection();
+                for (auto* selected : selection)
+                {
+                    selected->setSelected(true);
+                }
+                scene->setModified(true);
+                pushUndo(new UBGraphicsItemEditUndoCommand(touched, before));
+            };
+            return true;
+        }
+
+        auto* shape = dynamic_cast<UBGraphicsShapeItem*>(item);
+        auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
+        QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", number()},
+            {"minItems", 9}, {"maxItems", 9}}}};
+        const bool box = shape && (shape->definition().kind == UBGraphicsShapeItem::Kind::Rectangle ||
+                                   shape->definition().kind == UBGraphicsShapeItem::Kind::Ellipse);
+        const QStringList coordinates = shape && !box ? QStringList{"x1", "y1", "x2", "y2"}
+                                                       : QStringList{"x", "y", "width", "height"};
+        for (const auto& key : coordinates)
+        {
+            geometryProperties.insert(key, number());
+        }
+        QJsonObject properties{{"geometry", UBAPIRequestDispatcher::objectSchema(geometryProperties)}};
+        if (shape)
+        {
+            QJsonObject style{{"outline", colorSchema()}, {"thickness", number()}};
+            if (box)
+            {
+                style.insert("fill", colorSchema());
+            }
+            properties.insert("style", UBAPIRequestDispatcher::objectSchema(style));
+        }
+        if (text)
+        {
+            properties.insert("text", string());
+            properties.insert("style", textStyleSchema());
+        }
+        for (auto it = changes.begin(); it != changes.end(); ++it)
+        {
+            if (!properties.contains(it.key()))
+            {
+                errorCode = "UNSUPPORTED";
+                errorMessage = "This object does not support editing " + it.key() + '.';
+                return false;
+            }
+            if (it.value().isObject())
+            {
+                for (const auto& key : it.value().toObject().keys())
+                {
+                    if (!properties.value(it.key()).toObject().value("properties").toObject().contains(key))
+                    {
+                        errorCode = "UNSUPPORTED";
+                        errorMessage = "This object does not support " + it.key() + '.' + key + '.';
+                        return false;
+                    }
+                }
+            }
+        }
+        if (changes.isEmpty() || !UBAPIRequestDispatcher::validate(changes, UBAPIRequestDispatcher::objectSchema(properties))
+            || (!changes.contains("text") && changes.value("geometry").toObject().isEmpty()
+                && changes.value("style").toObject().isEmpty()))
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "Provide a nonempty, typed set of editable properties.";
+            return false;
+        }
+
+        UBGraphicsItemEditUndoCommand::State validated(item);
+        const auto geometry = changes.value("geometry").toObject();
+        const auto style = changes.value("style").toObject();
+        if (shape)
+        {
+            qreal values[]{validated.shape.first.x(), validated.shape.first.y(),
+                           validated.shape.second.x(), validated.shape.second.y()};
+            if (box)
+            {
+                values[2] -= values[0];
+                values[3] -= values[1];
+            }
+            for (int index = 0; index < 4; ++index)
+            {
+                if (geometry.contains(coordinates[index]))
+                {
+                    values[index] = geometry.value(coordinates[index]).toDouble();
+                }
+            }
+            validated.shape.first = {values[0], values[1]};
+            validated.shape.second = {values[2], values[3]};
+            if (box)
+            {
+                validated.shape.second += validated.shape.first;
+            }
+            if (style.contains("outline"))
+            {
+                validated.shape.outline = UBAPIValue::color(style.value("outline"));
+            }
+            if (style.contains("fill"))
+            {
+                validated.shape.fill = UBAPIValue::color(style.value("fill"));
+            }
+            if (style.contains("thickness"))
+            {
+                validated.shape.thickness = style.value("thickness").toDouble();
+            }
+            UBGraphicsShapeItem candidate;
+            if (!candidate.setDefinition(validated.shape))
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "The resulting shape geometry or style is invalid.";
+                return false;
+            }
+        }
+        if (text && !textStyle(style, validated.font, validated.color))
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "The text style is invalid.";
+            return false;
+        }
+        if (text && style.contains("color"))
+        {
+            validated.darkColor = validated.lightColor = validated.color;
+        }
+
+        QTransform sceneTransform = item->sceneTransform();
+        if (geometry.contains("sceneTransform"))
+        {
+            const auto matrix = geometry.value("sceneTransform").toArray();
+            sceneTransform = QTransform(matrix[0].toDouble(), matrix[1].toDouble(), matrix[2].toDouble(),
+                                        matrix[3].toDouble(), matrix[4].toDouble(), matrix[5].toDouble(),
+                                        matrix[6].toDouble(), matrix[7].toDouble(), matrix[8].toDouble());
+        }
+        const bool applyTransform = !geometry.isEmpty() && (!shape || geometry.contains("sceneTransform"));
+        if (!shape)
+        {
+            const QSizeF size = item->boundingRect().size();
+            const qreal xScale = std::hypot(sceneTransform.m11(), sceneTransform.m12());
+            const qreal yScale = std::hypot(sceneTransform.m21(), sceneTransform.m22());
+            const qreal currentWidth = text ? size.width() : size.width() * xScale;
+            const qreal currentHeight = text ? size.height() : size.height() * yScale;
+            const qreal width = geometry.value("width").toDouble(currentWidth);
+            const qreal height = geometry.value("height").toDouble(currentHeight);
+            if (!validSize(width) || !validSize(height) || !validSize(size.width()) || !validSize(size.height()))
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "Object dimensions must be positive.";
+                return false;
+            }
+            if (text)
+            {
+                validated.size = {width, height};
+            }
+            else if (geometry.contains("width") || geometry.contains("height"))
+            {
+                sceneTransform = QTransform::fromScale(width / currentWidth, height / currentHeight) * sceneTransform;
+            }
+            const QPointF origin = sceneTransform.map(QPointF());
+            sceneTransform *= QTransform::fromTranslate(geometry.value("x").toDouble(origin.x()) - origin.x(),
+                                                        geometry.value("y").toDouble(origin.y()) - origin.y());
+        }
+        const bool parentInvertible = !item->parentItem() || item->parentItem()->sceneTransform().isInvertible();
+        if (!parentInvertible || !sceneTransform.isAffine() || !sceneTransform.isInvertible())
+        {
+            errorCode = "INVALID_ARGUMENT";
+            errorMessage = "The scene transform must be affine and invertible.";
+            return false;
+        }
+
+        prepared.apply = [item, shape, text, changes, style, validated, sceneTransform, applyTransform](const UndoPusher& pushUndo)
+        {
+            UBGraphicsItemEditUndoCommand::State before(item);
+            UBGraphicsItemEditUndoCommand::State after(item);
+            if (shape)
+            {
+                after.shape = validated.shape;
+            }
+            if (text)
+            {
+                after.font = validated.font;
+                after.color = validated.color;
+                after.darkColor = validated.darkColor;
+                after.lightColor = validated.lightColor;
+                after.size = validated.size;
+            }
+            if (applyTransform)
+            {
+                bool parentInvertible = true;
+                const auto parentInverse = item->parentItem()
+                    ? item->parentItem()->sceneTransform().inverted(&parentInvertible)
+                    : QTransform();
+                after.position = {};
+                after.origin = {};
+                after.rotation = 0;
+                after.scale = 1;
+                after.transform = sceneTransform * parentInverse;
+            }
+            bool textEdited = false;
+            if (text && (changes.contains("text") || changes.contains("style")))
+            {
+                // One QTextDocument edit block preserves earlier native typing history.
+                QSignalBlocker block(text);
+                const int previousSteps = text->document()->availableUndoSteps();
+                QTextCursor cursor(text->document());
+                cursor.beginEditBlock();
+                cursor.select(QTextCursor::Document);
+                if (changes.contains("text"))
+                {
+                    cursor.insertText(changes.value("text").toString());
+                }
+                cursor.select(QTextCursor::Document);
+                QJsonObject characterStyle = style;
+                characterStyle.remove("align");
+                // Changing only the alignment keeps the formatting of each run.
+                if (!characterStyle.isEmpty())
+                {
+                    QTextCharFormat format;
+                    format.setFont(after.font);
+                    format.setForeground(after.color);
+                    cursor.mergeCharFormat(format);
+                }
+                if (style.contains("align"))
+                {
+                    QTextBlockFormat format;
+                    format.setAlignment(UBAPIValue::alignment(style.value("align").toString()));
+                    cursor.mergeBlockFormat(format);
+                }
+                cursor.endEditBlock();
+                textEdited = text->document()->availableUndoSteps() > previousSteps;
+            }
+            after.apply(item);
+            pushUndo(new UBGraphicsItemEditUndoCommand(item, before, textEdited));
+        };
+        return true;
+    }
 }
 
 bool UBOpenBoardAPI::canUnlock() const
@@ -166,6 +582,7 @@ void UBOpenBoardAPI::registerObjectEdits()
                     auto* delegate = UBGraphicsItem::Delegate(item);
                     if (!delegate) { fail(id, "UNSUPPORTED", "The native object cannot be removed."); return; }
                     delegate->remove(scene->isURStackIsEnabled());
+                    scene->updateSelectionFrame();
                 }
                 else
                 {
@@ -249,281 +666,434 @@ void UBOpenBoardAPI::registerObjectEdits()
     registerCommand("updateObject", objectSchema(editTarget, {"documentId", "pageId", "objectId", "changes"}),
         [this](const QString& id, const QJsonObject& parameters)
     {
-        const auto scene = requireScene(id, parameters.value("documentId").toString(), parameters.value("pageId").toString(), true);
-        if (!scene) return;
-        if (editStroke("updateObject", id, parameters, scene)) return;
-        const auto changes = parameters.value("changes").toObject();
-        if (changes.contains("locked"))
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
         {
-            if (changes.size() != 1 || !changes.value("locked").isBool())
-            {
-                fail(id, "INVALID_ARGUMENT", "locked takes a boolean, without other changes.");
-                return;
-            }
-            const bool requested = changes.value("locked").toBool();
-            if (!requested && !canUnlock())
-            {
-                fail(id, "PERMISSION_DENIED", "Only internal hosts can unlock objects.");
-                return;
-            }
-            auto* item = requireObject(id, scene, parameters.value("objectId").toString(), true);
-            if (!item)
-            {
-                return;
-            }
-            auto* delegate = UBGraphicsItem::Delegate(item);
-            if (!delegate)
-            {
-                fail(id, "UNSUPPORTED", "This object cannot be locked.");
-                return;
-            }
-            const bool changed = isLockedOrInLockedGroup(item) != requested;
-            // Locking a group or a background would also overwrite locks that undo cannot give back.
-            if (changed && requested && UBGraphicsItem::isProtected(item))
-            {
-                fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
-                return;
-            }
-            if (changed && !requested && !UBAPIObjectObserver::isUnlockable(*item, *scene))
-            {
-                fail(id, "PROTECTED_CONTENT", "The object is locked through its group or lies in the page background.");
-                return;
-            }
-            QPointer<UBOpenBoardAPI> guard(this);
-            QJsonObject updated;
-            {
-                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
-                if (changed)
-                {
-                    UBGraphicsItemEditUndoCommand::State before(item);
-                    delegate->lock(requested);
-                    scene->setModified(true);
-                    if (scene->isURStackIsEnabled())
-                    {
-                        UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(item, before, false));
-                    }
-                }
-                updated = descriptor(*scene, item, canUnlock());
-            }
-            if (guard && !isClosed())
-            {
-                finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
-            }
             return;
         }
-        auto* item = requireObject(id, scene, parameters.value("objectId").toString());
-        if (!item) return;
-        auto* shape = dynamic_cast<UBGraphicsShapeItem*>(item);
-        auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
-        if (changes.contains("zOrder"))
+        const QUuid uuid(parameters.value("objectId").toString());
+        if (uuid.isNull())
         {
-            static const QStringList destinations{"front", "back", "forward", "backward"};
-            const QString destination = changes.value("zOrder").toString();
-            if (changes.size() != 1 || !destinations.contains(destination))
-            {
-                fail(id, "INVALID_ARGUMENT", "zOrder takes front, back, forward or backward, without other changes.");
-                return;
-            }
-            auto siblings = stackedSiblings(*scene, item);
-            const int from = siblings.indexOf(item);
-            if (from < 0)
-            {
-                fail(id, "UNSUPPORTED", "This object has no native stacking layer.");
-                return;
-            }
-            const int last = static_cast<int>(siblings.size()) - 1;
-            const int to = destination == "front" ? last
-                         : destination == "back" ? 0
-                         : destination == "forward" ? std::min(from + 1, last)
-                         : std::max(from - 1, 0);
-            QPointer<UBOpenBoardAPI> guard(this);
-            QJsonObject updated;
-            {
-                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
-                if (to != from)
-                {
-                    siblings.move(from, to);
-                    // Raising the object, then every sibling now above it, keeps the other objects in place.
-                    const auto touched = siblings.mid(to);
-                    QList<UBGraphicsItemEditUndoCommand::State> before;
-                    for (auto* sibling : touched)
-                    {
-                        before.append(UBGraphicsItemEditUndoCommand::State(sibling));
-                    }
-                    // The native restacking selects each raised object: the selection is put back afterwards.
-                    const auto selection = scene->selectedItems();
-                    for (auto* sibling : touched)
-                    {
-                        scene->changeZLevelTo(sibling, UBZLayerController::top);
-                    }
-                    scene->clearSelection();
-                    for (auto* selected : selection)
-                    {
-                        selected->setSelected(true);
-                    }
-                    scene->setModified(true);
-                    if (scene->isURStackIsEnabled())
-                    {
-                        UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(touched, before));
-                    }
-                }
-                updated = descriptor(*scene, item, canUnlock());
-            }
-            if (guard && !isClosed())
-            {
-                finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
-            }
+            fail(id, "INVALID_ARGUMENT", "The object identity is invalid.");
             return;
         }
-        QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", number()},
-            {"minItems", 9}, {"maxItems", 9}}}};
-        const bool box = shape && (shape->definition().kind == UBGraphicsShapeItem::Kind::Rectangle ||
-                                   shape->definition().kind == UBGraphicsShapeItem::Kind::Ellipse);
-        const QStringList coordinates = shape && !box ? QStringList{"x1", "y1", "x2", "y2"}
-                                                       : QStringList{"x", "y", "width", "height"};
-        for (const auto& key : coordinates) geometryProperties.insert(key, number());
-        QJsonObject properties{{"geometry", objectSchema(geometryProperties)}};
-        if (shape)
+        if (editStroke("updateObject", id, parameters, scene))
         {
-            QJsonObject style{{"outline", colorSchema()}, {"thickness", number()}};
-            if (box) style.insert("fill", colorSchema());
-            properties.insert("style", objectSchema(style));
-        }
-        if (text)
-        {
-            properties.insert("text", string());
-            properties.insert("style", textStyleSchema());
-        }
-        for (auto it = changes.begin(); it != changes.end(); ++it)
-        {
-            if (!properties.contains(it.key()))
-            {
-                fail(id, "UNSUPPORTED", "This object does not support editing " + it.key() + '.');
-                return;
-            }
-            if (it.value().isObject())
-                for (const auto& key : it.value().toObject().keys())
-                    if (!properties.value(it.key()).toObject().value("properties").toObject().contains(key))
-                    {
-                        fail(id, "UNSUPPORTED", "This object does not support " + it.key() + '.' + key + '.');
-                        return;
-                    }
-        }
-        if (changes.isEmpty() || !validate(changes, objectSchema(properties)) ||
-            (!changes.contains("text") && changes.value("geometry").toObject().isEmpty() && changes.value("style").toObject().isEmpty()))
-        {
-            fail(id, "INVALID_ARGUMENT", "Provide a nonempty, typed set of editable properties.");
             return;
         }
-        UBGraphicsItemEditUndoCommand::State before(item), after(item);
-        const auto geometry = changes.value("geometry").toObject();
-        const auto style = changes.value("style").toObject();
-        if (shape)
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        PreparedItemUpdate prepared;
+        QString errorCode;
+        QString errorMessage;
+        if (!prepareItemUpdate(scene, snapshot, uuid, parameters.value("changes").toObject(), canUnlock(),
+                               prepared, errorCode, errorMessage))
         {
-            qreal values[]{after.shape.first.x(), after.shape.first.y(), after.shape.second.x(), after.shape.second.y()};
-            if (box) { values[2] -= values[0]; values[3] -= values[1]; }
-            for (int index = 0; index < 4; ++index)
-                if (geometry.contains(coordinates[index])) values[index] = geometry.value(coordinates[index]).toDouble();
-            after.shape.first = {values[0], values[1]};
-            after.shape.second = {values[2], values[3]};
-            if (box) after.shape.second += after.shape.first;
-            if (style.contains("outline")) after.shape.outline = UBAPIValue::color(style.value("outline"));
-            if (style.contains("fill")) after.shape.fill = UBAPIValue::color(style.value("fill"));
-            if (style.contains("thickness")) after.shape.thickness = style.value("thickness").toDouble();
-            UBGraphicsShapeItem candidate;
-            if (!candidate.setDefinition(after.shape))
-            {
-                fail(id, "INVALID_ARGUMENT", "The resulting shape geometry or style is invalid.");
-                return;
-            }
-        }
-        if (text && !textStyle(style, after.font, after.color))
-        {
-            fail(id, "INVALID_ARGUMENT", "The text style is invalid.");
+            fail(id, errorCode, errorMessage);
             return;
         }
-        if (text && style.contains("color")) after.darkColor = after.lightColor = after.color;
-        QTransform sceneTransform = item->sceneTransform();
-        if (geometry.contains("sceneTransform"))
-        {
-            const auto matrix = geometry.value("sceneTransform").toArray();
-            sceneTransform = QTransform(matrix[0].toDouble(), matrix[1].toDouble(), matrix[2].toDouble(),
-                matrix[3].toDouble(), matrix[4].toDouble(), matrix[5].toDouble(),
-                matrix[6].toDouble(), matrix[7].toDouble(), matrix[8].toDouble());
-        }
-        if (!shape)
-        {
-            const QSizeF size = item->boundingRect().size();
-            const qreal xScale = std::hypot(sceneTransform.m11(), sceneTransform.m12());
-            const qreal yScale = std::hypot(sceneTransform.m21(), sceneTransform.m22());
-            const qreal currentWidth = text ? size.width() : size.width() * xScale;
-            const qreal currentHeight = text ? size.height() : size.height() * yScale;
-            const qreal width = geometry.value("width").toDouble(currentWidth);
-            const qreal height = geometry.value("height").toDouble(currentHeight);
-            if (!validSize(width) || !validSize(height) || !validSize(size.width()) || !validSize(size.height()))
-            {
-                fail(id, "INVALID_ARGUMENT", "Object dimensions must be positive.");
-                return;
-            }
-            if (text) after.size = {width, height};
-            else if (geometry.contains("width") || geometry.contains("height"))
-                sceneTransform = QTransform::fromScale(width / currentWidth, height / currentHeight) * sceneTransform;
-            const QPointF origin = sceneTransform.map(QPointF());
-            sceneTransform *= QTransform::fromTranslate(geometry.value("x").toDouble(origin.x()) - origin.x(),
-                                                        geometry.value("y").toDouble(origin.y()) - origin.y());
-        }
-        bool invertible = true;
-        const auto parentInverse = item->parentItem() ? item->parentItem()->sceneTransform().inverted(&invertible) : QTransform();
-        if (!invertible || !sceneTransform.isAffine() || !sceneTransform.isInvertible())
-        {
-            fail(id, "INVALID_ARGUMENT", "The scene transform must be affine and invertible.");
-            return;
-        }
-        after.position = {};
-        after.origin = {};
-        after.rotation = 0;
-        after.scale = 1;
-        after.transform = sceneTransform * parentInverse;
         QPointer<UBOpenBoardAPI> guard(this);
         QJsonObject updated;
         {
             UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
-            bool textEdited = false;
-            if (text && (changes.contains("text") || changes.contains("style")))
+            const bool useUndo = scene->isURStackIsEnabled();
+            prepared.apply([useUndo](QUndoCommand* command)
             {
-                // One QTextDocument edit block preserves earlier native typing history.
-                QSignalBlocker block(text);
-                const int previousSteps = text->document()->availableUndoSteps();
-                QTextCursor cursor(text->document());
-                cursor.beginEditBlock();
-                cursor.select(QTextCursor::Document);
-                if (changes.contains("text")) cursor.insertText(changes.value("text").toString());
-                cursor.select(QTextCursor::Document);
-                QJsonObject characterStyle = style;
-                characterStyle.remove("align");
-                // Changing only the alignment keeps the formatting of each run.
-                if (!characterStyle.isEmpty())
+                if (useUndo)
                 {
-                    QTextCharFormat format;
-                    format.setFont(after.font);
-                    format.setForeground(after.color);
-                    cursor.mergeCharFormat(format);
+                    UBApplication::undoStack->push(command);
                 }
-                if (style.contains("align"))
+                else
                 {
-                    QTextBlockFormat format;
-                    format.setAlignment(UBAPIValue::alignment(style.value("align").toString()));
-                    cursor.mergeBlockFormat(format);
+                    delete command;
                 }
-                cursor.endEditBlock();
-                textEdited = text->document()->availableUndoSteps() > previousSteps;
-            }
-            after.apply(item);
-            if (scene->isURStackIsEnabled())
-                UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(item, before, textEdited));
-            updated = descriptor(*scene, item, canUnlock());
+            });
+            updated = descriptor(*scene, prepared.item, canUnlock());
         }
         if (guard && !isClosed())
+        {
             finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
+        }
+    }, UBAPIProfiles::Board);
+
+    const QJsonObject updateEntrySchema = objectSchema({
+        {"objectId", string()},
+        {"changes", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}
+    }, {"objectId", "changes"});
+    registerCommand("updateObjects", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
+        {"updates", QJsonObject{{"type", "array"}, {"items", updateEntrySchema},
+                                {"minItems", 1}, {"maxItems", MaximumBatchItems}}}
+    }, {"documentId", "pageId", "updates"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        const QJsonArray updates = parameters.value("updates").toArray();
+        struct BatchEntry
+        {
+            QString canonicalId;
+            QGraphicsItem* item = nullptr;
+            QList<QGraphicsItem*> strokeItems;
+            bool isLock = false;
+            std::function<void(const UndoPusher&)> apply;
+        };
+        QList<BatchEntry> planned;
+        planned.reserve(updates.size());
+        QSet<QUuid> seen;
+        QSet<QGraphicsItem*> lockingAncestors;
+        for (const auto& entryValue : updates)
+        {
+            const QJsonObject entry = entryValue.toObject();
+            const QUuid uuid(entry.value("objectId").toString());
+            if (uuid.isNull() || seen.contains(uuid))
+            {
+                fail(id, "INVALID_ARGUMENT", "The object identities must be valid and distinct.");
+                return;
+            }
+            seen.insert(uuid);
+            const QString canonical = uuid.toString(QUuid::WithoutBraces);
+            const QJsonObject changes = entry.value("changes").toObject();
+
+            std::function<void(const UndoPusher&)> strokeApply;
+            QString errorCode;
+            QString errorMessage;
+            if (prepareStrokeUpdate(scene, uuid, changes, strokeApply, errorCode, errorMessage))
+            {
+                if (!errorCode.isEmpty())
+                {
+                    fail(id, errorCode, errorMessage);
+                    return;
+                }
+                QList<QGraphicsItem*> polygons;
+                for (auto* candidate : scene->items(Qt::AscendingOrder))
+                {
+                    if (auto* polygon = dynamic_cast<UBGraphicsPolygonItem*>(candidate))
+                    {
+                        if (polygon->stroke() && polygon->stroke()->uuid() == uuid)
+                        {
+                            polygons.append(polygon);
+                        }
+                    }
+                }
+                planned.append({canonical, nullptr, polygons, false, std::move(strokeApply)});
+                continue;
+            }
+
+            PreparedItemUpdate itemUpdate;
+            if (!prepareItemUpdate(scene, snapshot, uuid, changes, canUnlock(),
+                                   itemUpdate, errorCode, errorMessage))
+            {
+                fail(id, errorCode, errorMessage);
+                return;
+            }
+            if (itemUpdate.lockingChanged)
+            {
+                lockingAncestors.insert(itemUpdate.item);
+            }
+            planned.append({canonical, itemUpdate.item, {}, itemUpdate.isLock, std::move(itemUpdate.apply)});
+        }
+        // Reject conflicting group-lock + member edits before applying any change.
+        if (!lockingAncestors.isEmpty())
+        {
+            for (const auto& entry : planned)
+            {
+                const QGraphicsItem* anchor = entry.item
+                    ? entry.item
+                    : (entry.strokeItems.isEmpty() ? nullptr : entry.strokeItems.first());
+                if (hasAncestorIn(anchor, lockingAncestors))
+                {
+                    if (entry.isLock)
+                    {
+                        fail(id, "INVALID_ARGUMENT", "Cannot change the lock of a group and its member in the same batch.");
+                    }
+                    else
+                    {
+                        fail(id, "PROTECTED_CONTENT", "Cannot edit an object whose group is locked in the same batch.");
+                    }
+                    return;
+                }
+            }
+        }
+
+        QPointer<UBOpenBoardAPI> guard(this);
+        QJsonArray updatedObjects;
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            const bool useUndo = scene->isURStackIsEnabled();
+            bool macroOpen = false;
+            const UndoPusher pushUndo = [useUndo, &macroOpen](QUndoCommand* command)
+            {
+                if (!useUndo)
+                {
+                    delete command;
+                    return;
+                }
+                if (!macroOpen)
+                {
+                    UBApplication::undoStack->beginMacro(UBSettings::undoCommandTransactionName);
+                    macroOpen = true;
+                }
+                UBApplication::undoStack->push(command);
+            };
+            for (const auto& entry : planned)
+            {
+                entry.apply(pushUndo);
+            }
+            if (macroOpen)
+            {
+                UBApplication::undoStack->endMacro();
+            }
+            const auto after = UBAPIObjectObserver::capture(*scene, canUnlock());
+            for (const auto& entry : planned)
+            {
+                updatedObjects.append(after.objects.value(entry.canonicalId));
+            }
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, QJsonObject{{"objects", updatedObjects}, {"sequence", static_cast<double>(mSequence)}});
+        }
+    }, UBAPIProfiles::Board);
+
+    registerCommand("removeObjects", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
+        {"objectIds", QJsonObject{{"type", "array"}, {"items", string()},
+                                  {"minItems", 1}, {"maxItems", MaximumBatchItems}}}
+    }, {"documentId", "pageId", "objectIds"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        const QJsonArray requested = parameters.value("objectIds").toArray();
+        struct RemovalTarget
+        {
+            QString canonicalId;
+            QGraphicsItem* item = nullptr;
+            QList<QGraphicsItem*> polygons;
+        };
+        QList<RemovalTarget> targets;
+        targets.reserve(requested.size());
+        QSet<QUuid> seen;
+        QSet<QGraphicsItem*> removingItems;
+        for (const auto& value : requested)
+        {
+            const QUuid uuid(value.toString());
+            if (uuid.isNull() || seen.contains(uuid))
+            {
+                fail(id, "INVALID_ARGUMENT", "The object identities must be valid and distinct.");
+                return;
+            }
+            seen.insert(uuid);
+            const QString canonical = uuid.toString(QUuid::WithoutBraces);
+
+            QList<QGraphicsItem*> polygons;
+            QString errorCode;
+            QString errorMessage;
+            if (prepareStrokeRemoval(scene, uuid, polygons, errorCode, errorMessage))
+            {
+                if (!errorCode.isEmpty())
+                {
+                    fail(id, errorCode, errorMessage);
+                    return;
+                }
+                targets.append({canonical, nullptr, std::move(polygons)});
+                continue;
+            }
+
+            if (!snapshot.objects.contains(canonical))
+            {
+                fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
+                return;
+            }
+            auto* item = scene->itemForUuid(uuid);
+            if (!item)
+            {
+                fail(id, "UNSUPPORTED", "This logical object must be edited through its native stroke group.");
+                return;
+            }
+            if (UBGraphicsItem::isProtected(item))
+            {
+                fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
+                return;
+            }
+            if (!UBGraphicsItem::Delegate(item))
+            {
+                fail(id, "UNSUPPORTED", "The native object cannot be removed.");
+                return;
+            }
+            removingItems.insert(item);
+            targets.append({canonical, item, {}});
+        }
+
+        QPointer<UBOpenBoardAPI> guard(this);
+        QJsonArray removedIds;
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            const bool useUndo = scene->isURStackIsEnabled();
+            if (useUndo)
+            {
+                UBApplication::undoStack->beginMacro(UBSettings::undoCommandTransactionName);
+            }
+            for (const auto& entry : targets)
+            {
+                removedIds.append(entry.canonicalId);
+                if (entry.item)
+                {
+                    // Removing a group removes its members with it; keep them attached for undo.
+                    if (hasAncestorIn(entry.item, removingItems) || entry.item->scene() != scene.get())
+                    {
+                        continue;
+                    }
+                    UBGraphicsItem::Delegate(entry.item)->remove(useUndo);
+                }
+                else
+                {
+                    if (!entry.polygons.isEmpty() && hasAncestorIn(entry.polygons.first(), removingItems))
+                    {
+                        continue;
+                    }
+                    removeStrokePolygons(scene, entry.polygons);
+                }
+            }
+            if (useUndo)
+            {
+                UBApplication::undoStack->endMacro();
+            }
+            scene->updateSelectionFrame();
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, QJsonObject{{"objectIds", removedIds}, {"sequence", static_cast<double>(mSequence)}});
+        }
+    }, UBAPIProfiles::Board);
+
+    registerCommand("setSelection", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
+        {"objectIds", QJsonObject{{"type", "array"}, {"items", string()}, {"maxItems", MaximumSelectionItems}}}
+    }, {"documentId", "pageId", "objectIds"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        QHash<QUuid, QSet<UBGraphicsStrokesGroup*>> strokeGroups;
+        QHash<UBGraphicsStrokesGroup*, QSet<QUuid>> groupStrokes;
+        for (auto* candidate : scene->items(Qt::AscendingOrder))
+        {
+            if (auto* polygon = dynamic_cast<UBGraphicsPolygonItem*>(candidate))
+            {
+                if (polygon->stroke())
+                {
+                    const QUuid strokeId = polygon->stroke()->uuid();
+                    strokeGroups[strokeId].insert(polygon->strokesGroup());
+                    if (polygon->strokesGroup())
+                    {
+                        groupStrokes[polygon->strokesGroup()].insert(strokeId);
+                    }
+                }
+            }
+        }
+
+        const QJsonArray requested = parameters.value("objectIds").toArray();
+        QSet<QUuid> seen;
+        QList<QGraphicsItem*> targets;
+        QList<UBGraphicsStrokesGroup*> requestedStrokeGroups;
+        QSet<UBGraphicsStrokesGroup*> seenStrokeGroups;
+        for (const auto& value : requested)
+        {
+            const QUuid uuid(value.toString());
+            if (uuid.isNull() || seen.contains(uuid))
+            {
+                fail(id, "INVALID_ARGUMENT", "The object identities must be valid and distinct.");
+                return;
+            }
+            seen.insert(uuid);
+            const QString canonical = uuid.toString(QUuid::WithoutBraces);
+            if (!snapshot.objects.contains(canonical))
+            {
+                fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
+                return;
+            }
+            if (auto* item = scene->itemForUuid(uuid))
+            {
+                if (!item->flags().testFlag(QGraphicsItem::ItemIsSelectable))
+                {
+                    fail(id, "UNSUPPORTED", "This object cannot be selected.");
+                    return;
+                }
+                targets.append(item);
+            }
+            else if (strokeGroups.contains(uuid))
+            {
+                const auto& groups = strokeGroups.value(uuid);
+                UBGraphicsStrokesGroup* group = groups.size() == 1 ? *groups.cbegin() : nullptr;
+                if (!group || !group->flags().testFlag(QGraphicsItem::ItemIsSelectable))
+                {
+                    fail(id, "UNSUPPORTED", "This stroke cannot be selected on its own.");
+                    return;
+                }
+                if (!seenStrokeGroups.contains(group))
+                {
+                    seenStrokeGroups.insert(group);
+                    requestedStrokeGroups.append(group);
+                }
+            }
+            else
+            {
+                fail(id, "UNSUPPORTED", "This object cannot be selected.");
+                return;
+            }
+        }
+        for (auto* group : requestedStrokeGroups)
+        {
+            for (const QUuid& strokeId : groupStrokes.value(group))
+            {
+                if (!seen.contains(strokeId))
+                {
+                    fail(id, "UNSUPPORTED", "Grouped strokes must be selected together.");
+                    return;
+                }
+            }
+            targets.append(group);
+        }
+
+        QPointer<UBOpenBoardAPI> guard(this);
+        QPointer<UBAPIObjectObserver> observer = observeScene(scene);
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            scene->deselectAllItems();
+            for (auto* targetItem : targets)
+            {
+                targetItem->setSelected(true);
+            }
+            scene->updateSelectionFrame();
+        }
+        if (guard && !isClosed())
+        {
+            QJsonArray selected;
+            if (observer && observer->snapshot().error.isEmpty())
+            {
+                selected = observer->selection();
+            }
+            finish(id, QJsonObject{{"objectIds", selected}, {"sequence", static_cast<double>(mSequence)}});
+        }
     }, UBAPIProfiles::Board);
 }

@@ -280,6 +280,10 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         const QJsonObject unlock{{"objectId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
                                  {"changes", QJsonObject{{"locked", false}}}};
         ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
+        ok &= code(callPage("updateObjects", onPage(shown, {{"updates", QJsonArray{unlock}}}))) == "PERMISSION_DENIED";
+        ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
+        ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
+        ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
         // A widget whose page is not shown can neither switch tools nor read the shown page.
         pageScope->setScopedDocument(document, other);
         ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";

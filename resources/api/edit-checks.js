@@ -17,11 +17,13 @@
     function near(a, b) {
         return ["x", "y", "width", "height"].every(key => Math.abs(a[key] - b[key]) < 0.01);
     }
-    window.runOpenBoardEditChecks = async function (api, fixture, target, strokes) {
+    window.runOpenBoardEditChecks = async function (api, fixture, target, strokes, events) {
+        const eventLog = events || [];
         const read = async id => (await success(api.getObject(Object.assign({objectId: id}, target)))).object;
         const edit = async (id, changes) => (await success(api.updateObject(Object.assign({objectId: id, changes}, target)))).object;
         const history = async action => assert(await new Promise(resolve => fixture.runContentInteraction(action, resolve)), "Cannot " + action);
         const native = async (ids, action) => assert(await new Promise(resolve => fixture.runObjectInteraction(ids, action, resolve)), "Cannot run " + action);
+        const selectionEvents = start => eventLog.slice(start).filter(event => event.pageId === target.pageId && event.type === "selectionChanged");
 
         const text = (await success(api.addText(Object.assign({}, target, {text: "Hello", geometry: {x: 20.25, y: -140.5, width: 240, height: 100},
             style: {fontFamily: "Sans Serif", fontSize: 20, color: {rgb: "#123456", opacity: 0.6}, align: "justify"}})))).object;
@@ -135,5 +137,164 @@
         }
         const invalid = await api.updateObject(Object.assign({objectId: text.objectId, changes: {style: {fontSize: -4}}}, target));
         assert(!invalid.ok && invalid.error.code === "INVALID_ARGUMENT", "Invalid text style was accepted.");
+
+        // Selection and all-or-nothing batch edits (updateObjects, removeObjects).
+        const batchShape = (await success(api.addShape(Object.assign({}, target, {shape: "rect", geometry: {x: 200, y: -60, width: 80, height: 40}})))).object;
+        const batchText = (await success(api.addText(Object.assign({}, target, {text: "Batch one", geometry: {x: 200, y: 20, width: 160, height: 50},
+            style: {fontFamily: "Sans Serif", fontSize: 18, color: {rgb: "#112233", opacity: 1}, align: "left"}})))).object;
+        const sortedIds = list => JSON.stringify(list.slice().sort());
+
+        let eventStart = eventLog.length;
+        const multiSelectRes = await api.setSelection(Object.assign({objectIds: [batchShape.objectId, batchText.objectId]}, target));
+        assert(multiSelectRes.ok && sortedIds(multiSelectRes.data.objectIds) === sortedIds([batchShape.objectId, batchText.objectId]),
+            "setSelection did not select both objects: " + JSON.stringify(multiSelectRes));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([batchShape.objectId, batchText.objectId]),
+            "getState did not reflect setSelection.");
+        const multiSelEvents = selectionEvents(eventStart);
+        assert(multiSelEvents.length === 1 && multiSelEvents[0].origin === "api" && multiSelEvents[0].requestId === multiSelectRes.requestId,
+            "setSelection must emit one selectionChanged event with origin api: " + JSON.stringify(multiSelEvents));
+        eventStart = eventLog.length;
+        await success(api.setSelection(Object.assign({objectIds: [batchShape.objectId, batchText.objectId]}, target)));
+        assert(selectionEvents(eventStart).length === 0, "Repeating the same selection emitted a spurious selectionChanged event.");
+
+        // Selecting a locked top-level item works; invalid requests leave the previous selection untouched.
+        await edit(batchShape.objectId, {locked: true});
+        await success(api.setSelection(Object.assign({objectIds: [batchShape.objectId]}, target)));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([batchShape.objectId]), "Locked top-level object must be selectable.");
+        await edit(batchShape.objectId, {locked: false});
+
+        // Grouped strokes cannot be selected separately; selecting their group or a top-level stroke succeeds.
+        const strokeGroupId = (await read(strokes[0])).parentId;
+        assert(strokeGroupId, "Expected strokes to be inside a native group.");
+        const soloStroke = (await success(api.duplicateObject(Object.assign({objectId: strokes[0]}, target)))).object;
+        for (const [ids, expectedCode] of [
+            [[strokes[0]], "UNSUPPORTED"],
+            [strokes, "UNSUPPORTED"],
+            [[shape.objectId], "UNSUPPORTED"],
+            [[batchShape.objectId, batchShape.objectId], "INVALID_ARGUMENT"],
+            [["not-a-uuid"], "INVALID_ARGUMENT"],
+            [["00000000-0000-4000-8000-000000000888"], "NOT_FOUND"]
+        ]) {
+            const rejected = await api.setSelection(Object.assign({objectIds: ids}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid setSelection was not rejected properly: " + JSON.stringify(rejected));
+        }
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([batchShape.objectId]), "Failed setSelection altered the active selection.");
+        await success(api.setSelection(Object.assign({objectIds: [soloStroke.objectId]}, target)));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([soloStroke.objectId]), "Top-level stroke must be selectable.");
+        await success(api.setSelection(Object.assign({objectIds: [strokeGroupId]}, target)));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([strokeGroupId, strokes[0], strokes[1]]),
+            "Selecting a group must report the group and its members as selected.");
+        await success(api.removeObject(Object.assign({objectId: soloStroke.objectId}, target)));
+        eventStart = eventLog.length;
+        const cleared = await api.setSelection(Object.assign({objectIds: []}, target));
+        assert(cleared.ok && cleared.data.objectIds.length === 0 && (await success(api.getState())).selection.length === 0, "Empty setSelection did not clear selection.");
+        assert(selectionEvents(eventStart).length === 1 && selectionEvents(eventStart)[0].origin === "api", "Clearing selection must emit selectionChanged with origin api.");
+
+        // updateObjects: all-or-nothing validation before any mutation.
+        const beforeFailBatch = {
+            shape: await read(batchShape.objectId),
+            text: await read(batchText.objectId),
+            historyIndex: (await success(api.getState())).history.index
+        };
+        for (const [updates, expectedCode] of [
+            [[], "INVALID_ARGUMENT"],
+            [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: batchShape.objectId, changes: {geometry: {width: 100}}}], "INVALID_ARGUMENT"],
+            [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: batchText.objectId, changes: {style: {fontSize: -5}}}], "INVALID_ARGUMENT"],
+            [[{objectId: batchShape.objectId, changes: {geometry: {width: 90}}}, {objectId: "00000000-0000-4000-8000-000000000777", changes: {geometry: {width: 40}}}], "NOT_FOUND"],
+            [[{objectId: group.objectId, changes: {locked: true}}, {objectId: shape.objectId, changes: {geometry: {width: 30}}}], "PROTECTED_CONTENT"],
+            [[{objectId: group.objectId, changes: {locked: true}}, {objectId: shape.objectId, changes: {locked: true}}], "INVALID_ARGUMENT"]
+        ]) {
+            const rejected = await api.updateObjects(Object.assign({updates}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid updateObjects was not rejected: " + JSON.stringify(rejected));
+        }
+        assert(near((await read(batchShape.objectId)).bounds, beforeFailBatch.shape.bounds)
+            && (await read(batchText.objectId)).text === beforeFailBatch.text.text
+            && (await success(api.getState())).history.index === beforeFailBatch.historyIndex,
+            "A rejected updateObjects partially modified objects or undo history.");
+
+        // updateObjects: combined geometry, text+align, stroke and lock in a single undo entry.
+        const strokeBefore = await read(strokes[0]);
+        const historyBeforeBatch = (await success(api.getState())).history.index;
+        const batchUpdated = await success(api.updateObjects(Object.assign({
+            updates: [
+                {objectId: batchShape.objectId, changes: {geometry: {width: 140}, style: {thickness: 6}}},
+                {objectId: batchText.objectId, changes: {text: "Batch two", style: {align: "right"}}},
+                {objectId: strokes[0], changes: {style: {color: {rgb: "#228844", opacity: 0.9}}}},
+                {objectId: shape.objectId, changes: {locked: true}}
+            ]
+        }, target)));
+        assert(batchUpdated.objects.length === 4
+            && batchUpdated.objects[0].geometry.width === 140 && batchUpdated.objects[0].style.thickness === 6
+            && batchUpdated.objects[1].text === "Batch two" && batchUpdated.objects[1].style.align === "right"
+            && batchUpdated.objects[2].style.color.rgb === "#228844"
+            && batchUpdated.objects[3].protection.locked,
+            "updateObjects did not return all updated objects: " + JSON.stringify(batchUpdated));
+        assert((await success(api.getState())).history.index === historyBeforeBatch + 1, "updateObjects must record exactly one undo step.");
+        // A no-op batch must not add an empty undo step.
+        await success(api.updateObjects(Object.assign({updates: [{objectId: shape.objectId, changes: {locked: true}}]}, target)));
+        assert((await success(api.getState())).history.index === historyBeforeBatch + 1, "A no-op updateObjects must not push an undo entry.");
+        await history("undo");
+        assert(near((await read(batchShape.objectId)).bounds, beforeFailBatch.shape.bounds)
+            && (await read(batchText.objectId)).text === "Batch one" && (await read(batchText.objectId)).style.align === "left"
+            && (await read(strokes[0])).style.color.rgb === strokeBefore.style.color.rgb
+            && !(await read(shape.objectId)).protection.locked,
+            "Single undo did not revert the entire updateObjects batch.");
+        await history("redo");
+        assert((await read(batchShape.objectId)).geometry.width === 140
+            && (await read(batchText.objectId)).text === "Batch two"
+            && (await read(strokes[0])).style.color.rgb === "#228844"
+            && (await read(shape.objectId)).protection.locked,
+            "Single redo did not reapply the entire updateObjects batch.");
+        await history("undo");
+
+        // removeObjects: all-or-nothing validation and single undo step.
+        await edit(batchShape.objectId, {locked: true});
+        const historyBeforeRemoveFail = (await success(api.getState())).history.index;
+        for (const [ids, expectedCode] of [
+            [[], "INVALID_ARGUMENT"],
+            [[batchText.objectId, batchText.objectId], "INVALID_ARGUMENT"],
+            [[batchText.objectId, batchShape.objectId], "PROTECTED_CONTENT"],
+            [[batchText.objectId, "00000000-0000-4000-8000-000000000666"], "NOT_FOUND"]
+        ]) {
+            const rejected = await api.removeObjects(Object.assign({objectIds: ids}, target));
+            assert(!rejected.ok && rejected.error.code === expectedCode, "Invalid removeObjects was not rejected: " + JSON.stringify(rejected));
+        }
+        assert((await read(batchText.objectId)).text === "Batch one"
+            && (await success(api.getState())).history.index === historyBeforeRemoveFail,
+            "Failed removeObjects removed an object or pushed history.");
+        await edit(batchShape.objectId, {locked: false});
+
+        const historyBeforeRemove = (await success(api.getState())).history.index;
+        const removedBatch = await success(api.removeObjects(Object.assign({objectIds: [batchShape.objectId, batchText.objectId]}, target)));
+        assert(JSON.stringify(removedBatch.objectIds) === JSON.stringify([batchShape.objectId, batchText.objectId]),
+            "removeObjects did not report removed objectIds.");
+        assert(!(await api.getObject(Object.assign({objectId: batchShape.objectId}, target))).ok
+            && !(await api.getObject(Object.assign({objectId: batchText.objectId}, target))).ok,
+            "removeObjects left removed objects on the page.");
+        assert((await success(api.getState())).history.index === historyBeforeRemove + 1, "removeObjects must record exactly one undo step.");
+        await history("undo");
+        assert(near((await read(batchShape.objectId)).bounds, beforeFailBatch.shape.bounds)
+            && (await read(batchText.objectId)).text === "Batch one",
+            "Single undo did not restore all objects removed by removeObjects.");
+        await history("redo");
+        assert(!(await api.getObject(Object.assign({objectId: batchShape.objectId}, target))).ok
+            && !(await api.getObject(Object.assign({objectId: batchText.objectId}, target))).ok,
+            "Single redo did not re-remove objects from removeObjects.");
+
+        // Removing a group together with one of its members and a stroke undoes cleanly in one step.
+        const historyBeforeGroupRemove = (await success(api.getState())).history.index;
+        await success(api.removeObjects(Object.assign({objectIds: [shape.objectId, group.objectId, strokes[0]]}, target)));
+        assert(!(await api.getObject(Object.assign({objectId: group.objectId}, target))).ok
+            && !(await api.getObject(Object.assign({objectId: shape.objectId}, target))).ok
+            && !(await api.getObject(Object.assign({objectId: strokes[0]}, target))).ok,
+            "Batch removal of group, member and stroke left an object on the page.");
+        assert((await success(api.getState())).history.index === historyBeforeGroupRemove + 1,
+            "Batch removal of group, member and stroke must record one undo step.");
+        await history("undo");
+        const restoredMember = await read(shape.objectId);
+        assert(restoredMember.parentId === group.objectId && near(restoredMember.bounds, grouped.bounds)
+            && (await read(group.objectId)).childIds.includes(shape.objectId)
+            && near((await read(strokes[0])).bounds, strokeBefore.bounds),
+            "Undo of group+member+stroke batch removal broke group membership or stroke bounds.");
     };
 }());

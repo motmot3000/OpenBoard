@@ -98,7 +98,7 @@
         const restored = (await objects()).find(function (object) { return object.objectId === pen.objectId; });
         assert(JSON.stringify(restored.bounds) === JSON.stringify(pen.bounds), "Undo did not restore the moved stroke geometry.");
 
-        await window.runOpenBoardEditChecks(api, fixture, target, [pen.objectId, marker.objectId]);
+        await window.runOpenBoardEditChecks(api, fixture, target, [pen.objectId, marker.objectId], events);
 
         const beforeShapes = JSON.stringify(await objects());
         start = events.length;

@@ -83,7 +83,7 @@ active document.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
-## 4. Commands (38)
+## 4. Commands (41)
 
 ### Capabilities, state, settings and notifications
 
@@ -151,7 +151,10 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
 | `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT`. `changes: { zOrder }` alone restacks the object among the siblings of its native layer: `front`, `back`, `forward` or `backward` (one step past its neighbour), keeping the selection and adding one undo entry; not for strokes or the page background. `changes: { locked }` alone sets the native lock, which also covers the members of a group and stays visible in the native menu, where the user can still unlock: `true` needs an unprotected object with a native item delegate, `false` is reserved to `tutorial` and `test-host` (`PERMISSION_DENIED` otherwise) and only frees an object locked itself, not through its group nor as the page background; a request for the current state succeeds without change, otherwise one undo entry is added; not for strokes. For a text, `style` also takes `align` (`left`, `center`, `right`, `justify`), applied to every paragraph within the same undo entry; changing only `align` keeps the formatting of each run |
+| `updateObjects({ documentId, pageId, updates })` | Board | All-or-nothing batch of 1..128 distinct `{ objectId, changes }` updates on the active page, using the same rules as `updateObject`; validates every entry before changing anything, records one native undo entry when at least one change occurs, and returns `{ objects, sequence }` in request order |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
+| `removeObjects({ documentId, pageId, objectIds })` | Board | All-or-nothing batch removal of 1..128 distinct editable objects or logical strokes on the active page, validated before changing anything, recorded as one native undo entry, returning `{ objectIds, sequence }` |
+| `setSelection({ documentId, pageId, objectIds })` | Board | Replaces the native selection on the active page with 0..256 distinct selectable objects (`[]` clears selection), emitting `selectionChanged` with `origin: "api"` when the selection changes and returning `{ objectIds, sequence }` |
 | `duplicateObject({ documentId, pageId, objectId })` | Board | Allocates new instance identity while preserving scene placement |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
 | `triggerAction({ actionId, parameters })` | Board, `library-search` | Dispatches registered application actions filtered by per-action profile |

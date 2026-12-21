@@ -33,6 +33,7 @@
 
 class QGraphicsSceneDragDropEvent;
 class QMimeData;
+class QUndoCommand;
 class UBAPIWorkScope;
 class UBDocument;
 class UBGraphicsScene;
@@ -132,6 +133,14 @@ private:
     void registerObjectEdits();
     bool editStroke(const QString& command, const QString& requestId, const QJsonObject& parameters,
                     const std::shared_ptr<UBGraphicsScene>& scene);
+    bool prepareStrokeUpdate(const std::shared_ptr<UBGraphicsScene>& scene, const QUuid& uuid,
+                             const QJsonObject& changes,
+                             std::function<void(const std::function<void(QUndoCommand*)>&)>& apply,
+                             QString& errorCode, QString& errorMessage);
+    bool prepareStrokeRemoval(const std::shared_ptr<UBGraphicsScene>& scene, const QUuid& uuid,
+                              QList<QGraphicsItem*>& polygons, QString& errorCode, QString& errorMessage);
+    void removeStrokePolygons(const std::shared_ptr<UBGraphicsScene>& scene,
+                              const QList<QGraphicsItem*>& polygons);
     void registerResourceCommands();
     void registerUICommands();
     void registerActionCommands();
