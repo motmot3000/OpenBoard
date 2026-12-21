@@ -306,7 +306,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
             {"methods", QJsonArray::fromStringList(commandNames())}, {"commandSchemas", commandSchemas()},
             {"events", events},
             {"objectTypes", QJsonArray::fromStringList(UBAPIObjectObserver::objectTypes())},
-            {"objectDescriptors", UBAPIObjectObserver::descriptors()},
+            {"objectDescriptors", UBAPIObjectObserver::descriptors(canUnlock())},
             {"tools", QJsonArray::fromStringList(toolNames)},
             {"toolSettings", toolCapabilities()},
             {"backgrounds", backgroundCatalog()},

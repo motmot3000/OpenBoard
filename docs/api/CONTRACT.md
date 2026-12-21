@@ -150,7 +150,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text, geometry, style? })` | Board | Frame `{ x, y, width, height }`, optional font/size/bold/italic/color and `align` (`left`, `center`, `right`, `justify`) |
 | `addObject({ documentId, pageId, source, geometry, background? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets the inserted item as scene background |
-| `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT`. `changes: { zOrder }` alone restacks the object among the siblings of its native layer: `front`, `back`, `forward` or `backward` (one step past its neighbour), keeping the selection and adding one undo entry; not for strokes or the page background |
+| `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT`. `changes: { zOrder }` alone restacks the object among the siblings of its native layer: `front`, `back`, `forward` or `backward` (one step past its neighbour), keeping the selection and adding one undo entry; not for strokes or the page background. `changes: { locked }` alone sets the native lock, which also covers the members of a group and stays visible in the native menu, where the user can still unlock: `true` needs an unprotected object with a native item delegate, `false` is reserved to `tutorial` and `test-host` (`PERMISSION_DENIED` otherwise) and only frees an object locked itself, not through its group nor as the page background; a request for the current state succeeds without change, otherwise one undo entry is added; not for strokes |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
 | `duplicateObject({ documentId, pageId, objectId })` | Board | Allocates new instance identity while preserving scene placement |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
@@ -163,8 +163,9 @@ Object commands and object events return one descriptor shape.
 keys of every descriptor of that type, `editable` lists every change that
 `updateObject` accepts for at least one object of that type. Shapes add
 `editableByShape` (`rect`, `ellipse`, `line`, `arrow`), as boxes and lines take
-different coordinates. `operations` lists the operations an unprotected object
-of that type accepts. The `editableProperties` and `operations` of a
+different coordinates. `operations` lists the operations an object of that
+type accepts from this host, `unlock` included for internal hosts only. The
+`editableProperties` and `operations` of a
 descriptor list what is accepted for that object now; edits also require its
 page to be the current page.
 
@@ -180,7 +181,7 @@ page to be the current page.
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
-| `operations` | Accepted operations, empty when protected: `move`, `resize`, `rotate` and `reorder` through `updateObject` (strokes neither rotate nor reorder), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject` |
+| `operations` | Accepted operations: `move`, `resize`, `rotate`, `reorder` and `lock` through `updateObject` (strokes neither rotate, reorder nor lock; native instruments other than the curtain do not lock), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject`. A protected object offers none, except `unlock` to `tutorial` and `test-host` when it is locked itself, not through its group nor as the page background |
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |

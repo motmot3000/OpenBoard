@@ -94,17 +94,35 @@ namespace
         return siblings;
     }
 
-    QJsonObject descriptor(const UBGraphicsScene& scene, QGraphicsItem* item)
+    QJsonObject descriptor(const UBGraphicsScene& scene, QGraphicsItem* item, bool canUnlock)
     {
         const auto* ubItem = dynamic_cast<const UBItem*>(item);
         if (!ubItem)
             return {};
-        return UBAPIObjectObserver::capture(scene).objects.value(ubItem->uuid().toString(QUuid::WithoutBraces));
+        return UBAPIObjectObserver::capture(scene, canUnlock).objects.value(ubItem->uuid().toString(QUuid::WithoutBraces));
+    }
+
+    // The own lock of the item or one of its groups, as reported by protection.locked.
+    bool isLockedOrInLockedGroup(const QGraphicsItem* item)
+    {
+        for (auto* current = item; current; current = current->parentItem())
+        {
+            if (current->data(UBGraphicsItemData::ItemLocked).toBool())
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
+bool UBOpenBoardAPI::canUnlock() const
+{
+    return UBAPIProfiles::Internal.testFlag(hostProfile());
+}
+
 QGraphicsItem* UBOpenBoardAPI::requireObject(const QString& id, const std::shared_ptr<UBGraphicsScene>& scene,
-                                           const QString& objectId)
+                                           const QString& objectId, bool protectedAllowed)
 {
     const QUuid uuid(objectId);
     if (uuid.isNull())
@@ -118,7 +136,7 @@ QGraphicsItem* UBOpenBoardAPI::requireObject(const QString& id, const std::share
         fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
     else if (!item)
         fail(id, "UNSUPPORTED", "This logical object must be edited through its native stroke group.");
-    else if (UBGraphicsItem::isProtected(item))
+    else if (!protectedAllowed && UBGraphicsItem::isProtected(item))
         fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
     else
         return item;
@@ -169,7 +187,7 @@ void UBOpenBoardAPI::registerObjectEdits()
                     scene->addContentItem(graphics);
                     if (scene->tools().contains(item)) scene->registerTool(graphics);
                     copy.release();
-                    result.insert("object", descriptor(*scene, graphics));
+                    result.insert("object", descriptor(*scene, graphics, canUnlock()));
                 }
             }
             if (guard && !isClosed())
@@ -220,7 +238,7 @@ void UBOpenBoardAPI::registerObjectEdits()
             UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
             auto* graphics = item.release();
             scene->addContentItem(graphics);
-            created = descriptor(*scene, graphics);
+            created = descriptor(*scene, graphics, canUnlock());
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
@@ -234,11 +252,69 @@ void UBOpenBoardAPI::registerObjectEdits()
         const auto scene = requireScene(id, parameters.value("documentId").toString(), parameters.value("pageId").toString(), true);
         if (!scene) return;
         if (editStroke("updateObject", id, parameters, scene)) return;
+        const auto changes = parameters.value("changes").toObject();
+        if (changes.contains("locked"))
+        {
+            if (changes.size() != 1 || !changes.value("locked").isBool())
+            {
+                fail(id, "INVALID_ARGUMENT", "locked takes a boolean, without other changes.");
+                return;
+            }
+            const bool requested = changes.value("locked").toBool();
+            if (!requested && !canUnlock())
+            {
+                fail(id, "PERMISSION_DENIED", "Only internal hosts can unlock objects.");
+                return;
+            }
+            auto* item = requireObject(id, scene, parameters.value("objectId").toString(), true);
+            if (!item)
+            {
+                return;
+            }
+            auto* delegate = UBGraphicsItem::Delegate(item);
+            if (!delegate)
+            {
+                fail(id, "UNSUPPORTED", "This object cannot be locked.");
+                return;
+            }
+            const bool changed = isLockedOrInLockedGroup(item) != requested;
+            // Locking a group or a background would also overwrite locks that undo cannot give back.
+            if (changed && requested && UBGraphicsItem::isProtected(item))
+            {
+                fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
+                return;
+            }
+            if (changed && !requested && !UBAPIObjectObserver::isUnlockable(*item, *scene))
+            {
+                fail(id, "PROTECTED_CONTENT", "The object is locked through its group or lies in the page background.");
+                return;
+            }
+            QPointer<UBOpenBoardAPI> guard(this);
+            QJsonObject updated;
+            {
+                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+                if (changed)
+                {
+                    UBGraphicsItemEditUndoCommand::State before(item);
+                    delegate->lock(requested);
+                    scene->setModified(true);
+                    if (scene->isURStackIsEnabled())
+                    {
+                        UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(item, before, false));
+                    }
+                }
+                updated = descriptor(*scene, item, canUnlock());
+            }
+            if (guard && !isClosed())
+            {
+                finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});
+            }
+            return;
+        }
         auto* item = requireObject(id, scene, parameters.value("objectId").toString());
         if (!item) return;
         auto* shape = dynamic_cast<UBGraphicsShapeItem*>(item);
         auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
-        const auto changes = parameters.value("changes").toObject();
         if (changes.contains("zOrder"))
         {
             static const QStringList destinations{"front", "back", "forward", "backward"};
@@ -291,7 +367,7 @@ void UBOpenBoardAPI::registerObjectEdits()
                         UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(touched, before));
                     }
                 }
-                updated = descriptor(*scene, item);
+                updated = descriptor(*scene, item, canUnlock());
             }
             if (guard && !isClosed())
             {
@@ -436,7 +512,7 @@ void UBOpenBoardAPI::registerObjectEdits()
             after.apply(item);
             if (scene->isURStackIsEnabled())
                 UBApplication::undoStack->push(new UBGraphicsItemEditUndoCommand(item, before, textEdited));
-            updated = descriptor(*scene, item);
+            updated = descriptor(*scene, item, canUnlock());
         }
         if (guard && !isClosed())
             finish(id, QJsonObject{{"object", updated}, {"sequence", static_cast<double>(mSequence)}});

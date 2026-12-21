@@ -171,6 +171,8 @@
         assert(defaults.style.outline.rgb === "#000000" && defaults.style.outline.opacity === 1 && defaults.style.fill.opacity === 0 && defaults.style.thickness === 2, "Shape defaults are not deterministic.");
 
         const descriptors = (await success(api.getCapabilities())).objectDescriptors;
+        assert(descriptors.shape.operations.includes("lock") && descriptors.shape.operations.includes("unlock")
+            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking and unlocking.");
         const sorted = function (values) { return JSON.stringify(values.slice().sort()); };
         const described = new Set();
         (await objects()).forEach(function (object) {
@@ -179,7 +181,9 @@
             const isProtected = object.protection.locked || object.protection.background;
             const editable = isProtected ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
             assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
-            assert(sorted(object.operations) === sorted(isProtected ? [] : descriptor.operations), "Capabilities do not declare the operations accepted for a " + object.type + '.');
+            // Only a locked object offers to be unlocked.
+            const operations = descriptor.operations.filter(function (operation) { return operation !== "unlock"; });
+            assert(sorted(object.operations) === sorted(isProtected ? [] : operations), "Capabilities do not declare the operations accepted for a " + object.type + '.');
             described.add(object.type);
         });
         assert(["text", "shape", "stroke", "group"].every(function (type) { return described.has(type); }), "The descriptor check did not cover every edited object type.");

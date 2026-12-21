@@ -141,9 +141,9 @@ namespace
         return properties;
     }
 
-    // Commands accepted for an unprotected object: what updateObject can change or restack, then
+    // Commands accepted for an unprotected object: what updateObject can change, restack or lock, then
     // removeObject, which needs the native item delegate, and duplicateObject.
-    QStringList operations(const QStringList& editable, bool removable, bool restackable)
+    QStringList operations(const QStringList& editable, bool removable, bool restackable, bool lockable)
     {
         QStringList result;
         if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
@@ -161,6 +161,10 @@ namespace
         if (restackable)
         {
             result << "reorder";
+        }
+        if (lockable)
+        {
+            result << "lock";
         }
         if (removable)
         {
@@ -181,6 +185,12 @@ namespace
     bool restackable(const QString& type)
     {
         return type != "stroke" && type != "pdf";
+    }
+
+    // Locking goes through the native item delegate too; strokes only accept a frame and a color.
+    bool lockable(const QString& type)
+    {
+        return removable(type) && type != "stroke";
     }
 
     // Native instruments sit on the page without being part of its content.
@@ -315,10 +325,11 @@ namespace
     }
 }
 
-UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, QObject* parent)
+UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, bool canUnlock, QObject* parent)
     : QObject(parent)
     , mScene(scene)
-    , mSnapshot(capture(*scene))
+    , mCanUnlock(canUnlock)
+    , mSnapshot(capture(*scene, canUnlock))
 {
     connect(scene.get(), &UBGraphicsScene::contentCommitted, this, &UBAPIObjectObserver::refresh);
 }
@@ -341,15 +352,36 @@ bool UBAPIObjectObserver::isRestackable(const QGraphicsItem& item)
     return layer != itemLayerType::NoLayer && layer != itemLayerType::BackgroundItem;
 }
 
-QJsonObject UBAPIObjectObserver::descriptors()
+bool UBAPIObjectObserver::isUnlockable(const QGraphicsItem& item, const UBGraphicsScene& scene)
+{
+    if (!item.data(UBGraphicsItemData::ItemLocked).toBool() || scene.isBackgroundObject(&item))
+    {
+        return false;
+    }
+    for (auto* ancestor = item.parentItem(); ancestor; ancestor = ancestor->parentItem())
+    {
+        if (ancestor->data(UBGraphicsItemData::ItemLocked).toBool())
+        {
+            return false;
+        }
+    }
+    const auto* graphicsItem = dynamic_cast<const UBGraphicsItem*>(&item);
+    return graphicsItem && graphicsItem->Delegate();
+}
+
+QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
 {
     QJsonObject result;
     for (const QString& type : objectTypes())
     {
+        QStringList accepted = operations(editableProperties(type), removable(type), restackable(type), lockable(type));
+        if (canUnlock && lockable(type))
+        {
+            accepted << "unlock";
+        }
         QJsonObject descriptor{{"readable", QJsonArray::fromStringList(readableProperties(type))},
                                {"editable", QJsonArray::fromStringList(editableProperties(type))},
-                               {"operations", QJsonArray::fromStringList(operations(editableProperties(type), removable(type),
-                                                                                    restackable(type)))}};
+                               {"operations", QJsonArray::fromStringList(accepted)}};
         if (type == "shape")
         {
             QStringList editable;
@@ -371,7 +403,7 @@ QJsonObject UBAPIObjectObserver::descriptors()
     return result;
 }
 
-UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene& scene)
+UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene& scene, bool canUnlock)
 {
     Snapshot result;
     struct StrokeParts
@@ -482,9 +514,17 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         const bool isProtected = UBGraphicsItem::isProtected(graphics);
         const bool hasDelegate = UBGraphicsItem::Delegate(graphics) != nullptr;
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{}
-                                                : QJsonArray::fromStringList(operations(editable, hasDelegate,
-                                                                                        isRestackable(*graphics))));
+        QStringList accepted;
+        if (!isProtected)
+        {
+            accepted = operations(editable, hasDelegate, isRestackable(*graphics), hasDelegate);
+        }
+        else if (canUnlock && isUnlockable(*graphics, scene))
+        {
+            // A locked object only accepts to be unlocked, by the hosts allowed to do so.
+            accepted << "unlock";
+        }
+        object.insert("operations", QJsonArray::fromStringList(accepted));
         result.objects.insert(id, object);
         objectIds.insert(graphics, id);
         anchors.insert(id, graphics);
@@ -532,7 +572,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         });
         const QStringList editable = editableProperties("stroke");
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false)));
+        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false, false)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));
@@ -577,7 +617,7 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
     const auto scene = mScene.lock();
     if (!scene || scene->isContentChangeInProgress())
         return;
-    Snapshot next = capture(*scene);
+    Snapshot next = capture(*scene, mCanUnlock);
     if (!next.error.isEmpty())
     {
         mSnapshot.error = next.error;

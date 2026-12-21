@@ -160,8 +160,11 @@ private:
     std::shared_ptr<UBDocument> requireDocument(const QString& requestId, const QString& documentId);
     std::shared_ptr<UBGraphicsScene> requireScene(const QString& requestId, const QString& documentId, const QString& pageId,
                                                 bool writable = false);
+    // protectedAllowed: also return a locked object or the page background, for a lock change.
     QGraphicsItem* requireObject(const QString& requestId, const std::shared_ptr<UBGraphicsScene>& scene,
-                                const QString& objectId);
+                                const QString& objectId, bool protectedAllowed = false);
+    // Only internal hosts may unlock objects.
+    bool canUnlock() const;
     UBAPIObjectObserver* observeScene(const std::shared_ptr<UBGraphicsScene>& scene);
     void navigateToPage(const QString& requestId, const std::shared_ptr<UBDocument>& document, const QUuid& pageId);
     // Event publication.

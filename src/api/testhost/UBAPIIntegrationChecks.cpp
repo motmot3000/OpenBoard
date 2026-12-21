@@ -273,6 +273,13 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
         ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
         ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
+        // A widget may lock objects, but only internal hosts unlock them.
+        const auto shapeOperations = callPage("getCapabilities", {}).value("data").toObject().value("objectDescriptors")
+            .toObject().value("shape").toObject().value("operations").toArray();
+        ok &= shapeOperations.contains("lock") && !shapeOperations.contains("unlock");
+        const QJsonObject unlock{{"objectId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                                 {"changes", QJsonObject{{"locked", false}}}};
+        ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
         // A widget whose page is not shown can neither switch tools nor read the shown page.
         pageScope->setScopedDocument(document, other);
         ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";

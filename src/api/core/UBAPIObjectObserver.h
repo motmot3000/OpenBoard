@@ -52,13 +52,17 @@ public:
         QStringList order;
     };
 
-    explicit UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, QObject* parent = nullptr);
-    static Snapshot capture(const UBGraphicsScene& scene);
+    // canUnlock: whether the host may unlock objects, which changes the operations a locked object offers.
+    UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, bool canUnlock, QObject* parent = nullptr);
+    static Snapshot capture(const UBGraphicsScene& scene, bool canUnlock = false);
     static QStringList objectTypes();
     // Readable keys and accepted changes per type, as reported by getCapabilities.
-    static QJsonObject descriptors();
+    static QJsonObject descriptors(bool canUnlock = false);
     // Whether the item lies in a native z layer where its siblings can be ordered.
     static bool isRestackable(const QGraphicsItem& item);
+    // Whether unlocking the item frees it: locked itself, not through a group, not the page
+    // background, and with a native item delegate.
+    static bool isUnlockable(const QGraphicsItem& item, const UBGraphicsScene& scene);
     const Snapshot& snapshot() const { return mSnapshot; }
     // Identities of the selected objects, as reported by selectionChanged.
     QJsonArray selection() const;
@@ -70,5 +74,6 @@ signals:
 
 private:
     std::weak_ptr<UBGraphicsScene> mScene;
+    bool mCanUnlock = false;
     Snapshot mSnapshot;
 };

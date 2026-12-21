@@ -258,7 +258,7 @@ UBAPIObjectObserver* UBOpenBoardAPI::observeScene(const std::shared_ptr<UBGraphi
         return nullptr;
     if (auto* existing = mObjectObservers.value(scene.get()))
         return existing;
-    auto* observer = new UBAPIObjectObserver(scene, this);
+    auto* observer = new UBAPIObjectObserver(scene, canUnlock(), this);
     mObjectObservers.insert(scene.get(), observer);
     connect(scene.get(), &QObject::destroyed, this, [this, key = scene.get(), observer]
     {

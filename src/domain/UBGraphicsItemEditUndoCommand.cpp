@@ -36,6 +36,20 @@ namespace
             item->setZValue(value);
         }
     }
+
+    // The native lock also applies to the members of a group.
+    void relock(QGraphicsItem* item, bool locked)
+    {
+        if (auto* delegate = UBGraphicsItem::Delegate(item))
+        {
+            delegate->lock(locked);
+        }
+        else
+        {
+            item->setData(UBGraphicsItemData::ItemLocked, locked);
+            item->update();
+        }
+    }
 }
 
 UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
@@ -61,6 +75,7 @@ UBGraphicsItemEditUndoCommand::State::State(QGraphicsItem* item)
         shape = nativeShape->definition();
     const QVariant ownZ = item->data(UBGraphicsItemData::ItemOwnZValue);
     stackValue = ownZ.isValid() ? ownZ.toReal() : item->zValue();
+    locked = item->data(UBGraphicsItemData::ItemLocked).toBool();
 }
 
 void UBGraphicsItemEditUndoCommand::State::apply(QGraphicsItem* item) const
@@ -116,10 +131,14 @@ void UBGraphicsItemEditUndoCommand::undo()
     for (int index = 0; index < mItems.size(); ++index)
     {
         mBefore[index].apply(mItems[index]);
-        // Only the stacking this edit changed is restored, so a later native restacking is kept.
+        // Only the stacking and lock this edit changed are restored, so later native changes are kept.
         if (mBefore[index].stackValue != mAfter[index].stackValue)
         {
             restack(mItems[index], mBefore[index].stackValue);
+        }
+        if (mBefore[index].locked != mAfter[index].locked)
+        {
+            relock(mItems[index], mBefore[index].locked);
         }
     }
 }
@@ -141,6 +160,10 @@ void UBGraphicsItemEditUndoCommand::redo()
         if (mBefore[index].stackValue != mAfter[index].stackValue)
         {
             restack(mItems[index], mAfter[index].stackValue);
+        }
+        if (mBefore[index].locked != mAfter[index].locked)
+        {
+            relock(mItems[index], mAfter[index].locked);
         }
     }
 }

@@ -85,7 +85,8 @@
         await native([shape.objectId], "lock");
         const lockedShape = await read(shape.objectId);
         const lockedGroup = await read(group.objectId);
-        assert(lockedShape.editableProperties.length === 0 && lockedShape.operations.length === 0, "A locked object must not advertise edits.");
+        assert(lockedShape.editableProperties.length === 0 && JSON.stringify(lockedShape.operations) === JSON.stringify(["unlock"]),
+            "A locked object must only offer an internal host to unlock it.");
         assert(lockedGroup.editableProperties.length === 0 && lockedGroup.operations.length === 0, "A group with a locked member must not advertise edits.");
         for (const id of [shape.objectId, group.objectId]) {
             for (const method of ["updateObject", "removeObject", "duplicateObject"]) {
@@ -96,6 +97,34 @@
         await native([shape.objectId], "delete");
         assert(near((await read(shape.objectId)).bounds, grouped.bounds), "Native deletion bypassed protection.");
         await native([shape.objectId], "unlock");
+
+        // The API uses the native lock, which also covers the members of a locked group.
+        const apiLocked = await edit(shape.objectId, {locked: true});
+        assert(apiLocked.protection.locked && apiLocked.editableProperties.length === 0
+            && JSON.stringify(apiLocked.operations) === JSON.stringify(["unlock"]), "The API lock did not protect the object: " + JSON.stringify(apiLocked));
+        for (const changes of [{geometry: {width: 30}}, {zOrder: "front"}]) {
+            const result = await api.updateObject(Object.assign({objectId: shape.objectId, changes}, target));
+            assert(!result.ok && result.error.code === "PROTECTED_CONTENT", "A locked object accepted " + JSON.stringify(changes));
+        }
+        assert((await edit(shape.objectId, {locked: true})).protection.locked, "Locking a locked object must succeed without change.");
+        await history("undo");
+        const undone = await read(shape.objectId);
+        assert(!undone.protection.locked && undone.operations.includes("lock"), "Undo did not remove the API lock.");
+        await history("redo");
+        assert((await read(shape.objectId)).protection.locked, "Redo did not restore the API lock.");
+        assert(!(await edit(shape.objectId, {locked: false})).protection.locked, "The API did not unlock the object.");
+        const lockedByGroup = await edit(group.objectId, {locked: true});
+        const member = await read(shape.objectId);
+        assert(JSON.stringify(lockedByGroup.operations) === JSON.stringify(["unlock"]) && member.protection.locked && member.operations.length === 0,
+            "A group lock must protect its members.");
+        const memberUnlock = await api.updateObject(Object.assign({objectId: shape.objectId, changes: {locked: false}}, target));
+        assert(!memberUnlock.ok && memberUnlock.error.code === "PROTECTED_CONTENT", "A member was unlocked out of its locked group.");
+        assert(!(await edit(group.objectId, {locked: false})).protection.locked && !(await read(shape.objectId)).protection.locked,
+            "Unlocking the group did not free its members.");
+        for (const [id, changes] of [[shape.objectId, {locked: false, geometry: {width: 30}}], [shape.objectId, {locked: "yes"}], [strokes[0], {locked: true}]]) {
+            const result = await api.updateObject(Object.assign({objectId: id, changes}, target));
+            assert(!result.ok && result.error.code === "INVALID_ARGUMENT", "An invalid lock change was accepted: " + JSON.stringify(changes));
+        }
         const invalid = await api.updateObject(Object.assign({objectId: text.objectId, changes: {style: {fontSize: -4}}}, target));
         assert(!invalid.ok && invalid.error.code === "INVALID_ARGUMENT", "Invalid text style was accepted.");
     };
