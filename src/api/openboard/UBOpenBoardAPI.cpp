@@ -292,6 +292,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
             {"objectDescriptors", UBAPIObjectObserver::descriptors()},
             {"tools", QJsonArray::fromStringList(toolNames)},
             {"toolSettings", toolCapabilities()},
+            {"backgrounds", backgroundCatalog()},
             {"actions", actionCapabilities()},
             {"modes", QJsonArray{"board", "documents", "desktop", "web"}},
             {"panels", QJsonArray{"left", "right"}},

@@ -122,6 +122,7 @@ private:
     QJsonObject viewState() const;
     QJsonObject panelState() const;
     QJsonObject backgroundState() const;
+    QJsonArray backgroundCatalog() const;
     QJsonObject toolCapabilities() const;
     QJsonObject actionCapabilities() const;
     QJsonArray workFolders() const;

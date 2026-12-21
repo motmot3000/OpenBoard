@@ -80,7 +80,7 @@ with `PERMISSION_DENIED` if invoked directly.
 
 | Command | Profiles | Notes |
 |---|---|---|
-| `getCapabilities()` | All | Returns 22 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `actions`, `modes`, `panels`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
+| `getCapabilities()` | All | Returns 23 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `backgrounds`, `actions`, `modes`, `panels`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
 | `getState()` | Board | Coherent snapshot with monotonic `sequence`, context, mode, tool, tool settings, history, settings, view, background, panels, work folders |
 | `getSettings()` | All | Returns `{ toolbarPosition, language, theme }` (`language` BCP-47 string, `theme` `"light" \| "dark"`, both read-only) |
 | `setSettings({ changes, persistence })` | Internal | Writable keys only (`toolbarPosition`); `persistence`: `"session"` or `"user"` |
@@ -93,10 +93,17 @@ with `PERMISSION_DENIED` if invoked directly.
 |---|---|---|
 | `setTool({ tool })` | Board | `pen`, `eraser`, `marker`, `selector`, `interact`, `hand`, `zoomIn`, `zoomOut`, `pointer`, `line`, `text`, `capture` |
 | `setToolSettings({ tool, settings })` | Board | `pen`, `marker`, `eraser`; `presetIndex` (`0..2`) and `color` (not on eraser) |
-| `setBackground({ documentId, pageId, dark, ruling })` | Board | `ruling`: `"none"` or a known background UUID |
+| `setBackground({ documentId, pageId, dark, ruling })` | Board | `ruling`: an `id` of the background catalog |
 | `setView({ documentId, pageId, zoom, center })` | Board | Absolute `zoom` (`0.1..20`) and scene `center: { x, y }` |
 | `setMode({ mode })` | Internal | `board`, `documents`, `desktop`, `web` |
 | `setPanel({ panelId, visible })` | Internal | `left`, `right` |
+
+`getCapabilities().backgrounds` lists the rulings in the order of the native
+background palette. Each entry is `{ id, name, type, intermediateLines, custom }`:
+`id` is `"none"` or a background UUID, `name` is the native name in the interface
+language, `type` is `plain`, `ruled` or `crossed`, and `custom` marks a background
+provided by the user or a document. The first entry, `"none"`, is a page without
+ruling; the native palette does not list it, so its `name` is `null`.
 
 ### Pages
 

@@ -35,6 +35,7 @@
 #include "gui/UBLeftPalette.h"
 #include "gui/UBRightPalette.h"
 
+#include <QLocale>
 #include <QPointer>
 #include <QScrollBar>
 
@@ -71,6 +72,30 @@ QJsonObject UBOpenBoardAPI::backgroundState() const
             {"ruling", ruling ? ruling->uuid().toString(QUuid::WithoutBraces) : "none"},
             {"crossed", ruling && ruling->isCrossed()}, {"ruled", ruling && ruling->isRuled()},
             {"gridSize", scene->backgroundGridSize()}};
+}
+
+QJsonArray UBOpenBoardAPI::backgroundCatalog() const
+{
+    // "none" is a page without ruling; the native palette does not list it, so it has no name.
+    QJsonArray catalog{QJsonObject{{"id", "none"}, {"name", QJsonValue::Null}, {"type", "plain"},
+                                   {"intermediateLines", false}, {"custom", false}}};
+    auto* manager = UBApplication::boardController ? UBApplication::boardController->backgroundManager() : nullptr;
+    if (!manager)
+    {
+        return catalog;
+    }
+
+    // Same order and names as the native background palette.
+    const QString language = QLocale().name().left(2);
+    for (const auto* ruling : manager->backgrounds())
+    {
+        const QString type = ruling->isCrossed() ? "crossed" : ruling->isRuled() ? "ruled" : "plain";
+        catalog.append(QJsonObject{{"id", ruling->uuid().toString(QUuid::WithoutBraces)},
+                                   {"name", ruling->description(language)}, {"type", type},
+                                   {"intermediateLines", ruling->hasIntermediateLines()},
+                                   {"custom", ruling->isUserProvided()}});
+    }
+    return catalog;
 }
 
 QJsonObject UBOpenBoardAPI::toolCapabilities() const

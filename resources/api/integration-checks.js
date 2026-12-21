@@ -26,6 +26,19 @@
         const initial = await success(api.getState());
         const capabilities = await success(api.getCapabilities());
         assert(capabilities.objectDescriptors.text && capabilities.objectDescriptors.shape, "Object descriptors are incomplete.");
+        const backgrounds = capabilities.backgrounds;
+        assert(Array.isArray(backgrounds) && backgrounds[0].id === "none" && backgrounds[0].type === "plain" && backgrounds[0].name === null,
+            "The background catalog must start with the page without ruling.");
+        for (const entry of backgrounds) {
+            assert(["plain", "ruled", "crossed"].indexOf(entry.type) >= 0 && typeof entry.intermediateLines === "boolean"
+                && typeof entry.custom === "boolean" && (entry.id === "none" || typeof entry.name === "string"),
+                "Background entry is incomplete: " + JSON.stringify(entry));
+        }
+        assert(backgrounds.some(entry => entry.type === "ruled") && backgrounds.some(entry => entry.type === "crossed"),
+            "The bundled ruled and crossed backgrounds are missing.");
+        assert(JSON.stringify(backgrounds.map(entry => entry.id).sort())
+            === JSON.stringify(capabilities.commandSchemas.setBackground.properties.ruling.enum.slice().sort()),
+            "The background catalog and the setBackground rulings differ.");
         assert(capabilities.modes.indexOf("board") >= 0 && capabilities.panels.indexOf("left") >= 0, "Modes or panels are missing.");
         assert(capabilities.resourceCategories.length >= 4 && capabilities.exportFormats.indexOf("pdf") >= 0,
             "Resource categories or export formats are missing.");
