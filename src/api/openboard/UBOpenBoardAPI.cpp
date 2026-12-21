@@ -350,7 +350,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
             {"persistence", QJsonArray{"session", "user"}},
             {"resourceCategories", QJsonArray{UBFeaturesController::picturesPath, UBFeaturesController::audiosPath,
                                               UBFeaturesController::moviesPath, UBFeaturesController::appPath}},
-            {"exportFormats", QJsonArray{"pdf", "openboard"}},
+            {"exportFormats", QJsonArray{"pdf", "openboard", "png"}},
             {"importFormats", importFormats()},
             {"stateFields", QJsonArray{"sequence", "documentId", "pageId", "pageIndex", "documentRevision", "pageCount", "pageSize", "selection", "mode", "tool", "toolSettings", "history", "recording", "settings", "view", "background", "panels", "folders"}},
             {"pages", QJsonObject{{"indexBase", 0}, {"revisionType", "opaqueString"}, {"thumbnailFormat", "data:image/png;base64"}}},

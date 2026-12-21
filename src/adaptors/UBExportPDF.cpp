@@ -78,6 +78,21 @@ bool UBExportPDF::associatedActionactionAvailableFor(const QModelIndex &selected
 bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename)
 {
     if (!pDocumentProxy) return false;
+    auto document = UBDocument::getDocument(pDocumentProxy);
+    const int existingPageCount = document->pageCount();
+    QList<int> pageIndices;
+    pageIndices.reserve(existingPageCount);
+    for (int pageIndex = 0; pageIndex < existingPageCount; ++pageIndex)
+    {
+        pageIndices.append(pageIndex);
+    }
+    return persistsDocumentPages(pDocumentProxy, filename, pageIndices);
+}
+
+bool UBExportPDF::persistsDocumentPages(std::shared_ptr<UBDocumentProxy> pDocumentProxy, const QString& filename,
+                                        const QList<int>& pageIndices)
+{
+    if (!pDocumentProxy || pageIndices.isEmpty()) return false;
     QSaveFile output(filename);
     if (!output.open(QIODevice::WriteOnly)) return false;
     bool written = false;
@@ -102,7 +117,13 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
     auto document = UBDocument::getDocument(pDocumentProxy);
     int existingPageCount = document->pageCount();
 
-    for(int pageIndex = 0 ; pageIndex < existingPageCount; pageIndex++) {
+    for (int i = 0; i < pageIndices.size(); ++i)
+    {
+        const int pageIndex = pageIndices.at(i);
+        if (pageIndex < 0 || pageIndex >= existingPageCount)
+        {
+            continue;
+        }
 
         std::shared_ptr<UBGraphicsScene> scene = document->loadScene(pageIndex);
 
@@ -111,7 +132,7 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
             continue;
         }
 
-        UBApplication::showMessage(tr("Exporting page %1 of %2").arg(pageIndex + 1).arg(existingPageCount));
+        UBApplication::showMessage(tr("Exporting page %1 of %2").arg(i + 1).arg(pageIndices.size()));
 
         // Export-only background changes must not reach content observers.
         const QSignalBlocker blocker(scene.get());

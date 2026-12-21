@@ -213,7 +213,7 @@ siblings, `objectChanged` reports those whose position changed; read
 
 ## 5. Actions (`triggerAction`, 20)
 
-- **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`
+- **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export({ documentId, format, pageIds?, url? })` (`format`: `"pdf"`, `"openboard"`, or `"png"`; `pageIds` selects a distinct ordered subset of pages for `"pdf"`, is required with length `1` for `"png"` full-page export, and is `UNSUPPORTED` for `"openboard"`)
 - **Library (`Internal`):** `library.import`, `library.setFavorite`, `library.saveObject`
 - **Library metadata (`Board`, `library-search`):** `library.showMetadata({ metadata })` — displays key/value metadata in the library inspector (1..64 string entries)
 - **Capture & media (`Internal`):** `capture.start`, `media.play`, `media.pause`

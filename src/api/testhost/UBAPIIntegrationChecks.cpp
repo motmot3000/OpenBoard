@@ -135,7 +135,8 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     const QString base = "http://127.0.0.1:" + QString::number(server->serverPort());
     return {{"image", url("image.png")}, {"audio", url("sound.wav")}, {"broken", url("broken.png")},
         {"html", url("page.html")}, {"widget", QUrl::fromLocalFile(seedWidgetPath).toString()},
-        {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")},
+        {"pdf", url("export.pdf")}, {"pdfSubset", url("export-subset.pdf")},
+        {"png", url("export-page.png")}, {"openboard", url("export.ubz")},
         {"remote", base + "/image.png"}, {"delayed", base + "/slow.png"}};
 }
 

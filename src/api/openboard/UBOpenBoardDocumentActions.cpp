@@ -35,8 +35,12 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QImage>
+#include <QPainter>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
+#include <QSignalBlocker>
 #include <QTemporaryDir>
 
 namespace {
@@ -183,36 +187,124 @@ void UBOpenBoardAPI::registerDocumentActions()
                       {"documentRevision", string()}}, {"documentId", "name", "pageIds", "documentRevision"}));
 
     registerAction("document.export",
-        objectSchema({{"documentId", string()}, {"format", enumeration({"pdf", "openboard"})},
+        objectSchema({{"documentId", string()}, {"format", enumeration({"pdf", "openboard", "png"})},
+                      {"pageIds", QJsonObject{{"type", "array"}, {"items", string()}, {"minItems", 1}}},
                       {"url", string()}}, {"documentId", "format"}),
         [this](const QString& id, const QJsonObject& args) {
         const auto document = requireDocument(id, args.value("documentId").toString());
         if (!document) return;
-        const QString extension = args.value("format") == "pdf" ? ".pdf" : ".ubz";
+        const QString format = args.value("format").toString();
+        const bool hasPageIds = args.contains("pageIds");
+        if (format == "openboard" && hasPageIds) {
+            fail(id, "UNSUPPORTED", "OpenBoard archive export does not support selecting individual pages."); return;
+        }
+        if (format == "png" && (!hasPageIds || args.value("pageIds").toArray().size() != 1)) {
+            fail(id, "INVALID_ARGUMENT", "PNG export requires exactly one pageId in pageIds."); return;
+        }
+        QList<QUuid> requestedPageIds;
+        if (hasPageIds) {
+            const QJsonArray rawPageIds = args.value("pageIds").toArray();
+            QSet<QUuid> seen;
+            requestedPageIds.reserve(rawPageIds.size());
+            for (const auto& entry : rawPageIds) {
+                const QUuid pageUuid(entry.toString());
+                if (pageUuid.isNull() || seen.contains(pageUuid)) {
+                    fail(id, "INVALID_ARGUMENT", "pageIds must contain valid, distinct page identities."); return;
+                }
+                seen.insert(pageUuid);
+                if (document->toc()->findUuid(pageUuid) < 0) {
+                    fail(id, "NOT_FOUND", "The requested page does not exist in this document."); return;
+                }
+                requestedPageIds.append(pageUuid);
+            }
+        }
+        const QString extension = format == "pdf" ? ".pdf" : format == "png" ? ".png" : ".ubz";
+        const QString filter = format == "png" ? "PNG (*.png)" : "OpenBoard (*" + extension + ")";
         const auto valid = mScope->documentGuard(document->proxy()->uuid());
-        const auto exportFile = [this, id, document, valid, extension](QString path) {
+        const auto exportFile = [this, id, document, valid, format, hasPageIds, requestedPageIds, extension](QString path) {
             if (!valid()) { fail(id, "CONTEXT_CHANGED", "The export document is no longer available."); return; }
             if (!path.endsWith(extension, Qt::CaseInsensitive)) path += extension;
-            QPointer<UBOpenBoardAPI> guard(this);
-            auto* persistence = UBPersistenceManager::persistenceManager();
-            for (int index = 0; index < document->pageCount(); ++index) {
-                const auto scene = document->loadScene(index, false);
-                if (!guard || isClosed()) return;
-                if (!valid()) { fail(id, "CONTEXT_CHANGED", "The export document changed."); return; }
-                if (!scene || scene->isContentChangeInProgress()) { fail(id, "BUSY", "Finish editing before exporting."); return; }
-                if (!persistence->persistDocumentSceneImmediately(document->proxy(), scene, document->toc()->pageId(index))) {
-                    fail(id, "IO_ERROR", "A page could not be saved for export."); return;
+            QList<int> targetIndices;
+            if (hasPageIds) {
+                targetIndices.reserve(requestedPageIds.size());
+                for (const QUuid& pageUuid : requestedPageIds) {
+                    const int index = document->toc()->findUuid(pageUuid);
+                    if (index < 0) {
+                        fail(id, "CONTEXT_CHANGED", "A requested page no longer exists in the document."); return;
+                    }
+                    targetIndices.append(index);
                 }
+            } else {
+                const int count = document->pageCount();
+                targetIndices.reserve(count);
+                for (int index = 0; index < count; ++index)
+                    targetIndices.append(index);
             }
-            persistence->waitForAllSaved();
-            if (!guard || isClosed()) return;
-            if (!valid() || !document->toc()->save()) { fail(id, "IO_ERROR", "The document could not be saved for export."); return; }
+            QPointer<UBOpenBoardAPI> guard(this);
             QTemporaryDir temporary(QFileInfo(path).absolutePath() + "/.openboard-export-XXXXXX");
             const QString staged = temporary.filePath("document" + extension);
             bool written = false;
-            if (temporary.isValid()) {
-                if (extension == ".pdf") { UBExportPDF exporter; written = exporter.persistsDocument(document->proxy(), staged); }
-                else { UBExportDocument exporter; written = exporter.persistsDocument(document->proxy(), staged); }
+            if (format == "png") {
+                const auto scene = document->loadScene(targetIndices.first(), false);
+                if (!guard || isClosed()) return;
+                if (!valid()) { fail(id, "CONTEXT_CHANGED", "The export document changed."); return; }
+                if (!scene) { fail(id, "IO_ERROR", "The page could not be loaded for export."); return; }
+                if (scene->isContentChangeInProgress()) { fail(id, "BUSY", "Finish editing before exporting."); return; }
+                if (temporary.isValid()) {
+                    const QSignalBlocker blocker(scene.get());
+                    const bool wasModified = scene->isModified();
+                    QSize targetSize = scene->sceneSize();
+                    if (!targetSize.isValid() || targetSize.isEmpty())
+                        targetSize = scene->normalizedSceneRect().size().toSize();
+                    if (!targetSize.isValid() || targetSize.isEmpty())
+                        targetSize = QSize(1280, 960);
+                    constexpr int MaximumPngDimension = 8192;
+                    if (targetSize.width() > MaximumPngDimension || targetSize.height() > MaximumPngDimension)
+                        targetSize.scale(MaximumPngDimension, MaximumPngDimension, Qt::KeepAspectRatio);
+                    QImage image(targetSize, QImage::Format_ARGB32);
+                    image.fill(scene->isDarkBackground() ? Qt::black : Qt::white);
+                    scene->setRenderingQuality(UBItem::RenderingQualityHigh, UBItem::CacheNotAllowed);
+                    scene->setRenderingContext(UBGraphicsScene::NonScreen);
+                    QPainter painter(&image);
+                    painter.setRenderHint(QPainter::Antialiasing, true);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    scene->render(&painter, QRectF(QPointF(), image.size()), scene->normalizedSceneRect(), Qt::KeepAspectRatio);
+                    painter.end();
+                    scene->setRenderingContext(UBGraphicsScene::Screen);
+                    scene->setRenderingQuality(UBItem::RenderingQualityNormal, UBItem::CacheAllowed);
+                    scene->setModified(wasModified);
+                    QSaveFile stagedFile(staged);
+                    written = stagedFile.open(QIODevice::WriteOnly) && image.save(&stagedFile, "PNG") && stagedFile.commit();
+                }
+            } else {
+                auto* persistence = UBPersistenceManager::persistenceManager();
+                for (int index : targetIndices) {
+                    const auto scene = document->loadScene(index, false);
+                    if (!guard || isClosed()) return;
+                    if (!valid()) { fail(id, "CONTEXT_CHANGED", "The export document changed."); return; }
+                    if (!scene) {
+                        if (format == "pdf") continue;
+                        fail(id, "IO_ERROR", "A page could not be loaded for export."); return;
+                    }
+                    if (scene->isContentChangeInProgress()) { fail(id, "BUSY", "Finish editing before exporting."); return; }
+                    if (!persistence->persistDocumentSceneImmediately(document->proxy(), scene, document->toc()->pageId(index))) {
+                        fail(id, "IO_ERROR", "A page could not be saved for export."); return;
+                    }
+                }
+                persistence->waitForAllSaved();
+                if (!guard || isClosed()) return;
+                if (!valid() || !document->toc()->save()) { fail(id, "IO_ERROR", "The document could not be saved for export."); return; }
+                if (temporary.isValid()) {
+                    if (format == "pdf") {
+                        UBExportPDF exporter;
+                        written = hasPageIds
+                            ? exporter.persistsDocumentPages(document->proxy(), staged, targetIndices)
+                            : exporter.persistsDocument(document->proxy(), staged);
+                    } else {
+                        UBExportDocument exporter;
+                        written = exporter.persistsDocument(document->proxy(), staged);
+                    }
+                }
             }
             if (!guard || isClosed()) return;
             if (!valid()) { fail(id, "CONTEXT_CHANGED", "The export document changed."); return; }
@@ -230,7 +322,7 @@ void UBOpenBoardAPI::registerDocumentActions()
             if (!output.commit()) { fail(id, "IO_ERROR", "The export file could not be committed."); return; }
             finish(id, QJsonObject{{"url", QUrl::fromLocalFile(path).toString()}, {"bytes", static_cast<double>(QFileInfo(path).size())}});
         };
-        if (!args.contains("url")) selectFile(id, true, "OpenBoard (*" + extension + ")", exportFile);
+        if (!args.contains("url")) selectFile(id, true, filter, exportFile);
         else {
             const QUrl url(args.value("url").toString());
             if (!url.isLocalFile() || url.toLocalFile().isEmpty()) { fail(id, "INVALID_ARGUMENT", "Export requires a local file URL."); return; }
