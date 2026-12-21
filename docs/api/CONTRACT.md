@@ -20,9 +20,9 @@ const { openboard, tutorial } = await window.openboardReady;
 - Back-pressure: up to **128** pending requests (`BUSY` above the limit).
 - Result retention: last **256** completed request results per connection.
 - Maximum parameter payload: **64 KiB** serialized JSON by default
-  (**2 MiB** for `setWidgetData`, **8 MiB** for `addObject` and `addObjects` with inline
-  `data:image/*` URLs); maximum schema nesting depth: **16**; maximum command
-  name length: **128**.
+  (**512 KiB** for `addStroke`, **2 MiB** for `setWidgetData`, **8 MiB** for
+  `addObject` and `addObjects` with inline `data:image/*` URLs); maximum schema
+  nesting depth: **16**; maximum command name length: **128**.
 
 ### Result envelope
 
@@ -83,7 +83,7 @@ active document.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
-## 4. Commands (44)
+## 4. Commands (45)
 
 ### Capabilities, state, settings and notifications
 
@@ -149,8 +149,9 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse` (`{ x, y, width, height }`) or `line`/`arrow` (`{ x1, y1, x2, y2 }`); style `{ outline?, fill?, thickness? }` |
 | `addText({ documentId, pageId, text? \| runs?, geometry, style? })` | Board | Frame `{ x, y, width, height }`, either plain `text` or structured `runs: [{ text, style? }]` (1..1024 runs, mutually exclusive with `text`; plain strings only, never HTML), optional base `style` (`fontFamily`, `fontSize`, `bold`, `italic`, `underline`, `color`, `align`: `left`, `center`, `right`, `justify`); each run inherits omitted properties from base `style` |
+| `addStroke({ documentId, pageId, points, tool?, color?, width? })` | Board | Native freehand stroke from 2..4096 bounded scene points `{ x, y }` (`\|x\|, \|y\| <= 1000000`), optional `tool` (`"pen"` default or `"marker"`), `color` (defaults to the active tool color for the page background) and `width` (`0 < width <= 1000`, defaults to the active tool width); integrates with native undo, selection, grouping, eraser and persistence, and emits `objectCreated` and `strokeCommitted` with `origin: "api"` |
 | `addObject({ documentId, pageId, source, geometry, background?, widgetData? })` | Board | Exactly one of `resourceId` or `url` (local regular file ≤ 64 MiB, HTTP/HTTPS, `data:image/*`, or `openboardtool:`); omit `width`/`height` for natural size; `background: true` sets an image or SVG as the scene background (replacing any prior background in one undo step; `UNSUPPORTED` on widgets, media and native tools); `widgetData` sets initial widget string preferences (0..128 keys, keys 1..256 chars, ≤ 2 MiB) before the widget first loads (`UNSUPPORTED` on non-widget objects) |
-| `addObjects({ documentId, pageId, objects })` | Board | All-or-nothing batch creation of 1..128 objects on the active page, each entry carrying `type: "shape" \| "text" \| "object"` plus the same fields as `addShape` (plus optional `background`), `addText`, or `addObject` (without `documentId`/`pageId`; `openboardtool:` is `UNSUPPORTED` and at most one entry may set `background: true`). Validates and loads every entry before mutating the scene, records one native undo entry, and returns `{ objects, sequence }` in request order |
+| `addObjects({ documentId, pageId, objects })` | Board | All-or-nothing batch creation of 1..128 objects on the active page, each entry carrying `type: "shape" \| "text" \| "stroke" \| "object"` plus the same fields as `addShape` (plus optional `background`), `addText`, `addStroke`, or `addObject` (without `documentId`/`pageId`; `openboardtool:` is `UNSUPPORTED` and at most one entry may set `background: true`). Validates and loads every entry before mutating the scene, records one native undo entry, and returns `{ objects, sequence }` in request order |
 | `updateObject({ documentId, pageId, objectId, changes })` | Board | Type-validated update integrated with native undo; rejects locked items with `PROTECTED_CONTENT`. Editable properties include geometry, style, text (`text` or `runs`, mutually exclusive; `style.underline`; `style.align` takes `left`, `center`, `right`, `justify`, applied to every paragraph within the same undo entry; changing specific `style` keys or `align` keeps unrelated per-run formatting) and `hiddenOnDisplay` (boolean, hides or shows the object and its group children on the extended projector screen while keeping them visible on the control screen; available on unprotected delegate-backed objects, not strokes or delegate-less instruments). Standalone operations: `changes: { zOrder }` alone restacks the object among the siblings of its native layer (`front`, `back`, `forward` or `backward`), keeping the selection and adding one undo entry (not for strokes or the page background); `changes: { locked }` alone sets the native lock, which also covers group members and stays visible in the native menu where the user can still unlock (`true` needs an unprotected delegate-backed object, `false` is reserved to `tutorial` and `test-host`, `PERMISSION_DENIED` otherwise, and only frees an object locked itself; no-op when already in state, not for strokes); `changes: { background }` alone promotes an unlocked top-level `image`, `svg` or `shape` to the page background (`true`, replacing any prior background in place) or returns a background `image`, `svg` or `shape` to the content layer (`false`; no-op when already in state; `UNSUPPORTED` on grouped items, PDFs, texts, widgets, media and tools) |
 | `updateObjects({ documentId, pageId, updates })` | Board | All-or-nothing batch of 1..128 distinct `{ objectId, changes }` updates on the active page, using the same rules as `updateObject`; validates every entry before changing anything, records one native undo entry when at least one change occurs, and returns `{ objects, sequence }` in request order |
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |

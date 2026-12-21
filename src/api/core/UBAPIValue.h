@@ -67,6 +67,10 @@ namespace UBAPIValue
         return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
             {"width", number()}, {"height", number()}}, required ? QStringList{"x", "y", "width", "height"} : QStringList{});
     }
+    inline QJsonObject pointSchema()
+    {
+        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"});
+    }
     // Upper-left placement with natural dimensions when width and height are both omitted.
     inline QJsonObject naturalFrameSchema()
     {

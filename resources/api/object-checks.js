@@ -291,7 +291,8 @@
         const savedOrder = ids(await objects());
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
         const savedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
-        assert(savedRichTexts.length > 0, "Expected at least one multi-run rich text before page reload.");
+        const savedStrokes = (await objects()).filter(function (object) { return object.type === "stroke"; });
+        assert(savedRichTexts.length > 0 && savedStrokes.length >= 4, "Expected rich text and strokes before page reload.");
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         await success(api.goToPage(target));
         assert(JSON.stringify(ids(await objects())) === JSON.stringify(savedOrder), "Page navigation changed the stacking order.");
@@ -300,6 +301,17 @@
             const saved = savedShapes.find(function (candidate) { return candidate.objectId === object.objectId; });
             return saved && saved.shape === object.shape && JSON.stringify(saved.bounds) === JSON.stringify(object.bounds) && JSON.stringify(saved.style) === JSON.stringify(object.style);
         }), "Page navigation lost shape content, styles or identities.");
+        const reopenedStrokes = (await objects()).filter(function (object) { return object.type === "stroke"; });
+        assert(reopenedStrokes.length === savedStrokes.length && reopenedStrokes.every(function (object) {
+            const saved = savedStrokes.find(function (candidate) { return candidate.objectId === object.objectId; });
+            return saved && saved.tool === object.tool && saved.style.width === object.style.width
+                && saved.style.color.rgb === object.style.color.rgb
+                && Math.abs(saved.style.color.opacity - object.style.color.opacity) < 0.02
+                && Math.abs(saved.bounds.x - object.bounds.x) < 0.05
+                && Math.abs(saved.bounds.y - object.bounds.y) < 0.05
+                && Math.abs(saved.bounds.width - object.bounds.width) < 0.05
+                && Math.abs(saved.bounds.height - object.bounds.height) < 0.05;
+        }), "Page navigation lost stroke attributes, bounds or identities.");
         const reopenedRichTexts = (await objects()).filter(function (object) { return object.type === "text" && object.runs.length > 1; });
         assert(reopenedRichTexts.length === savedRichTexts.length && reopenedRichTexts.every(function (object) {
             const saved = savedRichTexts.find(function (candidate) { return candidate.objectId === object.objectId; });

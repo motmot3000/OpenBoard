@@ -687,5 +687,86 @@
             assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
                 "Invalid rich updateObject was accepted: " + JSON.stringify(rejected));
         }
+
+        // Native freehand strokes via addStroke and addObjects: pen, translucent marker, undo/redo, selection, eraser, reload.
+        eventStart = eventLog.length;
+        const historyBeforeStroke = (await success(api.getState())).history.index;
+        const apiPenRes = await api.addStroke(Object.assign({}, target, {
+            tool: "pen",
+            color: {rgb: "#224499", opacity: 1},
+            width: 5,
+            points: [{x: -120, y: 220}, {x: -40, y: 220}, {x: 0, y: 220}, {x: 40, y: 220}, {x: 120, y: 220}]
+        }));
+        assert(apiPenRes.ok, "addStroke pen failed: " + JSON.stringify(apiPenRes));
+        const apiPen = apiPenRes.data.object;
+        assert(apiPen.type === "stroke" && apiPen.tool === "pen" && apiPen.style.width === 5
+            && apiPen.style.color.rgb === "#224499" && apiPen.operations.includes("group")
+            && apiPen.bounds.width >= 240,
+            "addStroke pen descriptor mismatch: " + JSON.stringify(apiPen));
+        const strokeEvents = eventLog.slice(eventStart).filter(event => event.pageId === target.pageId);
+        assert(strokeEvents.some(event => event.type === "objectCreated" && event.origin === "api"
+                && event.requestId === apiPenRes.requestId && event.data.object.objectId === apiPen.objectId)
+            && strokeEvents.some(event => event.type === "strokeCommitted" && event.origin === "api"
+                && event.requestId === apiPenRes.requestId
+                && event.data.objects.some(obj => obj.objectId === apiPen.objectId)),
+            "addStroke must emit objectCreated and strokeCommitted with origin api: " + JSON.stringify(strokeEvents));
+        assert((await success(api.getState())).history.index === historyBeforeStroke + 1, "addStroke must push one undo step.");
+        await history("undo");
+        assert(!(await api.getObject(Object.assign({objectId: apiPen.objectId}, target))).ok, "Undoing addStroke did not remove stroke.");
+        await history("redo");
+        assert((await read(apiPen.objectId)).contourRevision === apiPen.contourRevision, "Redoing addStroke changed stroke contour.");
+
+        // Selection and native eraser work identically on API-created strokes.
+        await success(api.setSelection(Object.assign({objectIds: [apiPen.objectId]}, target)));
+        assert(sortedIds((await success(api.getState())).selection) === sortedIds([apiPen.objectId]),
+            "API stroke must be selectable via setSelection.");
+        await success(api.setSelection(Object.assign({objectIds: []}, target)));
+        await history("erase");
+        const erasedApiPen = await read(apiPen.objectId);
+        assert(erasedApiPen.contourRevision !== apiPen.contourRevision,
+            "Native eraser did not modify the API-created stroke.");
+        await history("undo");
+        assert((await read(apiPen.objectId)).contourRevision === apiPen.contourRevision,
+            "Undoing native erase did not restore the API-created stroke contour.");
+
+        // Translucent marker stroke with > 20 points and a sharp corner, plus 2-point segment and collapsed dot.
+        const markerPoints = [];
+        for (let idx = 0; idx < 26; ++idx) {
+            markerPoints.push({x: -160 + idx * 12, y: idx < 13 ? 280 + idx * 2 : 306 - (idx - 13) * 8});
+        }
+        const apiMarker = (await success(api.addStroke(Object.assign({}, target, {
+            tool: "marker",
+            color: {rgb: "#FFAA00", opacity: 0.45},
+            width: 14,
+            points: markerPoints
+        })))).object;
+        assert(apiMarker.type === "stroke" && apiMarker.tool === "marker" && apiMarker.style.width === 14
+            && apiMarker.style.color.rgb === "#FFAA00" && Math.abs(apiMarker.style.color.opacity - 0.45) < 0.02,
+            "addStroke marker descriptor mismatch: " + JSON.stringify(apiMarker));
+
+        const defaultAndDotBatch = await success(api.addObjects(Object.assign({
+            objects: [
+                {type: "stroke", points: [{x: -80, y: 340}, {x: 80, y: 340}]},
+                {type: "stroke", points: [{x: 110, y: 340}, {x: 110, y: 340}], width: 8, color: {rgb: "#338833", opacity: 1}}
+            ]
+        }, target)));
+        assert(defaultAndDotBatch.objects.length === 2 && defaultAndDotBatch.objects[0].type === "stroke"
+            && defaultAndDotBatch.objects[0].tool === "pen" && defaultAndDotBatch.objects[1].type === "stroke"
+            && defaultAndDotBatch.objects[1].bounds.width > 0,
+            "addObjects stroke entries failed: " + JSON.stringify(defaultAndDotBatch));
+        await history("undo");
+
+        for (const badStroke of [
+            {points: [{x: 0, y: 0}]},
+            {points: [{x: 0, y: 0}, {x: 2000000, y: 0}]},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], width: 0},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], width: 1001},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], tool: "eraser"},
+            {points: [{x: 0, y: 0}, {x: 10, y: 10}], color: {rgb: "blue", opacity: 1}}
+        ]) {
+            const rejected = await api.addStroke(Object.assign({}, target, badStroke));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid addStroke was accepted: " + JSON.stringify(rejected));
+        }
     };
 }());

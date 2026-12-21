@@ -500,6 +500,8 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
         ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
         ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
+        ok &= code(callPage("addStroke", onPage(other, {{"points", QJsonArray{
+            QJsonObject{{"x", 0}, {"y", 0}}, QJsonObject{{"x", 20}, {"y", 20}}}}}))) == "NOT_FOUND";
         // A widget may lock objects, but only internal hosts unlock them.
         const auto shapeOperations = callPage("getCapabilities", {}).value("data").toObject().value("objectDescriptors")
             .toObject().value("shape").toObject().value("operations").toArray();

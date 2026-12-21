@@ -217,6 +217,7 @@ void UBOpenBoardAPI::registerObjectCommands()
             finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
     }, UBAPIProfiles::Board);
     registerObjectEdits();
+    registerStrokeCommands();
 }
 
 std::shared_ptr<UBGraphicsScene> UBOpenBoardAPI::requireScene(const QString& requestId, const QString& documentId,
