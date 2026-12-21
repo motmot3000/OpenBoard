@@ -46,6 +46,8 @@
 #include "gui/UBToolWidget.h"
 #include "web/simplebrowser/webpage.h"
 
+#include <functional>
+
 #include <QAction>
 #include <QBuffer>
 #include <QDataStream>
@@ -76,10 +78,19 @@
 QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
 {
     const auto* profile = UBApplicationProfile::current();
-    if (!profile) return {};
+    if (!profile)
+    {
+        return {};
+    }
     auto directory = std::make_shared<QTemporaryDir>(profile->path("temporary/integration-XXXXXX"));
-    if (!directory->isValid()) return {};
-    if (mApi) mApi->authorizeDestination(directory->path());
+    if (!directory->isValid())
+    {
+        return {};
+    }
+    if (mApi)
+    {
+        mApi->authorizeDestination(directory->path());
+    }
     const auto write = [&](const QString& name, const QByteArray& data) {
         return UBFileSystemUtils::writeFileAtomically(directory->filePath(name), data);
     };
@@ -88,7 +99,10 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     QByteArray png;
     QBuffer buffer(&png);
     buffer.open(QIODevice::WriteOnly);
-    if (!image.save(&buffer, "PNG")) return {};
+    if (!image.save(&buffer, "PNG"))
+    {
+        return {};
+    }
     QByteArray wave;
     QDataStream audio(&wave, QIODevice::WriteOnly);
     audio.setByteOrder(QDataStream::LittleEndian);
@@ -97,9 +111,15 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     audio.writeRawData("WAVEfmt ", 8); audio << quint32(16) << quint16(1) << quint16(1)
         << quint32(8000) << quint32(16000) << quint16(2) << quint16(16);
     audio.writeRawData("data", 4); audio << quint32(samples * 2);
-    for (int index = 0; index < samples; ++index) audio << qint16(index % 80 < 40 ? 1000 : -1000);
+    for (int index = 0; index < samples; ++index)
+    {
+        audio << qint16(index % 80 < 40 ? 1000 : -1000);
+    }
     if (!write("image.png", png) || !write("sound.wav", wave) || !write("broken.png", "invalid image")
-        || !write("page.html", "<!doctype html><title>OpenBoard API fixture</title><p>Loaded locally</p>")) return {};
+        || !write("page.html", "<!doctype html><title>OpenBoard API fixture</title><p>Loaded locally</p>"))
+    {
+        return {};
+    }
     QFile seed(":/api-test/seed.html");
     if (!seed.open(QIODevice::ReadOnly))
     {
@@ -107,19 +127,30 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     }
     const QString seedWidgetPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
         QString::fromUtf8(seed.readAll()), QDir(directory->path()), QSize(240, 160), QStringLiteral("seed"));
-    if (seedWidgetPath.isEmpty()) return {};
+    if (seedWidgetPath.isEmpty())
+    {
+        return {};
+    }
     auto* server = new QTcpServer(this);
-    if (!server->listen(QHostAddress::LocalHost)) { delete server; return {}; }
+    if (!server->listen(QHostAddress::LocalHost))
+    {
+        delete server;
+        return {};
+    }
     // Keep the fixture directory alive until the server is destroyed.
     connect(server, &QObject::destroyed, this, [directory] {});
     connect(server, &QTcpServer::newConnection, server, [server, png] {
-        while (auto* socket = server->nextPendingConnection()) {
+        while (auto* socket = server->nextPendingConnection())
+        {
             auto request = std::make_shared<QByteArray>();
             auto replied = std::make_shared<bool>(false);
             connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
             connect(socket, &QTcpSocket::readyRead, socket, [socket, png, request, replied] {
                 request->append(socket->readAll());
-                if (*replied || !request->contains("\r\n\r\n")) return;
+                if (*replied || !request->contains("\r\n\r\n"))
+                {
+                    return;
+                }
                 *replied = true;
                 QTimer::singleShot(request->contains("/slow.png") ? 500 : 0, socket, [socket, png] {
                     socket->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: "
@@ -160,13 +191,21 @@ QJsonObject UBAPITestBridge::widgetPreferences(const QString& objectId) const
 
 bool UBAPITestBridge::armFileDialogCancellation()
 {
-    if (!UBApplicationProfile::current()) return false;
+    if (!UBApplicationProfile::current())
+    {
+        return false;
+    }
     auto* timer = new QTimer(this);
     timer->setInterval(10);
     connect(timer, &QTimer::timeout, this, [timer] {
-        for (auto* widget : QApplication::topLevelWidgets()) {
-            if (auto* dialog = qobject_cast<QFileDialog*>(widget); dialog && dialog->isVisible()) {
-                timer->stop(); timer->deleteLater(); dialog->reject(); return;
+        for (auto* widget : QApplication::topLevelWidgets())
+        {
+            if (auto* dialog = qobject_cast<QFileDialog*>(widget); dialog && dialog->isVisible())
+            {
+                timer->stop();
+                timer->deleteLater();
+                dialog->reject();
+                return;
             }
         }
     });
@@ -177,11 +216,16 @@ bool UBAPITestBridge::armFileDialogCancellation()
 
 bool UBAPITestBridge::insertNativeResource(const QString& resourceId)
 {
-    if (!UBApplicationProfile::current()) return false;
+    if (!UBApplicationProfile::current())
+    {
+        return false;
+    }
     auto* board = UBApplication::boardController;
     auto* library = board->paletteManager()->featuresWidget()->getFeaturesController();
-    for (const auto& feature : *library->getFeatures()) {
-        if (UBFeaturesController::resourceId(feature.getFullPath()) == resourceId) {
+    for (const auto& feature : *library->getFeatures())
+    {
+        if (UBFeaturesController::resourceId(feature.getFullPath()) == resourceId)
+        {
             board->downloadURL(feature.getFullPath(), QString(), QPointF(40, 30), QSize(240, 140));
             return true;
         }
@@ -248,15 +292,385 @@ bool UBAPITestBridge::runNativeOperation(const QString& operation)
     return true;
 }
 
+namespace
+{
+    using TestCall = std::function<QJsonObject(const QString&, const QJsonObject&)>;
+
+    bool checkPanelEvents(UBOpenBoardAPI& api, const TestCall& call)
+    {
+        bool ok = true;
+        auto* board = UBApplication::boardController;
+        // Switching active tabs on a multi-tab dock palette emits panelChanged with origin "api".
+        if (auto* rightPalette = board->paletteManager() ? board->paletteManager()->rightPalette() : nullptr)
+        {
+            UBDockPaletteWidget* downloadTab = nullptr;
+            for (UBDockPaletteWidget* widget : rightPalette->GetWidgetsList())
+            {
+                if (widget && widget->name() == "DownloadWidget")
+                {
+                    downloadTab = widget;
+                    break;
+                }
+            }
+            ok &= downloadTab != nullptr;
+            if (downloadTab)
+            {
+                const bool originalExpanded = rightPalette->isExpanded();
+                QJsonObject lastPanelEvent;
+                const auto panelConn = QObject::connect(&api, &UBOpenBoardAPI::eventPublished, &api,
+                    [&lastPanelEvent](const QJsonObject& event)
+                    {
+                        if (event.value("type").toString() == "panelChanged")
+                        {
+                            lastPanelEvent = event;
+                        }
+                    });
+                rightPalette->onShowTabWidget(downloadTab);
+                const auto switched = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
+                const auto switchedData = switched.value("data").toObject();
+                ok &= switched.value("ok").toBool()
+                    && switchedData.value("activeTab").toString() == "DownloadWidget"
+                    && switchedData.value("visible").toBool() == originalExpanded
+                    && switchedData.value("tabs").toArray().contains("DownloadWidget")
+                    && switchedData.value("tabs").toArray().contains("FeaturesWidget")
+                    && lastPanelEvent.value("origin").toString() == "api"
+                    && lastPanelEvent.value("data").toObject().value("right").toObject().value("activeTab").toString() == "DownloadWidget";
+                const auto backToFeatures = call("setPanel", {
+                    {"panelId", "right"}, {"visible", !originalExpanded}, {"tab", "FeaturesWidget"}
+                });
+                const auto backData = backToFeatures.value("data").toObject();
+                ok &= backToFeatures.value("ok").toBool()
+                    && backData.value("activeTab").toString() == "FeaturesWidget"
+                    && backData.value("visible").toBool() == !originalExpanded;
+                rightPalette->setExpanded(originalExpanded);
+                rightPalette->onHideTabWidget(downloadTab);
+                rightPalette->setActiveTab("FeaturesWidget");
+                QObject::disconnect(panelConn);
+                const auto hiddenTab = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
+                ok &= !hiddenTab.value("ok").toBool()
+                    && hiddenTab.value("error").toObject().value("code").toString() == "UNAVAILABLE";
+            }
+        }
+        return ok;
+    }
+
+    bool checkWidgetPermissions(int sessionPenWidth, int durablePenWidthBefore)
+    {
+        bool ok = true;
+        auto* board = UBApplication::boardController;
+        auto* preferences = UBSettings::settings();
+        const auto widgetScope = std::make_shared<UBAPIWorkScope>();
+        widgetScope->adoptDocument(UBDocument::getDocument(board->selectedDocument()));
+        UBOpenBoardAPI widgetApi(widgetScope, nullptr, UBAPIHostProfile::WidgetPage);
+        QJsonObject widgetResult;
+        QObject::connect(&widgetApi, &UBAPIRequestDispatcher::requestFinished, &widgetApi,
+                [&widgetResult](const QString&, const QJsonObject& value) { widgetResult = value; });
+        int widgetSerial = 0;
+        const auto callWidget = [&](const QString& method, const QJsonObject& args) {
+            widgetResult = {};
+            widgetApi.execute(widgetApi.connectionId() + ":" + QString::number(++widgetSerial), method, args.toVariantMap());
+            return widgetResult;
+        };
+        const auto widgetCaps = callWidget("getCapabilities", {});
+        const auto widgetCapsData = widgetCaps.value("data").toObject();
+        const auto widgetActions = widgetCapsData.value("actions").toObject();
+        const auto widgetToolCaps = widgetCapsData.value("toolSettings").toObject();
+        const auto widgetPenPersistence = widgetToolCaps.value("pen").toObject().value("persistence").toArray();
+        ok &= widgetCaps.value("ok").toBool()
+            && widgetCapsData.value("hostProfile").toString() == "widget-page"
+            && !widgetCapsData.value("methods").toArray().contains("deletePage")
+            && widgetCapsData.value("methods").toArray().contains("getWidgetContext")
+            && widgetPenPersistence.size() == 1 && widgetPenPersistence.at(0).toString() == "session"
+            && widgetActions.size() == 1 && widgetActions.contains("library.showMetadata")
+            && !widgetActions.contains("web.show");
+        const auto deniedUserToolSettings = callWidget("setToolSettings", {
+            {"tool", "pen"},
+            {"settings", QJsonObject{{"presetIndex", 2}}},
+            {"persistence", "user"}
+        });
+        ok &= !deniedUserToolSettings.value("ok").toBool()
+            && deniedUserToolSettings.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        const int widgetSessionPenWidth = (sessionPenWidth + 1) % 3;
+        ok &= callWidget("setToolSettings", {
+            {"tool", "pen"},
+            {"settings", QJsonObject{{"presetIndex", widgetSessionPenWidth}}}
+        }).value("ok").toBool()
+            && preferences->penWidthIndex() == widgetSessionPenWidth
+            && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore;
+        const auto deniedMode = callWidget("setMode", {{"mode", "documents"}});
+        ok &= !deniedMode.value("ok").toBool()
+            && deniedMode.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        const auto deniedAction = callWidget("triggerAction", {{"actionId", "document.create"}, {"parameters", QJsonObject{}}});
+        ok &= !deniedAction.value("ok").toBool()
+            && deniedAction.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        const auto deniedWebShow = callWidget("triggerAction", {
+            {"actionId", "web.show"},
+            {"parameters", QJsonObject{{"url", "https://example.org"},
+                                       {"area", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}}}}
+        });
+        ok &= !deniedWebShow.value("ok").toBool()
+            && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        widgetApi.close();
+        ok &= preferences->hasCustomPenWidth() && qAbs(preferences->currentPenWidth() - 11.5) < 0.001;
+        return ok;
+    }
+
+    bool checkWidgetPageScope()
+    {
+        bool ok = true;
+        auto* board = UBApplication::boardController;
+        const auto document = UBDocument::getDocument(board->selectedDocument());
+        const QString documentId = board->selectedDocument()->uuid().toString(QUuid::WithoutBraces);
+        const QUuid shown = board->activeScene()->uuid();
+        QUuid other;
+        for (int index = 0; index < document->pageCount() && other.isNull(); ++index)
+        {
+            if (document->toc()->uuid(index) != shown)
+            {
+                other = document->toc()->uuid(index);
+            }
+        }
+        const auto pageScope = std::make_shared<UBAPIWorkScope>();
+        pageScope->setScopedDocument(document, shown);
+        UBOpenBoardAPI pageApi(pageScope, nullptr, UBAPIHostProfile::WidgetPage);
+        QJsonObject pageResult;
+        QObject::connect(&pageApi, &UBAPIRequestDispatcher::requestFinished, &pageApi,
+                [&pageResult](const QString&, const QJsonObject& value) { pageResult = value; });
+        int pageSerial = 0;
+        const auto callPage = [&pageApi, &pageResult, &pageSerial](const QString& method, const QJsonObject& args)
+        {
+            pageResult = {};
+            pageApi.execute(pageApi.connectionId() + ":" + QString::number(++pageSerial), method, args.toVariantMap());
+            return pageResult;
+        };
+        const auto code = [](const QJsonObject& value)
+        {
+            return value.value("error").toObject().value("code").toString();
+        };
+        const auto onPage = [&documentId](const QUuid& page, QJsonObject args)
+        {
+            args.insert("documentId", documentId);
+            args.insert("pageId", page.toString(QUuid::WithoutBraces));
+            return args;
+        };
+        const QJsonObject text{{"text", "scope"},
+                               {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
+        const auto shownState = callPage("getState", {}).value("data").toObject();
+        // Requesting the current tool keeps the board unchanged should the refusal below fail.
+        const QString tool = shownState.value("tool").toString();
+        ok &= !other.isNull() && shownState.value("selection").isArray();
+        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
+        ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
+        ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
+        // A widget may lock objects, but only internal hosts unlock them.
+        const auto shapeOperations = callPage("getCapabilities", {}).value("data").toObject().value("objectDescriptors")
+            .toObject().value("shape").toObject().value("operations").toArray();
+        ok &= shapeOperations.contains("lock") && !shapeOperations.contains("unlock");
+        const QJsonObject unlock{{"objectId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                                 {"changes", QJsonObject{{"locked", false}}}};
+        ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
+        ok &= code(callPage("updateObjects", onPage(shown, {{"updates", QJsonArray{unlock}}}))) == "PERMISSION_DENIED";
+        ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
+        ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
+        ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
+        const QJsonObject batchText{{"type", "text"}, {"text", "scope"},
+                                    {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
+        ok &= code(callPage("addObjects", onPage(other, {{"objects", QJsonArray{batchText}}}))) == "NOT_FOUND";
+        ok &= code(callPage("setBackground", onPage(other, {{"type", "crossed"}, {"gridSize", 40}}))) == "NOT_FOUND";
+        ok &= code(callPage("setView", onPage(other, {{"fit", "page"}}))) == "NOT_FOUND";
+        ok &= code(callPage("setPanel", {{"panelId", "right"}, {"visible", true}})) == "PERMISSION_DENIED";
+        // A widget whose page is not shown can neither switch tools nor read the shown page.
+        pageScope->setScopedDocument(document, other);
+        ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";
+        ok &= callPage("getState", {}).value("data").toObject().value("selection").isNull();
+        ok &= code(callPage("getObjects", onPage(shown, {}))) == "NOT_FOUND";
+        ok &= callPage("getObjects", onPage(other, {})).value("ok").toBool();
+        // Without a page, as for a tool widget, the whole document is reachable.
+        pageScope->setScopedDocument(document);
+        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
+        pageApi.close();
+        return ok;
+    }
+
+    bool checkMinimalProfiles()
+    {
+        bool ok = true;
+        UBOpenBoardAPI hintsApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::StartupHints);
+        QJsonObject hintsRes;
+        QObject::connect(&hintsApi, &UBAPIRequestDispatcher::requestFinished, &hintsApi,
+                [&hintsRes](const QString&, const QJsonObject& value) { hintsRes = value; });
+        hintsApi.execute(hintsApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
+        const auto hintsMethods = hintsRes.value("data").toObject().value("methods").toArray();
+        ok &= hintsRes.value("ok").toBool() && !hintsMethods.contains("setTool") && !hintsMethods.contains("triggerAction");
+        hintsApi.execute(hintsApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
+        ok &= !hintsRes.value("ok").toBool() && hintsRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        hintsApi.close();
+
+        UBOpenBoardAPI searchApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::LibrarySearch);
+        QJsonObject searchRes;
+        QObject::connect(&searchApi, &UBAPIRequestDispatcher::requestFinished, &searchApi,
+                [&searchRes](const QString&, const QJsonObject& value) { searchRes = value; });
+        searchApi.execute(searchApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
+        const auto searchActions = searchRes.value("data").toObject().value("actions").toObject();
+        ok &= searchRes.value("ok").toBool() && searchActions.size() == 1 && searchActions.contains("library.showMetadata");
+        searchApi.execute(searchApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
+        ok &= !searchRes.value("ok").toBool() && searchRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+        searchApi.close();
+        return ok;
+    }
+
+    bool checkHtmlWidget(const QTemporaryDir& securityDir)
+    {
+        bool ok = true;
+        // Verify C3 widget services, file confinement, and WidgetHtml web overlay.
+        const QString wgtPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
+            QStringLiteral("<p>widget check</p>"), QDir(securityDir.path()), QSize(320, 240), QStringLiteral("check"));
+        ok &= !wgtPath.isEmpty();
+        if (!wgtPath.isEmpty())
+        {
+            const QString objFile = wgtPath + "/objects/sample.txt";
+            ok &= QDir().mkpath(wgtPath + "/objects");
+            {
+                QFile f(objFile);
+                ok &= f.open(QIODevice::WriteOnly) && f.write("ok") == 2;
+            }
+            const QString outsideSecret = securityDir.filePath("outside-secret.txt");
+            {
+                QFile f(outsideSecret);
+                ok &= f.open(QIODevice::WriteOnly) && f.write("keep") == 4;
+            }
+            UBGraphicsW3CWidgetItem testWidget(QUrl::fromLocalFile(wgtPath));
+            UBWebEngineView overlayView;
+            overlayView.resize(400, 300);
+            UBOpenBoardAPI htmlApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::WidgetHtml);
+            UBAPIWidgetHost host;
+            host.widgetItem = &testWidget;
+            host.webView = &overlayView;
+            host.placement = QStringLiteral("page");
+            htmlApi.setWidgetHost(std::move(host));
+            QJsonObject htmlRes;
+            QObject::connect(&htmlApi, &UBAPIRequestDispatcher::requestFinished, &htmlApi,
+                    [&htmlRes](const QString&, const QJsonObject& value) { htmlRes = value; });
+            int htmlSeq = 0;
+            const auto callHtml = [&](const QString& method, const QJsonObject& args) {
+                htmlRes = {};
+                htmlApi.execute(htmlApi.connectionId() + ":" + QString::number(++htmlSeq), method, args.toVariantMap());
+                return htmlRes;
+            };
+            const auto ctx = callHtml("getWidgetContext", {});
+            ok &= ctx.value("ok").toBool() && ctx.value("data").toObject().value("name").toString() == "check";
+            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", "v1"}}).value("ok").toBool();
+            const auto got = callHtml("getWidgetData", {{"key", "k1"}});
+            ok &= got.value("ok").toBool() && got.value("data").toObject().value("value").toString() == "v1";
+            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", QJsonValue::Null}}).value("ok").toBool();
+            const auto deleted = callHtml("getWidgetData", {{"key", "k1"}});
+            ok &= deleted.value("ok").toBool() && !deleted.value("data").toObject().value("exists").toBool();
+            // Reject parent traversal and config.xml deletion; allow removing objects/sample.txt.
+            ok &= !callHtml("removeWidgetFile", {{"path", "../outside-secret.txt"}}).value("ok").toBool()
+                && QFileInfo::exists(outsideSecret);
+            ok &= !callHtml("removeWidgetFile", {{"path", "config.xml"}}).value("ok").toBool()
+                && QFileInfo::exists(wgtPath + "/config.xml");
+            ok &= callHtml("removeWidgetFile", {{"path", "objects/sample.txt"}}).value("ok").toBool()
+                && !QFileInfo::exists(objFile);
+            // Reject file:// and javascript: in web.show; allow https:// and web.hide.
+            const QJsonObject area{{"x", 0}, {"y", 40}, {"width", 300}, {"height", 200}};
+            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "file:///etc/passwd"}, {"area", area}}}}).value("ok").toBool();
+            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "javascript:alert(1)"}, {"area", area}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"url", "https://example.org"}, {"area", area}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
+                {"parameters", QJsonObject{{"area", QJsonObject{{"x", 0}, {"y", 50}, {"width", 300}, {"height", 180}}}}}}).value("ok").toBool();
+            ok &= callHtml("triggerAction", {{"actionId", "web.hide"}, {"parameters", QJsonObject{}}}).value("ok").toBool();
+            htmlApi.close();
+        }
+        return ok;
+    }
+
+    bool checkFileAccess(const TestCall& call)
+    {
+        bool ok = true;
+        auto* board = UBApplication::boardController;
+        // Verify S1 (zip-slip), S2 (UNC and special device files) and symlink export confinement.
+        QTemporaryDir securityDir(UBApplicationProfile::current()->path("temporary/security-XXXXXX"));
+        if (securityDir.isValid())
+        {
+            const QString zipPath = securityDir.filePath("slip.wgt");
+            QuaZip zip(zipPath);
+            bool zipCreated = zip.open(QuaZip::mdCreate);
+            if (zipCreated)
+            {
+                QuaZipFile entry(&zip);
+                zipCreated = entry.open(QIODevice::WriteOnly, QuaZipNewInfo("../escaped.txt"));
+                if (zipCreated)
+                {
+                    entry.write("blocked");
+                    entry.close();
+                }
+                zip.close();
+            }
+            const QDir targetDir(securityDir.filePath("extract"));
+            ok &= zipCreated
+                && !UBFileSystemUtils::expandZipToDir(QFile(zipPath), targetDir)
+                && !QFileInfo::exists(securityDir.filePath("escaped.txt"));
+
+            const QString authorizedDir = securityDir.filePath("authorized");
+            const QString outsideDir = securityDir.filePath("outside");
+            ok &= QDir().mkpath(authorizedDir) && QDir().mkpath(outsideDir);
+            UBAPIWorkScope exportScope;
+            exportScope.authorizeDestination(authorizedDir);
+            ok &= exportScope.isDestinationAuthorized(authorizedDir + "/ok.pdf");
+#ifdef Q_OS_UNIX
+            const QString escapeLink = authorizedDir + "/link";
+            if (QFile::link(outsideDir, escapeLink))
+            {
+                ok &= !exportScope.isDestinationAuthorized(escapeLink + "/escaped.pdf");
+            }
+            const auto specialRead = call("addObject", {
+                {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
+                {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
+                {"source", QJsonObject{{"url", "file:///dev/zero"}}},
+                {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
+            });
+            ok &= !specialRead.value("ok").toBool()
+                && specialRead.value("error").toObject().value("code").toString() == "IO_ERROR";
+#endif
+            const auto uncRead = call("addObject", {
+                {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
+                {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
+                {"source", QJsonObject{{"url", "file://server/share/image.png"}}},
+                {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
+            });
+            ok &= !uncRead.value("ok").toBool()
+                && uncRead.value("error").toObject().value("code").toString() == "INVALID_ARGUMENT";
+            ok &= checkHtmlWidget(securityDir);
+        }
+        return ok && securityDir.isValid();
+    }
+}
+
 QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, const QString& sourceUrl)
 {
-    if (!UBApplicationProfile::current()) return {{"ok", false}};
+    if (!UBApplicationProfile::current())
+    {
+        return {{"ok", false}};
+    }
     auto* board = UBApplication::boardController;
     auto* library = board->paletteManager()->featuresWidget()->getFeaturesController();
     QUrl resource;
     for (const auto& feature : *library->getFeatures())
-        if (UBFeaturesController::resourceId(feature.getFullPath()) == resourceId) resource = feature.getFullPath();
-    if (resource.isEmpty()) return {{"ok", false}, {"message", "The cleanup resource is missing."}};
+    {
+        if (UBFeaturesController::resourceId(feature.getFullPath()) == resourceId)
+        {
+            resource = feature.getFullPath();
+            break;
+        }
+    }
+    if (resource.isEmpty())
+    {
+        return {{"ok", false}, {"message", "The cleanup resource is missing."}};
+    }
     const auto scope = std::make_shared<UBAPIWorkScope>();
     scope->adoptDocument(UBDocument::getDocument(board->selectedDocument()));
     UBOpenBoardAPI api(scope);
@@ -347,332 +761,11 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= !silentDelete.value("ok").toBool()
         && silentDelete.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
 
-    // Switching active tabs on a multi-tab dock palette emits panelChanged with origin "api".
-    if (auto* rightPalette = board->paletteManager() ? board->paletteManager()->rightPalette() : nullptr)
-    {
-        UBDockPaletteWidget* downloadTab = nullptr;
-        for (UBDockPaletteWidget* widget : rightPalette->GetWidgetsList())
-        {
-            if (widget && widget->name() == "DownloadWidget")
-            {
-                downloadTab = widget;
-                break;
-            }
-        }
-        ok &= downloadTab != nullptr;
-        if (downloadTab)
-        {
-            const bool originalExpanded = rightPalette->isExpanded();
-            QJsonObject lastPanelEvent;
-            const auto panelConn = connect(&api, &UBOpenBoardAPI::eventPublished, &api,
-                [&lastPanelEvent](const QJsonObject& event)
-                {
-                    if (event.value("type").toString() == "panelChanged")
-                    {
-                        lastPanelEvent = event;
-                    }
-                });
-            rightPalette->onShowTabWidget(downloadTab);
-            const auto switched = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
-            const auto switchedData = switched.value("data").toObject();
-            ok &= switched.value("ok").toBool()
-                && switchedData.value("activeTab").toString() == "DownloadWidget"
-                && switchedData.value("visible").toBool() == originalExpanded
-                && switchedData.value("tabs").toArray().contains("DownloadWidget")
-                && switchedData.value("tabs").toArray().contains("FeaturesWidget")
-                && lastPanelEvent.value("origin").toString() == "api"
-                && lastPanelEvent.value("data").toObject().value("right").toObject().value("activeTab").toString() == "DownloadWidget";
-            const auto backToFeatures = call("setPanel", {
-                {"panelId", "right"}, {"visible", !originalExpanded}, {"tab", "FeaturesWidget"}
-            });
-            const auto backData = backToFeatures.value("data").toObject();
-            ok &= backToFeatures.value("ok").toBool()
-                && backData.value("activeTab").toString() == "FeaturesWidget"
-                && backData.value("visible").toBool() == !originalExpanded;
-            rightPalette->setExpanded(originalExpanded);
-            rightPalette->onHideTabWidget(downloadTab);
-            rightPalette->setActiveTab("FeaturesWidget");
-            disconnect(panelConn);
-            const auto hiddenTab = call("setPanel", {{"panelId", "right"}, {"tab", "DownloadWidget"}});
-            ok &= !hiddenTab.value("ok").toBool()
-                && hiddenTab.value("error").toObject().value("code").toString() == "UNAVAILABLE";
-        }
-    }
-
-    const auto widgetScope = std::make_shared<UBAPIWorkScope>();
-    widgetScope->adoptDocument(UBDocument::getDocument(board->selectedDocument()));
-    UBOpenBoardAPI widgetApi(widgetScope, nullptr, UBAPIHostProfile::WidgetPage);
-    QJsonObject widgetResult;
-    connect(&widgetApi, &UBAPIRequestDispatcher::requestFinished, &widgetApi,
-            [&widgetResult](const QString&, const QJsonObject& value) { widgetResult = value; });
-    int widgetSerial = 0;
-    const auto callWidget = [&](const QString& method, const QJsonObject& args) {
-        widgetResult = {};
-        widgetApi.execute(widgetApi.connectionId() + ":" + QString::number(++widgetSerial), method, args.toVariantMap());
-        return widgetResult;
-    };
-    const auto widgetCaps = callWidget("getCapabilities", {});
-    const auto widgetCapsData = widgetCaps.value("data").toObject();
-    const auto widgetActions = widgetCapsData.value("actions").toObject();
-    const auto widgetToolCaps = widgetCapsData.value("toolSettings").toObject();
-    const auto widgetPenPersistence = widgetToolCaps.value("pen").toObject().value("persistence").toArray();
-    ok &= widgetCaps.value("ok").toBool()
-        && widgetCapsData.value("hostProfile").toString() == "widget-page"
-        && !widgetCapsData.value("methods").toArray().contains("deletePage")
-        && widgetCapsData.value("methods").toArray().contains("getWidgetContext")
-        && widgetPenPersistence.size() == 1 && widgetPenPersistence.at(0).toString() == "session"
-        && widgetActions.size() == 1 && widgetActions.contains("library.showMetadata")
-        && !widgetActions.contains("web.show");
-    const auto deniedUserToolSettings = callWidget("setToolSettings", {
-        {"tool", "pen"},
-        {"settings", QJsonObject{{"presetIndex", 2}}},
-        {"persistence", "user"}
-    });
-    ok &= !deniedUserToolSettings.value("ok").toBool()
-        && deniedUserToolSettings.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-    const int widgetSessionPenWidth = (sessionPenWidth + 1) % 3;
-    ok &= callWidget("setToolSettings", {
-        {"tool", "pen"},
-        {"settings", QJsonObject{{"presetIndex", widgetSessionPenWidth}}}
-    }).value("ok").toBool()
-        && preferences->penWidthIndex() == widgetSessionPenWidth
-        && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore;
-    const auto deniedMode = callWidget("setMode", {{"mode", "documents"}});
-    ok &= !deniedMode.value("ok").toBool()
-        && deniedMode.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-    const auto deniedAction = callWidget("triggerAction", {{"actionId", "document.create"}, {"parameters", QJsonObject{}}});
-    ok &= !deniedAction.value("ok").toBool()
-        && deniedAction.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-    const auto deniedWebShow = callWidget("triggerAction", {
-        {"actionId", "web.show"},
-        {"parameters", QJsonObject{{"url", "https://example.org"},
-                                   {"area", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}}}}
-    });
-    ok &= !deniedWebShow.value("ok").toBool()
-        && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-    widgetApi.close();
-    ok &= preferences->hasCustomPenWidth() && qAbs(preferences->currentPenWidth() - 11.5) < 0.001;
-
-    // A page widget reads and edits only the page that contains it.
-    {
-        const auto document = UBDocument::getDocument(board->selectedDocument());
-        const QString documentId = board->selectedDocument()->uuid().toString(QUuid::WithoutBraces);
-        const QUuid shown = board->activeScene()->uuid();
-        QUuid other;
-        for (int index = 0; index < document->pageCount() && other.isNull(); ++index)
-        {
-            if (document->toc()->uuid(index) != shown)
-            {
-                other = document->toc()->uuid(index);
-            }
-        }
-        const auto pageScope = std::make_shared<UBAPIWorkScope>();
-        pageScope->setScopedDocument(document, shown);
-        UBOpenBoardAPI pageApi(pageScope, nullptr, UBAPIHostProfile::WidgetPage);
-        QJsonObject pageResult;
-        connect(&pageApi, &UBAPIRequestDispatcher::requestFinished, &pageApi,
-                [&pageResult](const QString&, const QJsonObject& value) { pageResult = value; });
-        int pageSerial = 0;
-        const auto callPage = [&pageApi, &pageResult, &pageSerial](const QString& method, const QJsonObject& args)
-        {
-            pageResult = {};
-            pageApi.execute(pageApi.connectionId() + ":" + QString::number(++pageSerial), method, args.toVariantMap());
-            return pageResult;
-        };
-        const auto code = [](const QJsonObject& value)
-        {
-            return value.value("error").toObject().value("code").toString();
-        };
-        const auto onPage = [&documentId](const QUuid& page, QJsonObject args)
-        {
-            args.insert("documentId", documentId);
-            args.insert("pageId", page.toString(QUuid::WithoutBraces));
-            return args;
-        };
-        const QJsonObject text{{"text", "scope"},
-                               {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
-        const auto shownState = callPage("getState", {}).value("data").toObject();
-        // Requesting the current tool keeps the board unchanged should the refusal below fail.
-        const QString tool = shownState.value("tool").toString();
-        ok &= !other.isNull() && shownState.value("selection").isArray();
-        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
-        ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
-        ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
-        // A widget may lock objects, but only internal hosts unlock them.
-        const auto shapeOperations = callPage("getCapabilities", {}).value("data").toObject().value("objectDescriptors")
-            .toObject().value("shape").toObject().value("operations").toArray();
-        ok &= shapeOperations.contains("lock") && !shapeOperations.contains("unlock");
-        const QJsonObject unlock{{"objectId", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-                                 {"changes", QJsonObject{{"locked", false}}}};
-        ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
-        ok &= code(callPage("updateObjects", onPage(shown, {{"updates", QJsonArray{unlock}}}))) == "PERMISSION_DENIED";
-        ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
-        ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
-        ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
-        const QJsonObject batchText{{"type", "text"}, {"text", "scope"},
-                                    {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
-        ok &= code(callPage("addObjects", onPage(other, {{"objects", QJsonArray{batchText}}}))) == "NOT_FOUND";
-        ok &= code(callPage("setBackground", onPage(other, {{"type", "crossed"}, {"gridSize", 40}}))) == "NOT_FOUND";
-        ok &= code(callPage("setView", onPage(other, {{"fit", "page"}}))) == "NOT_FOUND";
-        ok &= code(callPage("setPanel", {{"panelId", "right"}, {"visible", true}})) == "PERMISSION_DENIED";
-        // A widget whose page is not shown can neither switch tools nor read the shown page.
-        pageScope->setScopedDocument(document, other);
-        ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";
-        ok &= callPage("getState", {}).value("data").toObject().value("selection").isNull();
-        ok &= code(callPage("getObjects", onPage(shown, {}))) == "NOT_FOUND";
-        ok &= callPage("getObjects", onPage(other, {})).value("ok").toBool();
-        // Without a page, as for a tool widget, the whole document is reachable.
-        pageScope->setScopedDocument(document);
-        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
-        pageApi.close();
-    }
-
-    // Verify StartupHints and LibrarySearch minimal profiles.
-    {
-        UBOpenBoardAPI hintsApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::StartupHints);
-        QJsonObject hintsRes;
-        connect(&hintsApi, &UBAPIRequestDispatcher::requestFinished, &hintsApi,
-                [&hintsRes](const QString&, const QJsonObject& value) { hintsRes = value; });
-        hintsApi.execute(hintsApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
-        const auto hintsMethods = hintsRes.value("data").toObject().value("methods").toArray();
-        ok &= hintsRes.value("ok").toBool() && !hintsMethods.contains("setTool") && !hintsMethods.contains("triggerAction");
-        hintsApi.execute(hintsApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
-        ok &= !hintsRes.value("ok").toBool() && hintsRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-        hintsApi.close();
-
-        UBOpenBoardAPI searchApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::LibrarySearch);
-        QJsonObject searchRes;
-        connect(&searchApi, &UBAPIRequestDispatcher::requestFinished, &searchApi,
-                [&searchRes](const QString&, const QJsonObject& value) { searchRes = value; });
-        searchApi.execute(searchApi.connectionId() + ":1", "getCapabilities", QVariantMap{});
-        const auto searchActions = searchRes.value("data").toObject().value("actions").toObject();
-        ok &= searchRes.value("ok").toBool() && searchActions.size() == 1 && searchActions.contains("library.showMetadata");
-        searchApi.execute(searchApi.connectionId() + ":2", "setTool", QVariantMap{{"tool", "pen"}});
-        ok &= !searchRes.value("ok").toBool() && searchRes.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
-        searchApi.close();
-    }
-
-    // Verify S1 (zip-slip), S2 (UNC and special device files) and symlink export confinement.
-    QTemporaryDir securityDir(UBApplicationProfile::current()->path("temporary/security-XXXXXX"));
-    if (securityDir.isValid())
-    {
-        const QString zipPath = securityDir.filePath("slip.wgt");
-        QuaZip zip(zipPath);
-        bool zipCreated = zip.open(QuaZip::mdCreate);
-        if (zipCreated)
-        {
-            QuaZipFile entry(&zip);
-            zipCreated = entry.open(QIODevice::WriteOnly, QuaZipNewInfo("../escaped.txt"));
-            if (zipCreated)
-            {
-                entry.write("blocked");
-                entry.close();
-            }
-            zip.close();
-        }
-        const QDir targetDir(securityDir.filePath("extract"));
-        ok &= zipCreated
-            && !UBFileSystemUtils::expandZipToDir(QFile(zipPath), targetDir)
-            && !QFileInfo::exists(securityDir.filePath("escaped.txt"));
-
-        const QString authorizedDir = securityDir.filePath("authorized");
-        const QString outsideDir = securityDir.filePath("outside");
-        ok &= QDir().mkpath(authorizedDir) && QDir().mkpath(outsideDir);
-        UBAPIWorkScope exportScope;
-        exportScope.authorizeDestination(authorizedDir);
-        ok &= exportScope.isDestinationAuthorized(authorizedDir + "/ok.pdf");
-#ifdef Q_OS_UNIX
-        const QString escapeLink = authorizedDir + "/link";
-        if (QFile::link(outsideDir, escapeLink))
-        {
-            ok &= !exportScope.isDestinationAuthorized(escapeLink + "/escaped.pdf");
-        }
-        const auto specialRead = call("addObject", {
-            {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
-            {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
-            {"source", QJsonObject{{"url", "file:///dev/zero"}}},
-            {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
-        });
-        ok &= !specialRead.value("ok").toBool()
-            && specialRead.value("error").toObject().value("code").toString() == "IO_ERROR";
-#endif
-        const auto uncRead = call("addObject", {
-            {"documentId", board->selectedDocument()->uuid().toString(QUuid::WithoutBraces)},
-            {"pageId", board->activeScene()->uuid().toString(QUuid::WithoutBraces)},
-            {"source", QJsonObject{{"url", "file://server/share/image.png"}}},
-            {"geometry", QJsonObject{{"x", 0}, {"y", 0}}}
-        });
-        ok &= !uncRead.value("ok").toBool()
-            && uncRead.value("error").toObject().value("code").toString() == "INVALID_ARGUMENT";
-
-        // Verify C3 widget services, file confinement, and WidgetHtml web overlay.
-        const QString wgtPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
-            QStringLiteral("<p>widget check</p>"), QDir(securityDir.path()), QSize(320, 240), QStringLiteral("check"));
-        ok &= !wgtPath.isEmpty();
-        if (!wgtPath.isEmpty())
-        {
-            const QString objFile = wgtPath + "/objects/sample.txt";
-            ok &= QDir().mkpath(wgtPath + "/objects");
-            {
-                QFile f(objFile);
-                ok &= f.open(QIODevice::WriteOnly) && f.write("ok") == 2;
-            }
-            const QString outsideSecret = securityDir.filePath("outside-secret.txt");
-            {
-                QFile f(outsideSecret);
-                ok &= f.open(QIODevice::WriteOnly) && f.write("keep") == 4;
-            }
-            UBGraphicsW3CWidgetItem testWidget(QUrl::fromLocalFile(wgtPath));
-            UBWebEngineView overlayView;
-            overlayView.resize(400, 300);
-            UBOpenBoardAPI htmlApi(std::make_shared<UBAPIWorkScope>(), nullptr, UBAPIHostProfile::WidgetHtml);
-            UBAPIWidgetHost host;
-            host.widgetItem = &testWidget;
-            host.webView = &overlayView;
-            host.placement = QStringLiteral("page");
-            htmlApi.setWidgetHost(std::move(host));
-            QJsonObject htmlRes;
-            connect(&htmlApi, &UBAPIRequestDispatcher::requestFinished, &htmlApi,
-                    [&htmlRes](const QString&, const QJsonObject& value) { htmlRes = value; });
-            int htmlSeq = 0;
-            const auto callHtml = [&](const QString& method, const QJsonObject& args) {
-                htmlRes = {};
-                htmlApi.execute(htmlApi.connectionId() + ":" + QString::number(++htmlSeq), method, args.toVariantMap());
-                return htmlRes;
-            };
-            const auto ctx = callHtml("getWidgetContext", {});
-            ok &= ctx.value("ok").toBool() && ctx.value("data").toObject().value("name").toString() == "check";
-            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", "v1"}}).value("ok").toBool();
-            const auto got = callHtml("getWidgetData", {{"key", "k1"}});
-            ok &= got.value("ok").toBool() && got.value("data").toObject().value("value").toString() == "v1";
-            ok &= callHtml("setWidgetData", {{"key", "k1"}, {"value", QJsonValue::Null}}).value("ok").toBool();
-            const auto deleted = callHtml("getWidgetData", {{"key", "k1"}});
-            ok &= deleted.value("ok").toBool() && !deleted.value("data").toObject().value("exists").toBool();
-            // Reject parent traversal and config.xml deletion; allow removing objects/sample.txt.
-            ok &= !callHtml("removeWidgetFile", {{"path", "../outside-secret.txt"}}).value("ok").toBool()
-                && QFileInfo::exists(outsideSecret);
-            ok &= !callHtml("removeWidgetFile", {{"path", "config.xml"}}).value("ok").toBool()
-                && QFileInfo::exists(wgtPath + "/config.xml");
-            ok &= callHtml("removeWidgetFile", {{"path", "objects/sample.txt"}}).value("ok").toBool()
-                && !QFileInfo::exists(objFile);
-            // Reject file:// and javascript: in web.show; allow https:// and web.hide.
-            const QJsonObject area{{"x", 0}, {"y", 40}, {"width", 300}, {"height", 200}};
-            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
-                {"parameters", QJsonObject{{"url", "file:///etc/passwd"}, {"area", area}}}}).value("ok").toBool();
-            ok &= !callHtml("triggerAction", {{"actionId", "web.show"},
-                {"parameters", QJsonObject{{"url", "javascript:alert(1)"}, {"area", area}}}}).value("ok").toBool();
-            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
-                {"parameters", QJsonObject{{"url", "https://example.org"}, {"area", area}}}}).value("ok").toBool();
-            ok &= callHtml("triggerAction", {{"actionId", "web.show"},
-                {"parameters", QJsonObject{{"area", QJsonObject{{"x", 0}, {"y", 50}, {"width", 300}, {"height", 180}}}}}}).value("ok").toBool();
-            ok &= callHtml("triggerAction", {{"actionId", "web.hide"}, {"parameters", QJsonObject{}}}).value("ok").toBool();
-            htmlApi.close();
-        }
-    }
-    else
-    {
-        ok = false;
-    }
+    ok &= checkPanelEvents(api, call);
+    ok &= checkWidgetPermissions(sessionPenWidth, durablePenWidthBefore);
+    ok &= checkWidgetPageScope();
+    ok &= checkMinimalProfiles();
+    ok &= checkFileAccess(call);
 
     api.close();
     ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path)
