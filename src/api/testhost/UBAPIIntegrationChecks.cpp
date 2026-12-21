@@ -56,7 +56,6 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QPixmap>
-#include <QSaveFile>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -78,8 +77,7 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     if (!directory->isValid()) return {};
     if (mApi) mApi->authorizeDestination(directory->path());
     const auto write = [&](const QString& name, const QByteArray& data) {
-        QSaveFile file(directory->filePath(name));
-        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+        return UBFileSystemUtils::writeFileAtomically(directory->filePath(name), data);
     };
     QImage image(120, 80, QImage::Format_ARGB32);
     image.fill(QColor("#3478A6"));

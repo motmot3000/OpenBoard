@@ -49,7 +49,6 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
-#include <QSaveFile>
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QUndoStack>
@@ -114,8 +113,10 @@ struct PreparedItem {
             return file.open(QIODevice::ReadOnly) && file.readAll() == bytes && file.error() == QFile::NoError;
         }
         if (!QDir().mkpath(info.absolutePath())) return false;
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) return false;
+        if (!UBFileSystemUtils::writeFileAtomically(path, bytes))
+        {
+            return false;
+        }
         files.append(path);
         return true;
     }

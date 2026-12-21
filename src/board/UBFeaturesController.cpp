@@ -822,8 +822,10 @@ UBFeature UBFeaturesController::importResource(const QUrl& source, const QByteAr
     // Only writable user-library categories are destinations; application resources are read-only.
     const QMap<QString, QUrl> destinations{{picturesPath, mUserPicturesDirectoryPath}, {audiosPath, mUserAudioDirectoryPath},
         {moviesPath, mUserVideoDirectoryPath}, {appPath, mUserInteractiveDirectoryPath}};
-    if (!destinations.contains(categoryId) || name.trimmed().isEmpty() || name.contains('/') || name.contains('\\')
-        || name == "." || name == ".." || name.contains(QChar::Null)) return {};
+    if (!destinations.contains(categoryId) || !UBFileSystemUtils::isValidFileName(name))
+    {
+        return {};
+    }
     const QString root = temporaryDirectory.isEmpty() ? destinations.value(categoryId).toLocalFile() : temporaryDirectory;
     if (!QDir().mkpath(root)) return {};
     const QFileInfo named(name);
@@ -832,9 +834,10 @@ UBFeature UBFeaturesController::importResource(const QUrl& source, const QByteAr
         path = QDir(root).filePath(named.completeBaseName() + "-" + QString::number(index) + "." + named.suffix());
     if (source.isLocalFile() && QFileInfo(source.toLocalFile()).isDir()) {
         if (!UBFileSystemUtils::copyDir(source.toLocalFile(), path)) { QDir(path).removeRecursively(); return {}; }
-    } else {
-        QSaveFile output(path);
-        if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit()) return {};
+    }
+    else if (!UBFileSystemUtils::writeFileAtomically(path, data))
+    {
+        return {};
     }
     const auto type = fileTypeFromUrl(path);
     UBFeature resource(categoryId + "/" + QFileInfo(path).fileName(), getIcon(path, type), name, QUrl::fromLocalFile(path), type);
@@ -1431,4 +1434,3 @@ void UBFeaturesController::assignPathListView(UBFeaturesListView *pList)
     pathItemDelegate = new UBFeaturesPathItemDelegate(this);
     pList->setItemDelegate(pathItemDelegate);
 }
-

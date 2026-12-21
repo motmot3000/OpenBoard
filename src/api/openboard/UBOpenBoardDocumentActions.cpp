@@ -34,18 +34,13 @@
 #include "domain/UBGraphicsScene.h"
 
 #include <QDir>
+#include "frameworks/UBFileSystemUtils.h"
 #include <QFileInfo>
 #include <QPointer>
 #include <QSaveFile>
 #include <QTemporaryDir>
 
 namespace {
-bool validName(const QString& name)
-{
-    return !name.trimmed().isEmpty() && name.size() <= 255 && name != "." && name != ".."
-        && !name.contains('/') && !name.contains('\\') && !name.contains(QChar::Null);
-}
-
 QJsonObject documentInfo(const std::shared_ptr<UBDocument>& document)
 {
     QJsonArray pages;
@@ -71,7 +66,11 @@ void UBOpenBoardAPI::registerDocumentActions()
             auto* model = persistence->mDocumentTreeStructureModel;
             const auto parent = mScope->folder(args.value("folderId").toString());
             if (!parent.isValid()) { fail(id, "NOT_FOUND", "The work folder no longer exists."); return; }
-            if (!validName(args.value("name").toString())) { fail(id, "INVALID_ARGUMENT", "Supply a valid name."); return; }
+            if (!UBFileSystemUtils::isValidFileName(args.value("name").toString()))
+            {
+                fail(id, "INVALID_ARGUMENT", "Supply a valid name.");
+                return;
+            }
             const QString title = model->adjustNameForParentIndex(args.value("name").toString(), parent);
             QPointer<UBOpenBoardAPI> guard(this);
             if (name == "folder.create") {
@@ -172,9 +171,10 @@ void UBOpenBoardAPI::registerDocumentActions()
         fetchResource(id, url, [this, id, import](const QUrl& source, const QByteArray& bytes) {
             QTemporaryDir temporary;
             const QString path = temporary.filePath("import." + QFileInfo(source.path()).suffix());
-            QSaveFile output(path);
-            if (!temporary.isValid() || !output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
-                fail(id, "IO_ERROR", "The downloaded document could not be saved."); return;
+            if (!temporary.isValid() || !UBFileSystemUtils::writeFileAtomically(path, bytes))
+            {
+                fail(id, "IO_ERROR", "The downloaded document could not be saved.");
+                return;
             }
             import(path);
         });

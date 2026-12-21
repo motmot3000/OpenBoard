@@ -49,6 +49,8 @@ class UBFileSystemUtils : public QObject
         virtual ~UBFileSystemUtils();
 
         static QString removeLocalFilePrefix(QString input);
+        static bool isValidFileName(const QString& name);
+        static bool writeFileAtomically(const QString& path, const QByteArray& data);
 
         static QString defaultTempDirName() { return QCoreApplication::applicationName(); }
         static QString defaultTempDirPath();

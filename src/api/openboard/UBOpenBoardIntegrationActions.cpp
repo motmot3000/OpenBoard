@@ -42,7 +42,7 @@
 #include "web/simplebrowser/webview.h"
 
 #include <QBuffer>
-#include <QSaveFile>
+#include "frameworks/UBFileSystemUtils.h"
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -142,9 +142,10 @@ void UBOpenBoardAPI::registerIntegrationActions()
             } else {
                 QTemporaryDir temporary;
                 const QString path = temporary.filePath("capture.png");
-                QSaveFile file(path);
-                if (!temporary.isValid() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
-                    fail(id, "IO_ERROR", "The capture could not be stored."); return;
+                if (!temporary.isValid() || !UBFileSystemUtils::writeFileAtomically(path, bytes))
+                {
+                    fail(id, "IO_ERROR", "The capture could not be stored.");
+                    return;
                 }
                 auto parameters = args;
                 parameters.insert("source", QJsonObject{{"url", QUrl::fromLocalFile(path).toString()}});
@@ -211,8 +212,10 @@ void UBOpenBoardAPI::registerIntegrationActions()
         [this](const QString& id, const QJsonObject& args) {
         const QUrl url(args.value("url").toString());
         const QString name = args.value("name").toString().trimmed();
-        if (!webUrl(url) || name.isEmpty() || name.size() > 255 || name.contains('/') || name.contains('\\') || name.contains(QChar::Null)) {
-            fail(id, "INVALID_ARGUMENT", "Supply a valid URL and file name."); return;
+        if (!webUrl(url) || !UBFileSystemUtils::isValidFileName(name))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply a valid URL and file name.");
+            return;
         }
         QTemporaryDir temporary;
         const QString html = "<iframe src=\"" + url.toString().toHtmlEscaped() + "\" style=\"position:fixed;inset:0;width:100%;height:100%;border:0\"></iframe>";
