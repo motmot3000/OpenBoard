@@ -75,6 +75,27 @@
 #include "quazipfile.h"
 #endif
 
+// Build a pre-TOC archive independently of the current document writer.
+static bool writeLegacyDocument(const QString& path)
+{
+    QFile page(":/api-test/legacy-page.svg");
+    QuaZip zip(path);
+    if (!page.open(QIODevice::ReadOnly) || !zip.open(QuaZip::mdCreate))
+    {
+        return false;
+    }
+    QuaZipFile entry(&zip);
+    const auto data = page.readAll();
+    if (data.isEmpty() || !entry.open(QIODevice::WriteOnly, QuaZipNewInfo("page001.svg"))
+        || entry.write(data) != data.size())
+    {
+        return false;
+    }
+    entry.close();
+    zip.close();
+    return entry.getZipError() == 0 && zip.getZipError() == 0;
+}
+
 QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
 {
     const auto* profile = UBApplicationProfile::current();
@@ -127,7 +148,7 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     }
     const QString seedWidgetPath = UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(
         QString::fromUtf8(seed.readAll()), QDir(directory->path()), QSize(240, 160), QStringLiteral("seed"));
-    if (seedWidgetPath.isEmpty())
+    if (seedWidgetPath.isEmpty() || !writeLegacyDocument(directory->filePath("legacy.ubz")))
     {
         return {};
     }
@@ -164,7 +185,7 @@ QJsonObject UBAPITestBridge::prepareIntegrationFixtures()
     const QString base = "http://127.0.0.1:" + QString::number(server->serverPort());
     return {{"image", url("image.png")}, {"audio", url("sound.wav")}, {"broken", url("broken.png")},
         {"html", url("page.html")}, {"widget", QUrl::fromLocalFile(seedWidgetPath).toString()},
-        {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")},
+        {"pdf", url("export.pdf")}, {"openboard", url("export.ubz")}, {"legacy", url("legacy.ubz")},
         {"remote", base + "/image.png"}, {"delayed", base + "/slow.png"}};
 }
 

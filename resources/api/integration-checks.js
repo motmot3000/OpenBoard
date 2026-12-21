@@ -468,6 +468,12 @@
         const moved = await success(action("document.move", {documentId: document.documentId, folderId: folder.folderId,
             expectedFolderId: initial.folders[0].folderId, expectedRevision: movedPages.documentRevision}));
         assert(moved.folderId === folder.folderId, "The document move result lost its parent identity.");
+        const legacy = await success(action("document.import", {folderId: folder.folderId, url: files.legacy}));
+        assert(legacy.pageIds.length === 1 && legacy.pageIds[0] === "11111111-2222-4333-8444-555555555555",
+            "Legacy archive without a TOC lost its page identity.");
+        const legacyPage = await success(api.getObjects({documentId: legacy.documentId, pageId: legacy.pageIds[0]}));
+        assert(legacyPage.objects.some(item => item.type === "text" && item.text === "Legacy text" && item.objectId),
+            "The legacy text was not restored as an addressable text object.");
         const unauthorized = new URL("unauthorized.pdf", new URL("../", files.pdf)).toString();
         await error(action("document.export", {documentId, format: "pdf", url: unauthorized}), "INVALID_ARGUMENT");
         for (const format of ["pdf", "openboard"]) {
@@ -476,6 +482,7 @@
             const loaded = await success(action("document.import", {folderId: folder.folderId, url: exported.url}));
             assert(loaded.documentId !== documentId, "Import reused the source document identity.");
             const originals = (await success(api.getPages({documentId}))).pages;
+            assert(originals.some(page => page.pageId === target.pageId), "The source page is missing before import comparison.");
             assert(loaded.pageIds.length === originals.length, "Document import lost pages.");
             for (const [index, pageId] of loaded.pageIds.entries()) {
                 const restored = await success(api.getObjects({documentId: loaded.documentId, pageId}));
