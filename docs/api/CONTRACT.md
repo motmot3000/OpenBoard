@@ -155,7 +155,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
 | `removeObjects({ documentId, pageId, objectIds })` | Board | All-or-nothing batch removal of 1..128 distinct editable objects or logical strokes on the active page, validated before changing anything, recorded as one native undo entry, returning `{ objectIds, sequence }` |
 | `setSelection({ documentId, pageId, objectIds })` | Board | Replaces the native selection on the active page with 0..256 distinct selectable objects (`[]` clears selection), emitting `selectionChanged` with `origin: "api"` when the selection changes and returning `{ objectIds, sequence }` |
-| `duplicateObject({ documentId, pageId, objectId })` | Board | Allocates new instance identity while preserving scene placement |
+| `duplicateObject({ documentId, pageId, objectId, offset? })` | Board | Allocates new instance identity while preserving scene placement, or shifted in scene coordinates by optional `offset: { x, y }` (`\|x\|, \|y\| <= 1000000`) |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
 | `triggerAction({ actionId, parameters })` | Board, `library-search` | Dispatches registered application actions filtered by per-action profile |
 

@@ -407,5 +407,32 @@
         assert(!lockedVis.ok && lockedVis.error.code === "PROTECTED_CONTENT", "Locked object accepted hiddenOnDisplay.");
         await edit(visShape.objectId, {locked: false});
         await success(api.removeObject(Object.assign({objectId: visShape.objectId}, target)));
+
+        // Duplicating objects with an explicit scene-coordinate offset.
+        const offset = {x: 42.5, y: -18.25};
+        for (const id of [text.objectId, shape.objectId, strokes[0]]) {
+            const original = await read(id);
+            const shifted = (await success(api.duplicateObject(Object.assign({objectId: id, offset}, target)))).object;
+            const expectedBounds = {
+                x: original.bounds.x + offset.x,
+                y: original.bounds.y + offset.y,
+                width: original.bounds.width,
+                height: original.bounds.height
+            };
+            assert(shifted.objectId !== id && near(shifted.bounds, expectedBounds),
+                "duplicateObject with offset did not shift " + original.type + " bounds accurately: " + JSON.stringify({expectedBounds, actual: shifted.bounds}));
+            await history("undo");
+            assert(!(await api.getObject(Object.assign({objectId: shifted.objectId}, target))).ok,
+                "Undo did not remove shifted duplicate.");
+            await history("redo");
+            assert(near((await read(shifted.objectId)).bounds, expectedBounds),
+                "Redo did not restore shifted duplicate at offset bounds.");
+            await history("undo");
+        }
+        for (const badOffset of [{x: 10}, {x: 2000000, y: 0}, {x: "10", y: 0}]) {
+            const rejected = await api.duplicateObject(Object.assign({objectId: shape.objectId, offset: badOffset}, target));
+            assert(!rejected.ok && rejected.error.code === "INVALID_ARGUMENT",
+                "Invalid duplicateObject offset was accepted: " + JSON.stringify(rejected));
+        }
     };
 }());

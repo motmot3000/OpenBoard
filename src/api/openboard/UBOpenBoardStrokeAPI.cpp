@@ -270,6 +270,9 @@ bool UBOpenBoardAPI::editStroke(const QString& command, const QString& id, const
         }
         else if (command == "duplicateObject")
         {
+            const QJsonObject offsetValue = parameters.value("offset").toObject();
+            const QTransform shift = QTransform::fromTranslate(offsetValue.value("x").toDouble(0),
+                                                               offsetValue.value("y").toDouble(0));
             // Copy only live fragments: the stroke also retains erased polygons for native undo.
             auto* group = new UBGraphicsStrokesGroup;
             auto* stroke = new UBGraphicsStroke(scene);
@@ -282,7 +285,7 @@ bool UBOpenBoardAPI::editStroke(const QString& command, const QString& id, const
                 copy->setRotation(0);
                 copy->setScale(1);
                 copy->setPos(0, 0);
-                copy->setTransform(polygon->sceneTransform());
+                copy->setTransform(polygon->sceneTransform() * shift);
                 copy->setOpacity(polygon->effectiveOpacity());
                 copy->setStroke(stroke);
                 copy->setStrokesGroup(group);

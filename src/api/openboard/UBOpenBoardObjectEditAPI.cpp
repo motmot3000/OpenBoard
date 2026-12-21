@@ -47,8 +47,28 @@ namespace
 {
     constexpr int MaximumBatchItems = 128;
     constexpr int MaximumSelectionItems = 256;
+    constexpr qreal MaximumOffset = 1000000;
 
     bool validSize(qreal value) { return std::isfinite(value) && value > 0 && value <= 1000000; }
+
+    bool validOffset(const QJsonObject& parameters, QPointF& offset)
+    {
+        offset = {};
+        if (!parameters.contains("offset"))
+        {
+            return true;
+        }
+        const QJsonObject value = parameters.value("offset").toObject();
+        const qreal dx = value.value("x").toDouble();
+        const qreal dy = value.value("y").toDouble();
+        if (!std::isfinite(dx) || !std::isfinite(dy)
+            || std::abs(dx) > MaximumOffset || std::abs(dy) > MaximumOffset)
+        {
+            return false;
+        }
+        offset = {dx, dy};
+        return true;
+    }
 
     bool textStyle(const QJsonObject& style, QFont& font, QColor& color)
     {
@@ -695,10 +715,22 @@ void UBOpenBoardAPI::registerObjectEdits()
 {
     using namespace UBAPIValue;
     const QJsonObject target{{"documentId", string()}, {"pageId", string()}, {"objectId", string()}};
+    QJsonObject duplicateTarget = target;
+    duplicateTarget.insert("offset", objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"}));
     for (const auto& command : {QString("removeObject"), QString("duplicateObject")})
-        registerCommand(command, objectSchema(target, {"documentId", "pageId", "objectId"}),
+    {
+        const QJsonObject schema = command == "duplicateObject"
+            ? objectSchema(duplicateTarget, {"documentId", "pageId", "objectId"})
+            : objectSchema(target, {"documentId", "pageId", "objectId"});
+        registerCommand(command, schema,
             [this, command](const QString& id, const QJsonObject& parameters)
         {
+            QPointF offset;
+            if (command == "duplicateObject" && !validOffset(parameters, offset))
+            {
+                fail(id, "INVALID_ARGUMENT", "offset coordinates must be finite and bounded.");
+                return;
+            }
             const auto scene = requireScene(id, parameters.value("documentId").toString(), parameters.value("pageId").toString(), true);
             if (!scene) return;
             if (editStroke(command, id, parameters, scene)) return;
@@ -725,12 +757,12 @@ void UBOpenBoardAPI::registerObjectEdits()
                         fail(id, "UNSUPPORTED", "The native object cannot be duplicated.");
                         return;
                     }
-                    // A duplicate is independent of its source group but keeps the same scene placement.
+                    // A duplicate is independent of its source group; offset translates in scene coordinates.
                     graphics->setTransformOriginPoint({});
                     graphics->setRotation(0);
                     graphics->setScale(1);
                     graphics->setPos(0, 0);
-                    graphics->setTransform(item->sceneTransform());
+                    graphics->setTransform(item->sceneTransform() * QTransform::fromTranslate(offset.x(), offset.y()));
                     graphics->setOpacity(item->effectiveOpacity());
                     graphics->setSelected(false);
                     scene->addContentItem(graphics);
@@ -745,6 +777,7 @@ void UBOpenBoardAPI::registerObjectEdits()
                 finish(id, result);
             }
         }, UBAPIProfiles::Board);
+    }
 
     registerCommand("addText", objectSchema({{"documentId", string()}, {"pageId", string()}, {"text", string()},
         {"geometry", frameSchema()}, {"style", textStyleSchema()}}, {"documentId", "pageId", "text", "geometry"}),
