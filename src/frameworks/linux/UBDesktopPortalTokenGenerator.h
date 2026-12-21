@@ -31,4 +31,3 @@ public:
 
     static QString generateToken();
 };
-
