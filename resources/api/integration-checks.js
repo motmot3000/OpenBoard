@@ -141,8 +141,35 @@
         assert((await success(api.setSettings({changes: {toolbarPosition: position}, persistence: "user"}))).toolbarPosition === position,
             "The toolbar preference was not applied.");
         await success(api.setSettings({changes: {toolbarPosition: initial.settings.toolbarPosition}, persistence: "user"}));
+        const gridSchema = capabilities.commandSchemas.setBackground.properties.gridSize;
+        assert(gridSchema && gridSchema.type === "integer" && gridSchema.minimum > 0 && gridSchema.maximum > gridSchema.minimum,
+            "setBackground schema must declare gridSize bounds.");
         const background = await success(api.setBackground({...target, dark: !initial.background.dark, ruling: "none"}));
-        assert(background.dark !== initial.background.dark && background.ruling === "none", "The background did not change.");
+        assert(background.dark !== initial.background.dark && background.ruling === "none"
+            && background.type === "plain" && background.intermediateLines === false,
+            "The background did not change.");
+        const crossedBg = await success(api.setBackground({...target, dark: false, type: "crossed", intermediateLines: true, gridSize: 48}));
+        assert(crossedBg.dark === false && crossedBg.type === "crossed" && crossedBg.crossed === true
+            && crossedBg.intermediateLines === true && crossedBg.gridSize === 48 && crossedBg.ruling !== "none",
+            "Setting background by type, intermediateLines and gridSize failed: " + JSON.stringify(crossedBg));
+        const ruledBg = await success(api.setBackground({...target, type: "ruled"}));
+        assert(ruledBg.dark === false && ruledBg.type === "ruled" && ruledBg.ruled === true
+            && ruledBg.intermediateLines === false && ruledBg.gridSize === 48,
+            "Setting ruled background did not preserve dark or gridSize: " + JSON.stringify(ruledBg));
+        const resizedGrid = await success(api.setBackground({...target, gridSize: 36}));
+        assert(resizedGrid.type === "ruled" && resizedGrid.gridSize === 36, "Updating gridSize alone changed the ruling.");
+        // Verify background type and gridSize survive page switch/reload.
+        await success(api.goToPage({documentId, pageId: initial.pageId}));
+        await success(api.goToPage(target));
+        const reloadedBg = (await success(api.getState())).background;
+        assert(reloadedBg.type === "ruled" && reloadedBg.ruling === ruledBg.ruling && reloadedBg.gridSize === 36,
+            "Background type or gridSize did not survive page reload: " + JSON.stringify(reloadedBg));
+        await error(api.setBackground({...target}), "INVALID_ARGUMENT");
+        await error(api.setBackground({...target, ruling: "none", type: "plain"}), "INVALID_ARGUMENT");
+        await error(api.setBackground({...target, intermediateLines: true}), "INVALID_ARGUMENT");
+        await error(api.setBackground({...target, type: "plain", intermediateLines: true}), "NOT_FOUND");
+        await error(api.setBackground({...target, gridSize: gridSchema.minimum - 1}), "INVALID_ARGUMENT");
+        await error(api.setBackground({...target, gridSize: gridSchema.maximum + 1}), "INVALID_ARGUMENT");
         const view = await success(api.setView({...target, zoom: 1.5, center: {x: 50, y: 40}}));
         assert(Math.abs(view.zoom - 1.5) < 0.001, "Zoom is not absolute.");
         const visible = view.visibleBounds;

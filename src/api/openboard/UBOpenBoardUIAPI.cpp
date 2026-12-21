@@ -122,11 +122,19 @@ QJsonObject UBOpenBoardAPI::panelState() const
 QJsonObject UBOpenBoardAPI::backgroundState() const
 {
     const auto scene = UBApplication::boardController->activeScene();
-    if (!scene) return {};
+    if (!scene)
+    {
+        return {};
+    }
     const auto* ruling = scene->background();
+    const QString type = (ruling && ruling->isCrossed()) ? "crossed"
+                       : (ruling && ruling->isRuled()) ? "ruled" : "plain";
     return {{"dark", scene->isDarkBackground()},
             {"ruling", ruling ? ruling->uuid().toString(QUuid::WithoutBraces) : "none"},
-            {"crossed", ruling && ruling->isCrossed()}, {"ruled", ruling && ruling->isRuled()},
+            {"type", type},
+            {"intermediateLines", ruling && ruling->hasIntermediateLines()},
+            {"crossed", ruling && ruling->isCrossed()},
+            {"ruled", ruling && ruling->isRuled()},
             {"gridSize", scene->backgroundGridSize()}};
 }
 
@@ -408,19 +416,103 @@ void UBOpenBoardAPI::registerUICommands()
     if (UBApplication::boardController && UBApplication::boardController->backgroundManager())
     {
         for (const auto* ruling : UBApplication::boardController->backgroundManager()->backgrounds())
+        {
             rulings.append(ruling->uuid().toString(QUuid::WithoutBraces));
+        }
     }
-    registerCommand("setBackground", objectSchema({{"documentId", string()}, {"pageId", string()}, {"dark", boolean()},
-        {"ruling", QJsonObject{{"type", "string"}, {"enum", rulings}}}}, {"documentId", "pageId", "dark", "ruling"}),
-        [this](const QString& id, const QJsonObject& args) {
+    registerCommand("setBackground", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
+        {"dark", boolean()},
+        {"ruling", QJsonObject{{"type", "string"}, {"enum", rulings}}},
+        {"type", enumeration({"plain", "ruled", "crossed"})},
+        {"intermediateLines", boolean()},
+        {"gridSize", QJsonObject{{"type", "integer"},
+                                 {"minimum", UBSettings::minCrossSize},
+                                 {"maximum", UBSettings::maxCrossSize}}}
+    }, {"documentId", "pageId"}), [this](const QString& id, const QJsonObject& args)
+    {
+        const bool hasDark = args.contains("dark");
+        const bool hasRuling = args.contains("ruling");
+        const bool hasType = args.contains("type");
+        const bool hasIntermediate = args.contains("intermediateLines");
+        const bool hasGridSize = args.contains("gridSize");
+        if (!hasDark && !hasRuling && !hasType && !hasGridSize)
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply at least one background property to change.");
+            return;
+        }
+        if (hasRuling && hasType)
+        {
+            fail(id, "INVALID_ARGUMENT", "Cannot specify both ruling and type.");
+            return;
+        }
+        if (hasIntermediate && !hasType)
+        {
+            fail(id, "INVALID_ARGUMENT", "intermediateLines requires type.");
+            return;
+        }
         auto scene = requireScene(id, args.value("documentId").toString(), args.value("pageId").toString(), true);
-        if (!scene) return;
+        if (!scene)
+        {
+            return;
+        }
         auto* board = UBApplication::boardController;
-        const auto* ruling = board->backgroundManager()->background(QUuid(args.value("ruling").toString()));
+        auto* bgManager = board->backgroundManager();
+        const UBBackgroundRuling* ruling = scene->background();
+        if (hasRuling)
+        {
+            const QString rulingId = args.value("ruling").toString();
+            if (rulingId == "none")
+            {
+                ruling = nullptr;
+            }
+            else
+            {
+                ruling = bgManager ? bgManager->background(QUuid(rulingId)) : nullptr;
+                if (!ruling)
+                {
+                    fail(id, "NOT_FOUND", "The requested background ruling is unavailable.");
+                    return;
+                }
+            }
+        }
+        else if (hasType)
+        {
+            const QString type = args.value("type").toString();
+            const bool crossed = type == "crossed";
+            const bool ruled = type == "ruled";
+            const bool intermediate = args.value("intermediateLines").toBool(false);
+            ruling = bgManager ? bgManager->guessBackground(crossed, ruled, intermediate) : nullptr;
+            if (!ruling && (crossed || ruled || intermediate))
+            {
+                fail(id, "NOT_FOUND", "No matching background ruling is available.");
+                return;
+            }
+        }
+        const bool dark = hasDark ? args.value("dark").toBool() : scene->isDarkBackground();
+        const int gridSize = hasGridSize ? args.value("gridSize").toInt() : scene->backgroundGridSize();
+        const bool changed = dark != scene->isDarkBackground()
+            || ruling != scene->background()
+            || gridSize != scene->backgroundGridSize();
         UBNativeChangeScope origin(UBNativeChange::api(id));
         QPointer<UBOpenBoardAPI> guard(this);
-        { UBSceneContentChange change(scene.get(), UBNativeChange::api(id)); board->setBackground(args.value("dark").toBool(), ruling); }
-        if (guard && !isClosed()) finish(id, backgroundState());
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            if (hasGridSize)
+            {
+                scene->setBackgroundGridSize(gridSize);
+            }
+            if (changed)
+            {
+                scene->setModified(true);
+            }
+            board->setBackground(dark, ruling);
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, backgroundState());
+        }
     }, UBAPIProfiles::Board);
 
     registerCommand("setView", objectSchema({{"documentId", string()}, {"pageId", string()},
