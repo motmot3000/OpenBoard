@@ -81,11 +81,23 @@ with `PERMISSION_DENIED` if invoked directly.
 | Command | Profiles | Notes |
 |---|---|---|
 | `getCapabilities()` | All | Returns 23 keys (`apiVersion`, `openboardVersion`, `hostProfile`, `methods`, `commandSchemas`, `events`, `objectTypes`, `objectDescriptors`, `tools`, `toolSettings`, `backgrounds`, `actions`, `modes`, `panels`, `persistence`, `resourceCategories`, `exportFormats`, `importFormats`, `stateFields`, `pages`, `settings`, `units`, `transport`) |
-| `getState()` | Board | Coherent snapshot with monotonic `sequence`, context, mode, tool, tool settings, history, settings, view, background, panels, work folders |
+| `getState()` | Board | Coherent snapshot with monotonic `sequence`, context, page count, size and selection, mode, tool, tool settings, history, recording state, settings, view, background, panels, work folders |
 | `getSettings()` | All | Returns `{ toolbarPosition, language, theme }` (`language` BCP-47 string, `theme` `"light" \| "dark"`, both read-only) |
 | `setSettings({ changes, persistence })` | Internal | Writable keys only (`toolbarPosition`); `persistence`: `"session"` or `"user"` |
 | `getRequestStatus({ requestId })` | All | Returns `pending`, `finished` (with result), or `unknown` |
 | `showNotification({ message, sticky? })` | All | Displays a board notification banner (`message` ≤ 1024 chars) |
+
+For the active page, `getState()` reports `pageCount` (pages of its document,
+`null` while the document is loading), `pageSize: { width, height }` (the nominal
+page format; the page is centered on the scene origin, so its frame is
+`{ x: -width / 2, y: -height / 2, width, height }`), and `selection` (identities of
+the selected objects, as in `selectionChanged`; `null` when the page is outside
+the work scope of the host). `recording` is `idle`, `recording`, `paused`, or
+`stopping` while a recording is being finished. `view` gives `zoom`, `scale`,
+`center` (the scene point under the middle pixel of the viewport, up to one view
+pixel from the exact middle) and `visibleBounds`, the scene box shown in the
+viewport; `viewChanged` carries the same object. Resizing the window can change
+`visibleBounds` without an event: read `getState()` again when it matters.
 
 ### Tools, background, view, modes and panels
 

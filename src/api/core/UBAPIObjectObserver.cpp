@@ -295,7 +295,7 @@ namespace
                 {"editableProperties", QJsonArray{}}};
     }
 
-    QJsonArray selection(const QMap<QString, QJsonObject>& objects)
+    QJsonArray selectedIds(const QMap<QString, QJsonObject>& objects)
     {
         QJsonArray result;
         for (auto it = objects.cbegin(); it != objects.cend(); ++it)
@@ -311,6 +311,11 @@ UBAPIObjectObserver::UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>&
     , mSnapshot(capture(*scene))
 {
     connect(scene.get(), &UBGraphicsScene::contentCommitted, this, &UBAPIObjectObserver::refresh);
+}
+
+QJsonArray UBAPIObjectObserver::selection() const
+{
+    return selectedIds(mSnapshot.objects);
 }
 
 QStringList UBAPIObjectObserver::objectTypes()
@@ -598,8 +603,8 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
                 changedStrokes.append(it.value());
         }
     }
-    const QJsonArray selectedObjects = selection(mSnapshot.objects);
-    if (selectedObjects != selection(previous))
+    const QJsonArray selectedObjects = selection();
+    if (selectedObjects != selectedIds(previous))
         events.append({"selectionChanged", {{"objectIds", selectedObjects}}});
     if (gesture == UBGraphicsScene::ContentGesture::Stroke && !changedStrokes.isEmpty())
         events.append({"strokeCommitted", {{"objects", changedStrokes}}});

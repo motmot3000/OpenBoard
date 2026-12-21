@@ -21,6 +21,7 @@
 
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
 #include <QObject>
@@ -57,6 +58,8 @@ public:
     // Readable keys and accepted changes per type, as reported by getCapabilities.
     static QJsonObject descriptors();
     const Snapshot& snapshot() const { return mSnapshot; }
+    // Identities of the selected objects, as reported by selectionChanged.
+    QJsonArray selection() const;
     void refresh(const UBNativeChange& change = {},
                  UBGraphicsScene::ContentGesture gesture = UBGraphicsScene::ContentGesture::None);
 

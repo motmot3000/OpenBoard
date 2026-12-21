@@ -152,6 +152,8 @@
                 const edited = await readShape();
                 if (action === "select") {
                     assert(edited.selected && contentEvents("selectionChanged", start).length === 1 && contentEvents("objectChanged", start).length === 0, "Shape selection was confused with editing.");
+                    const selection = (await success(api.getState())).selection;
+                    assert(JSON.stringify(selection) === JSON.stringify([shape.objectId]), "getState does not report the native selection: " + JSON.stringify(selection));
                 } else {
                     assert(JSON.stringify(edited.bounds) !== JSON.stringify(shape.bounds), "Native " + action + " did not update the shape bounds.");
                     const changes = contentEvents("objectChanged", start);

@@ -44,11 +44,14 @@ QJsonObject UBOpenBoardAPI::viewState() const
     auto* board = UBApplication::boardController;
     auto* view = board->controlView();
     const QPointF center = view->mapToScene(view->viewport()->rect().center());
+    const QRectF visible = view->mapToScene(view->viewport()->rect()).boundingRect();
     // "scale" is the exact scene-to-view factor in logical pixels per scene
     // unit, which lets a caller place an overlay precisely on a scene item
     // using the center and the item bounds returned by getObjects.
     return {{"zoom", board->currentZoom()}, {"scale", view->transform().m11()},
-            {"center", QJsonObject{{"x", center.x()}, {"y", center.y()}}}};
+            {"center", QJsonObject{{"x", center.x()}, {"y", center.y()}}},
+            {"visibleBounds", QJsonObject{{"x", visible.x()}, {"y", visible.y()},
+                                          {"width", visible.width()}, {"height", visible.height()}}}};
 }
 
 QJsonObject UBOpenBoardAPI::panelState() const

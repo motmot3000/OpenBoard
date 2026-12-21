@@ -58,6 +58,23 @@ namespace
             return QJsonArray::fromStringList(manager->importFileExtensions(true));
         return QJsonArray{};
     }
+
+    QString recordingState()
+    {
+        const auto* recorder = UBPodcastController::instance();
+        switch (recorder ? recorder->recordingState() : UBPodcastController::Stopped)
+        {
+            case UBPodcastController::Recording:
+                return "recording";
+            case UBPodcastController::Paused:
+                return "paused";
+            case UBPodcastController::Stopping:
+                return "stopping";
+            case UBPodcastController::Stopped:
+                break;
+        }
+        return "idle";
+    }
 }
 
 UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent, UBAPIHostProfile profile)
@@ -301,7 +318,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
                                               UBFeaturesController::moviesPath, UBFeaturesController::appPath}},
             {"exportFormats", QJsonArray{"pdf", "openboard"}},
             {"importFormats", importFormats()},
-            {"stateFields", QJsonArray{"sequence", "documentId", "pageId", "pageIndex", "documentRevision", "mode", "tool", "toolSettings", "history", "settings", "view", "background", "panels", "folders"}},
+            {"stateFields", QJsonArray{"sequence", "documentId", "pageId", "pageIndex", "documentRevision", "pageCount", "pageSize", "selection", "mode", "tool", "toolSettings", "history", "recording", "settings", "view", "background", "panels", "folders"}},
             {"pages", QJsonObject{{"indexBase", 0}, {"revisionType", "opaqueString"}, {"thumbnailFormat", "data:image/png;base64"}}},
             {"settings", QJsonObject{
                 {"toolbarPosition", QJsonObject{{"values", QJsonArray{"top", "bottom"}}, {"writable", true}, {"persistence", QJsonArray{"session", "user"}}}},
@@ -370,6 +387,16 @@ QJsonObject UBOpenBoardAPI::state() const
     const auto document = scene && scene->document() ? UBDocument::getDocument(scene->document()) : nullptr;
     snapshot.insert("documentRevision", document && document->isPageStructureReady()
                     ? QJsonValue(document->toc()->revision().toString(QUuid::WithoutBraces)) : QJsonValue(QJsonValue::Null));
+    snapshot.insert("pageCount", document && document->isPageStructureReady()
+                    ? QJsonValue(document->pageCount()) : QJsonValue(QJsonValue::Null));
+    const QSize pageSize = scene ? scene->nominalSize() : QSize();
+    snapshot.insert("pageSize", pageSize.isValid()
+                    ? QJsonValue(QJsonObject{{"width", pageSize.width()}, {"height", pageSize.height()}})
+                    : QJsonValue(QJsonValue::Null));
+    // Without an observer the page is outside the work scope of this host.
+    const auto* observer = scene ? mObjectObservers.value(scene.get()) : nullptr;
+    snapshot.insert("selection", observer && observer->snapshot().error.isEmpty()
+                    ? QJsonValue(observer->selection()) : QJsonValue(QJsonValue::Null));
     snapshot.insert("sequence", static_cast<double>(mSequence));
     snapshot.insert("mode", modeName());
     snapshot.insert("tool", toolName(UBDrawingController::drawingController()->stylusTool()));
@@ -382,6 +409,7 @@ QJsonObject UBOpenBoardAPI::state() const
     snapshot.insert("history", QJsonObject{{"canUndo", history && history->canUndo()},
                                            {"canRedo", history && history->canRedo()},
                                            {"index", history ? history->index() : 0}});
+    snapshot.insert("recording", recordingState());
     snapshot.insert("settings", settings());
     snapshot.insert("view", viewState());
     snapshot.insert("background", backgroundState());

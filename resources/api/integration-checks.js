@@ -56,6 +56,12 @@
             "The page insertion event is missing its operation or affected page.");
         const target = {documentId, pageId: page.pageId};
         await success(api.goToPage(target));
+        const pageState = await success(api.getState());
+        assert(capabilities.stateFields.every(field => field in pageState), "getState lacks a declared state field.");
+        assert(pageState.pageCount === pages.pages.length + 1 && pageState.pageSize.width > 0 && pageState.pageSize.height > 0,
+            "getState does not report the page count or size.");
+        assert(["idle", "recording", "paused", "stopping"].indexOf(pageState.recording) >= 0 && Array.isArray(pageState.selection),
+            "getState does not report the recording state or the selection.");
         const geometry = {x: -100.25, y: -50.5, width: 240, height: 160};
         const objects = async () => (await success(api.getObjects(target))).objects;
         const get = async objectId => (await success(api.getObject({...target, objectId}))).object;
@@ -87,6 +93,11 @@
         assert(background.dark !== initial.background.dark && background.ruling === "none", "The background did not change.");
         const view = await success(api.setView({...target, zoom: 1.5, center: {x: 50, y: 40}}));
         assert(Math.abs(view.zoom - 1.5) < 0.001, "Zoom is not absolute.");
+        const visible = view.visibleBounds;
+        // The center is the scene point under the middle pixel, at most one view pixel from the exact middle.
+        const pixel = 1.01 / view.scale;
+        assert(visible.width > 0 && visible.height > 0 && Math.abs(visible.x + visible.width / 2 - view.center.x) < pixel
+            && Math.abs(visible.y + visible.height / 2 - view.center.y) < pixel, "The visible bounds do not surround the view center: " + JSON.stringify(view));
         const panels = (await success(api.getState())).panels;
         for (const panelId of Object.keys(panels)) {
             if (panels[panelId].available) {
