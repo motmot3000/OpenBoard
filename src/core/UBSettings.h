@@ -34,6 +34,8 @@
 #include <QtGui>
 #include <QtNetwork>
 
+#include <optional>
+
 #include "UB.h"
 #include "UBSetting.h"
 
@@ -499,14 +501,41 @@ class UBSettings : public QObject
         static QVariant systemValue(const QString& key, const QVariant& defaultValue = QVariant());
 
         void colorChanged() { emit colorContextChanged(); }
-        void setToolColor(bool marker, const QColor& color);
+        void setTemporaryPenWidthIndex(QObject* owner, int index);
+        void setTemporaryMarkerWidthIndex(QObject* owner, int index);
+        void setTemporaryEraserWidthIndex(QObject* owner, int index);
+        void setTemporaryToolColor(QObject* owner, bool marker, const QColor& onLight, const QColor& onDark);
+        void setUserToolColor(bool marker, const QColor& onLight, const QColor& onDark);
+        void clearTemporaryToolSettings(QObject* owner);
+        void clearAllTemporaryToolSettings();
         bool sync();
 
     signals:
         void colorContextChanged();
         void toolSettingsChanged();
+        void penWidthIndexChanged(int index);
+        void markerWidthIndexChanged(int index);
 
     private:
+
+        struct ToolWidthOverride
+        {
+            QObject* owner{nullptr};
+            std::optional<int> presetIndex;
+            std::optional<qreal> width;
+        };
+
+        struct ToolColorOverride
+        {
+            QObject* owner{nullptr};
+            QColor onLight;
+            QColor onDark;
+        };
+
+        void trackTemporaryToolOwner(QObject* owner);
+        void setTemporaryWidthOverride(QList<ToolWidthOverride>& overrides, QObject* owner,
+                                       std::optional<int> presetIndex, std::optional<qreal> width);
+        int effectiveWidthIndex(const QList<ToolWidthOverride>& overrides, const QString& key, int defaultValue);
 
         QSettings* mAppSettings;
         QSettings* mUserSettings;
@@ -514,8 +543,12 @@ class UBSettings : public QObject
         QHash<QString, QVariant> mSettingsQueue;
         // settings changed during this session, by the user or by OpenBoard (not only read)
         QSet<QString> mChangedSettings;
-        QColor mPenColorOverride;
-        QColor mMarkerColorOverride;
+        QSet<QObject*> mTemporaryToolOwners;
+        QList<ToolWidthOverride> mPenWidthOverrides;
+        QList<ToolWidthOverride> mMarkerWidthOverrides;
+        QList<ToolWidthOverride> mEraserWidthOverrides;
+        QList<ToolColorOverride> mPenColorOverrides;
+        QList<ToolColorOverride> mMarkerColorOverrides;
 
         static const int sDefaultFontPixelSize;
         static const char *sDefaultFontFamily;

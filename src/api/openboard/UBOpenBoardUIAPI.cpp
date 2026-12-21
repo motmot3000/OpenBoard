@@ -104,11 +104,24 @@ QJsonArray UBOpenBoardAPI::backgroundCatalog() const
 QJsonObject UBOpenBoardAPI::toolCapabilities() const
 {
     auto* s = UBSettings::settings();
-    return {{"pen", QJsonObject{{"color", true}, {"widthPresets", QJsonArray{s->boardPenFineWidth->get().toDouble(),
-        s->boardPenMediumWidth->get().toDouble(), s->boardPenStrongWidth->get().toDouble()}}}},
-        {"marker", QJsonObject{{"color", true}, {"widthPresets", QJsonArray{s->boardMarkerFineWidth->get().toDouble(),
-        s->boardMarkerMediumWidth->get().toDouble(), s->boardMarkerStrongWidth->get().toDouble()}}}},
-        {"eraser", QJsonObject{{"color", false}, {"widthPresets", QJsonArray{s->eraserFineWidth(), s->eraserMediumWidth(), s->eraserStrongWidth()}}}}};
+    const QJsonArray persistence = UBAPIProfiles::Internal.testFlag(hostProfile())
+        ? QJsonArray{"session", "user"}
+        : QJsonArray{"session"};
+    return {{"pen", QJsonObject{{"color", true},
+                                {"widthPresets", QJsonArray{s->boardPenFineWidth->get().toDouble(),
+                                                            s->boardPenMediumWidth->get().toDouble(),
+                                                            s->boardPenStrongWidth->get().toDouble()}},
+                                {"persistence", persistence}}},
+            {"marker", QJsonObject{{"color", true},
+                                   {"widthPresets", QJsonArray{s->boardMarkerFineWidth->get().toDouble(),
+                                                               s->boardMarkerMediumWidth->get().toDouble(),
+                                                               s->boardMarkerStrongWidth->get().toDouble()}},
+                                   {"persistence", persistence}}},
+            {"eraser", QJsonObject{{"color", false},
+                                   {"widthPresets", QJsonArray{s->eraserFineWidth(),
+                                                               s->eraserMediumWidth(),
+                                                               s->eraserStrongWidth()}},
+                                   {"persistence", persistence}}}};
 }
 
 void UBOpenBoardAPI::registerUICommands()
@@ -118,9 +131,25 @@ void UBOpenBoardAPI::registerUICommands()
     if (UBAPIProfiles::Internal.testFlag(hostProfile()))
     {
         QPointer<QObject> owner(this);
-        mScope->onCleanup([owner, setting = QPointer<UBSetting>(preferences->appToolBarPositionedAtTop)] {
+        mScope->onCleanup([owner, setting = QPointer<UBSetting>(preferences->appToolBarPositionedAtTop)]
+        {
             UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
-            if (setting && owner) setting->clearTemporary(owner);
+            if (setting && owner)
+            {
+                setting->clearTemporary(owner);
+            }
+        });
+    }
+    if (UBAPIProfiles::Board.testFlag(hostProfile()))
+    {
+        QPointer<QObject> owner(this);
+        mScope->onCleanup([owner, preferences = QPointer<UBSettings>(preferences)]
+        {
+            UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
+            if (preferences && owner)
+            {
+                preferences->clearTemporaryToolSettings(owner);
+            }
         });
     }
     registerCommand("setSettings", objectSchema({{"changes", objectSchema({{"toolbarPosition", enumeration({"top", "bottom"})}}, {"toolbarPosition"})},
@@ -140,28 +169,103 @@ void UBOpenBoardAPI::registerUICommands()
         if (guard && !isClosed()) finish(id, settings());
     }, UBAPIProfiles::Internal);
 
-    registerCommand("setToolSettings", objectSchema({{"tool", enumeration({"pen", "marker", "eraser"})},
-        {"settings", objectSchema({{"color", colorSchema()}, {"presetIndex", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}}})}},
-        {"tool", "settings"}), [this, preferences](const QString& id, const QJsonObject& args) {
+    registerCommand("setToolSettings", objectSchema({
+        {"tool", enumeration({"pen", "marker", "eraser"})},
+        {"settings", objectSchema({{"color", colorSchema()},
+                                   {"presetIndex", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}}})},
+        {"persistence", enumeration({"session", "user"})}
+    }, {"tool", "settings"}), [this, preferences](const QString& id, const QJsonObject& args)
+    {
         const auto changes = args.value("settings").toObject();
         const QString tool = args.value("tool").toString();
-        if (changes.isEmpty() || (changes.contains("color") && !color(changes.value("color")).isValid())) {
-            fail(id, "INVALID_ARGUMENT", "Supply valid tool settings."); return;
+        const QString persistence = args.value("persistence").toString("session");
+        if (changes.isEmpty() || (changes.contains("color") && !color(changes.value("color")).isValid()))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply valid tool settings.");
+            return;
         }
-        if (tool == "eraser" && changes.contains("color")) { fail(id, "UNSUPPORTED", "The eraser has no color setting."); return; }
+        if (tool == "eraser" && changes.contains("color"))
+        {
+            fail(id, "UNSUPPORTED", "The eraser has no color setting.");
+            return;
+        }
+        const bool durable = persistence == "user";
+        if (durable && !UBAPIProfiles::Internal.testFlag(hostProfile()))
+        {
+            fail(id, "PERMISSION_DENIED", "Persistent tool settings are restricted to internal hosts.",
+                 {{"hostProfile", UBAPIProfiles::name(hostProfile())}});
+            return;
+        }
         const auto target = context();
-        if (!requireScene(id, target.value("documentId").toString(), target.value("pageId").toString(), true)) return;
+        if (!requireScene(id, target.value("documentId").toString(), target.value("pageId").toString(), true))
+        {
+            return;
+        }
         UBNativeChangeScope origin(UBNativeChange::api(id));
         QPointer<UBOpenBoardAPI> guard(this);
-        if (changes.contains("presetIndex")) {
+        if (changes.contains("presetIndex"))
+        {
             const int index = changes.value("presetIndex").toInt();
-            if (tool == "pen") preferences->setPenWidthIndex(index);
-            else if (tool == "marker") preferences->setMarkerWidthIndex(index);
-            else preferences->setEraserWidthIndex(index);
+            if (durable)
+            {
+                if (tool == "pen")
+                {
+                    preferences->setPenWidthIndex(index);
+                }
+                else if (tool == "marker")
+                {
+                    preferences->setMarkerWidthIndex(index);
+                }
+                else
+                {
+                    preferences->setEraserWidthIndex(index);
+                }
+            }
+            else
+            {
+                if (tool == "pen")
+                {
+                    preferences->setTemporaryPenWidthIndex(this, index);
+                }
+                else if (tool == "marker")
+                {
+                    preferences->setTemporaryMarkerWidthIndex(this, index);
+                }
+                else
+                {
+                    preferences->setTemporaryEraserWidthIndex(this, index);
+                }
+            }
         }
-        if (!guard || isClosed()) return;
-        if (changes.contains("color")) preferences->setToolColor(tool == "marker", color(changes.value("color")));
-        if (guard && !isClosed()) finish(id, state().value("toolSettings").toObject().value(tool));
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (changes.contains("color"))
+        {
+            const QColor parsed = color(changes.value("color"));
+            if (durable)
+            {
+                preferences->setUserToolColor(tool == "marker", parsed, parsed);
+            }
+            else
+            {
+                preferences->setTemporaryToolColor(this, tool == "marker", parsed, parsed);
+            }
+        }
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (durable && !preferences->sync())
+        {
+            fail(id, "IO_ERROR", "The user settings could not be saved.");
+            return;
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, state().value("toolSettings").toObject().value(tool));
+        }
     }, UBAPIProfiles::Board);
 
     QJsonArray rulings{"none"};

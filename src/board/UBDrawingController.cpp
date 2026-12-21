@@ -65,6 +65,20 @@ UBDrawingController::UBDrawingController(QObject * parent)
     , mIsDesktopMode(false)
 {
     connect(UBSettings::settings(), SIGNAL(colorContextChanged()), this, SIGNAL(colorPaletteChanged()));
+    connect(UBSettings::settings(), &UBSettings::penWidthIndexChanged, this, [this](int index)
+    {
+        if (mStylusTool == UBStylusTool::Pen || mStylusTool == UBStylusTool::Line)
+        {
+            emit lineWidthIndexChanged(index);
+        }
+    });
+    connect(UBSettings::settings(), &UBSettings::markerWidthIndexChanged, this, [this](int index)
+    {
+        if (mStylusTool == UBStylusTool::Marker)
+        {
+            emit lineWidthIndexChanged(index);
+        }
+    });
 
     connect(UBApplication::mainWindow->actionPen, SIGNAL(triggered(bool)), this, SLOT(penToolSelected(bool)));
     connect(UBApplication::mainWindow->actionEraser, SIGNAL(triggered(bool)), this, SLOT(eraserToolSelected(bool)));

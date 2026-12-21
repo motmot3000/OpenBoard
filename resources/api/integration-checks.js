@@ -79,9 +79,20 @@
         await success(api.showNotification({message: "API smoke notification"}));
         await success(api.triggerAction({actionId: "library.showMetadata", parameters: {metadata: {Title: "Smoke"}}}));
 
+        for (const tool of ["pen", "marker", "eraser"]) {
+            const caps = capabilities.toolSettings[tool];
+            assert(caps && Array.isArray(caps.persistence) && caps.persistence.includes("session") && caps.persistence.includes("user"),
+                "Tool settings capabilities must declare session and user persistence for internal hosts: " + tool);
+        }
         const presetIndex = (initial.toolSettings.pen.presetIndex + 1) % 3;
         const settings = await success(api.setToolSettings({tool: "pen", settings: {presetIndex, color: {rgb: "#4278A6", opacity: 0.7}}}));
         assert(settings.presetIndex === presetIndex && settings.color.rgb === "#4278A6", "Tool settings do not reflect native ink settings.");
+        const durablePreset = (initial.toolSettings.eraser.presetIndex + 1) % 3;
+        assert((await success(api.setToolSettings({tool: "eraser", settings: {presetIndex: durablePreset}, persistence: "user"}))).presetIndex === durablePreset,
+            "Durable eraser presetIndex was not applied.");
+        assert((await success(api.setToolSettings({tool: "eraser", settings: {presetIndex: initial.toolSettings.eraser.presetIndex}, persistence: "user"}))).presetIndex === initial.toolSettings.eraser.presetIndex,
+            "Durable eraser presetIndex could not be restored.");
+        await error(api.setToolSettings({tool: "pen", settings: {presetIndex: 0}, persistence: "permanent"}), "INVALID_ARGUMENT");
         await error(api.setToolSettings({tool: "eraser", settings: {color: {rgb: "#123456", opacity: 1}}}), "UNSUPPORTED");
         await error(api.setSettings({changes: {toolbarPosition: "top"}}), "INVALID_ARGUMENT");
         await error(api.setSettings({changes: {toolbarPosition: "top", theme: "dark"}, persistence: "session"}), "INVALID_ARGUMENT");

@@ -204,13 +204,49 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         api.execute(api.connectionId() + ":" + QString::number(++number), method, args.toVariantMap());
         return result;
     };
-    auto* setting = UBSettings::settings()->appToolBarPositionedAtTop;
+    auto* preferences = UBSettings::settings();
+    auto* setting = preferences->appToolBarPositionedAtTop;
     const bool original = setting->get().toBool();
     const bool favorite = library->isInFavoriteList(resource);
+    const int originalPenWidth = preferences->penWidthIndex();
+    const int originalMarkerWidth = preferences->markerWidthIndex();
+    const int originalEraserWidth = preferences->eraserWidthIndex();
+    const int durablePenWidthBefore = preferences->value("Board/PenLineWidthIndex", 0).toInt();
+    const int durableEraserWidthBefore = preferences->value("Board/EraserCircleWidthIndex", 1).toInt();
+    const QColor originalPenLight = preferences->penColor(false);
+    const QColor originalPenDark = preferences->penColor(true);
     bool ok = call("setSettings", {{"changes", QJsonObject{{"toolbarPosition", original ? "bottom" : "top"}}},
         {"persistence", "session"}}).value("ok").toBool();
     setting->set(original); // A durable native change must survive removal of the overlay.
     ok &= setting->get().toBool() != original;
+    // Session tool settings (the default) must never overwrite durable user preferences.
+    const int sessionPenWidth = (originalPenWidth + 1) % 3;
+    const int sessionEraserWidth = (originalEraserWidth + 1) % 3;
+    const int sessionMarkerWidth = (originalMarkerWidth + 1) % 3;
+    ok &= call("setToolSettings", {
+        {"tool", "pen"},
+        {"settings", QJsonObject{{"presetIndex", sessionPenWidth},
+                                 {"color", QJsonObject{{"rgb", "#13579B"}, {"opacity", 0.8}}}}}
+    }).value("ok").toBool();
+    ok &= call("setToolSettings", {
+        {"tool", "eraser"},
+        {"settings", QJsonObject{{"presetIndex", sessionEraserWidth}}}
+    }).value("ok").toBool();
+    ok &= call("setToolSettings", {
+        {"tool", "marker"},
+        {"settings", QJsonObject{{"presetIndex", sessionMarkerWidth}}}
+    }).value("ok").toBool();
+    ok &= preferences->penWidthIndex() == sessionPenWidth
+        && preferences->eraserWidthIndex() == sessionEraserWidth
+        && preferences->markerWidthIndex() == sessionMarkerWidth
+        && preferences->penColor(false).rgb() == QColor("#13579B").rgb()
+        && preferences->penColor(true).rgb() == QColor("#13579B").rgb()
+        && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore
+        && preferences->value("Board/EraserCircleWidthIndex", 1).toInt() == durableEraserWidthBefore;
+    // A durable native change on marker width during the session takes effect and survives cleanup.
+    const int durableMarkerWidth = (originalMarkerWidth + 2) % 3;
+    preferences->setMarkerWidthIndex(durableMarkerWidth);
+    ok &= preferences->markerWidthIndex() == durableMarkerWidth;
     ok &= call("triggerAction", {{"actionId", "library.setFavorite"}, {"parameters", QJsonObject{
         {"resourceId", resourceId}, {"favorite", !favorite}, {"persistence", "session"}}}}).value("ok").toBool();
     ok &= library->setFavorite(resource, favorite) && library->isInFavoriteList(resource) != favorite;
@@ -241,12 +277,29 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     const auto widgetCaps = callWidget("getCapabilities", {});
     const auto widgetCapsData = widgetCaps.value("data").toObject();
     const auto widgetActions = widgetCapsData.value("actions").toObject();
+    const auto widgetToolCaps = widgetCapsData.value("toolSettings").toObject();
+    const auto widgetPenPersistence = widgetToolCaps.value("pen").toObject().value("persistence").toArray();
     ok &= widgetCaps.value("ok").toBool()
         && widgetCapsData.value("hostProfile").toString() == "widget-page"
         && !widgetCapsData.value("methods").toArray().contains("deletePage")
         && widgetCapsData.value("methods").toArray().contains("getWidgetContext")
+        && widgetPenPersistence.size() == 1 && widgetPenPersistence.at(0).toString() == "session"
         && widgetActions.size() == 1 && widgetActions.contains("library.showMetadata")
         && !widgetActions.contains("web.show");
+    const auto deniedUserToolSettings = callWidget("setToolSettings", {
+        {"tool", "pen"},
+        {"settings", QJsonObject{{"presetIndex", 2}}},
+        {"persistence", "user"}
+    });
+    ok &= !deniedUserToolSettings.value("ok").toBool()
+        && deniedUserToolSettings.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
+    const int widgetSessionPenWidth = (sessionPenWidth + 1) % 3;
+    ok &= callWidget("setToolSettings", {
+        {"tool", "pen"},
+        {"settings", QJsonObject{{"presetIndex", widgetSessionPenWidth}}}
+    }).value("ok").toBool()
+        && preferences->penWidthIndex() == widgetSessionPenWidth
+        && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore;
     const auto deniedMode = callWidget("setMode", {{"mode", "documents"}});
     ok &= !deniedMode.value("ok").toBool()
         && deniedMode.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
@@ -261,6 +314,7 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= !deniedWebShow.value("ok").toBool()
         && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
     widgetApi.close();
+    ok &= preferences->penWidthIndex() == sessionPenWidth;
 
     // A page widget reads and edits only the page that contains it.
     {
@@ -481,7 +535,16 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     }
 
     api.close();
-    ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path);
+    ok &= setting->get().toBool() == original && library->isInFavoriteList(resource) == favorite && !QFileInfo::exists(path)
+        && preferences->penWidthIndex() == originalPenWidth
+        && preferences->eraserWidthIndex() == originalEraserWidth
+        && preferences->markerWidthIndex() == durableMarkerWidth
+        && preferences->penColor(false) == originalPenLight
+        && preferences->penColor(true) == originalPenDark
+        && preferences->value("Board/PenLineWidthIndex", 0).toInt() == durablePenWidthBefore
+        && preferences->value("Board/EraserCircleWidthIndex", 1).toInt() == durableEraserWidthBefore;
+    preferences->setMarkerWidthIndex(originalMarkerWidth);
+    preferences->sync();
     return {{"ok", ok}, {"message", "Session overlays, host profile permissions or temporary library resources failed."}};
 }
 
@@ -561,12 +624,18 @@ void UBAPITestBridge::startBundledWidgetCheck()
         {
             if (finished) return;
             finished = true;
-            UBSettings::settings()->setToolColor(false, prevPenColor);
-            UBSettings::settings()->setToolColor(true, prevMarkerColor);
-            UBDrawingController::drawingController()->setStylusTool(prevTool);
+            QString finalMessage = message;
+            const bool dark = scene ? scene->isDarkBackground() : false;
             cleanup();
+            if (ok && (UBSettings::settings()->penColor(dark) != prevPenColor
+                       || UBSettings::settings()->markerColor(dark) != prevMarkerColor))
+            {
+                ok = false;
+                finalMessage = QStringLiteral("Closing bundled widgets did not restore session tool colors.");
+            }
+            UBDrawingController::drawingController()->setStylusTool(prevTool);
             if (bridge)
-                emit bridge->bundledWidgetCheckFinished({{"ok", ok}, {"message", message}});
+                emit bridge->bundledWidgetCheckFinished({{"ok", ok}, {"message", finalMessage}});
         }
     };
 

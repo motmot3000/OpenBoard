@@ -938,6 +938,11 @@ QVariant UBGraphicsWidgetItem::itemChange(GraphicsItemChange change, const QVari
             ? UBDocument::getDocument(currentScene->document())
             : nullptr;
         mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
+        if (!currentScene && mOpenBoardAPI)
+        {
+            UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
+            UBSettings::settings()->clearTemporaryToolSettings(mOpenBoardAPI);
+        }
     }
 
     QVariant newValue = Delegate()->itemChange(change, value);

@@ -768,17 +768,93 @@ void UBSettings::save()
     qDebug() << "User settings saved";
 }
 
+int UBSettings::effectiveWidthIndex(const QList<ToolWidthOverride>& overrides, const QString& key, int defaultValue)
+{
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).presetIndex.has_value())
+        {
+            return qBound(0, *overrides.at(i).presetIndex, 2);
+        }
+    }
+    return qBound(0, value(key, defaultValue).toInt(), 2);
+}
+
+void UBSettings::trackTemporaryToolOwner(QObject* owner)
+{
+    if (!owner || mTemporaryToolOwners.contains(owner))
+    {
+        return;
+    }
+    mTemporaryToolOwners.insert(owner);
+    connect(owner, &QObject::destroyed, this, [this, owner]
+    {
+        clearTemporaryToolSettings(owner);
+    });
+}
+
+void UBSettings::setTemporaryWidthOverride(QList<ToolWidthOverride>& overrides, QObject* owner,
+                                           std::optional<int> presetIndex, std::optional<qreal> width)
+{
+    if (!owner)
+    {
+        return;
+    }
+    trackTemporaryToolOwner(owner);
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).owner == owner)
+        {
+            overrides.removeAt(i);
+        }
+    }
+    overrides.append(ToolWidthOverride{owner, presetIndex, width});
+}
+
 int UBSettings::penWidthIndex()
 {
-    return value("Board/PenLineWidthIndex", 0).toInt();
+    return effectiveWidthIndex(mPenWidthOverrides, "Board/PenLineWidthIndex", 0);
 }
 
 
 void UBSettings::setPenWidthIndex(int index)
 {
-    if (index != penWidthIndex())
+    if (isPolicyManaged("Board/PenLineWidthIndex"))
     {
-        setValue("Board/PenLineWidthIndex", index);
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = penWidthIndex();
+    const qreal previousWidth = currentPenWidth();
+    mPenWidthOverrides.clear();
+    setValue("Board/PenLineWidthIndex", bounded);
+    const int currentIndex = penWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit penWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryPenWidthIndex(QObject* owner, int index)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = penWidthIndex();
+    const qreal previousWidth = currentPenWidth();
+    setTemporaryWidthOverride(mPenWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    const int currentIndex = penWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit penWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
         emit toolSettingsChanged();
     }
 }
@@ -818,10 +894,18 @@ int UBSettings::penColorIndex()
 
 void UBSettings::setPenColorIndex(int index)
 {
-    if (index != penColorIndex() || mPenColorOverride.isValid())
+    const int previousIndex = penColorIndex();
+    const QColor previousLight = penColor(false);
+    const QColor previousDark = penColor(true);
+    const bool hadOverride = !mPenColorOverrides.isEmpty();
+    mPenColorOverrides.clear();
+    setValue("Board/PenColorIndex", index);
+    if (hadOverride && (penColor(false) != previousLight || penColor(true) != previousDark))
     {
-        mPenColorOverride = {};
-        setValue("Board/PenColorIndex", index);
+        emit colorContextChanged();
+    }
+    if (index != previousIndex || hadOverride)
+    {
         emit toolSettingsChanged();
     }
 }
@@ -835,7 +919,15 @@ QColor UBSettings::currentPenColor()
 
 QColor UBSettings::penColor(bool onDarkBackground)
 {
-    if (mPenColorOverride.isValid()) return mPenColorOverride;
+    for (int i = mPenColorOverrides.size() - 1; i >= 0; --i)
+    {
+        const QColor& overrideColor = onDarkBackground ? mPenColorOverrides.at(i).onDark
+                                                       : mPenColorOverrides.at(i).onLight;
+        if (overrideColor.isValid())
+        {
+            return overrideColor;
+        }
+    }
     QList<QColor> colors = penColors(onDarkBackground);
     int index = qBound(0, penColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -861,15 +953,48 @@ QList<QColor> UBSettings::penColors(bool onDarkBackground)
 
 int UBSettings::markerWidthIndex()
 {
-    return value("Board/MarkerLineWidthIndex", 0).toInt();
+    return effectiveWidthIndex(mMarkerWidthOverrides, "Board/MarkerLineWidthIndex", 0);
 }
 
 
 void UBSettings::setMarkerWidthIndex(int index)
 {
-    if (index != markerWidthIndex())
+    if (isPolicyManaged("Board/MarkerLineWidthIndex"))
     {
-        setValue("Board/MarkerLineWidthIndex", index);
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = markerWidthIndex();
+    const qreal previousWidth = currentMarkerWidth();
+    mMarkerWidthOverrides.clear();
+    setValue("Board/MarkerLineWidthIndex", bounded);
+    const int currentIndex = markerWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit markerWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryMarkerWidthIndex(QObject* owner, int index)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = markerWidthIndex();
+    const qreal previousWidth = currentMarkerWidth();
+    setTemporaryWidthOverride(mMarkerWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    const int currentIndex = markerWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit markerWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
         emit toolSettingsChanged();
     }
 }
@@ -909,10 +1034,18 @@ int UBSettings::markerColorIndex()
 
 void UBSettings::setMarkerColorIndex(int index)
 {
-    if (index != markerColorIndex() || mMarkerColorOverride.isValid())
+    const int previousIndex = markerColorIndex();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    const bool hadOverride = !mMarkerColorOverrides.isEmpty();
+    mMarkerColorOverrides.clear();
+    setValue("Board/MarkerColorIndex", index);
+    if (hadOverride && (markerColor(false) != previousLight || markerColor(true) != previousDark))
     {
-        mMarkerColorOverride = {};
-        setValue("Board/MarkerColorIndex", index);
+        emit colorContextChanged();
+    }
+    if (index != previousIndex || hadOverride)
+    {
         emit toolSettingsChanged();
     }
 }
@@ -926,7 +1059,15 @@ QColor UBSettings::currentMarkerColor()
 
 QColor UBSettings::markerColor(bool onDarkBackground)
 {
-    if (mMarkerColorOverride.isValid()) return mMarkerColorOverride;
+    for (int i = mMarkerColorOverrides.size() - 1; i >= 0; --i)
+    {
+        const QColor& overrideColor = onDarkBackground ? mMarkerColorOverrides.at(i).onDark
+                                                       : mMarkerColorOverrides.at(i).onLight;
+        if (overrideColor.isValid())
+        {
+            return overrideColor;
+        }
+    }
     QList<QColor> colors = markerColors(onDarkBackground);
     int index = qBound(0, markerColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -1008,23 +1149,213 @@ void UBSettings::setColorPaletteSize(int size)
 
 int UBSettings::eraserWidthIndex()
 {
-    return value("Board/EraserCircleWidthIndex", 1).toInt();
+    return effectiveWidthIndex(mEraserWidthOverrides, "Board/EraserCircleWidthIndex", 1);
 }
 
 void UBSettings::setEraserWidthIndex(int index)
 {
-    if (index == eraserWidthIndex()) return;
-    setValue("Board/EraserCircleWidthIndex", index);
-    emit toolSettingsChanged();
+    if (isPolicyManaged("Board/EraserCircleWidthIndex"))
+    {
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = eraserWidthIndex();
+    const qreal previousWidth = currentEraserWidth();
+    mEraserWidthOverrides.clear();
+    setValue("Board/EraserCircleWidthIndex", bounded);
+    if (eraserWidthIndex() != previousIndex || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
 }
 
-void UBSettings::setToolColor(bool marker, const QColor& color)
+void UBSettings::setTemporaryEraserWidthIndex(QObject* owner, int index)
 {
-    QColor& value = marker ? mMarkerColorOverride : mPenColorOverride;
-    if (value == color) return;
-    value = color;
-    emit colorContextChanged();
-    emit toolSettingsChanged();
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = eraserWidthIndex();
+    const qreal previousWidth = currentEraserWidth();
+    setTemporaryWidthOverride(mEraserWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    if (eraserWidthIndex() != previousIndex || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryToolColor(QObject* owner, bool marker, const QColor& onLight, const QColor& onDark)
+{
+    if (!owner || (!onLight.isValid() && !onDark.isValid()))
+    {
+        return;
+    }
+    const QColor previousLight = marker ? markerColor(false) : penColor(false);
+    const QColor previousDark = marker ? markerColor(true) : penColor(true);
+    auto& overrides = marker ? mMarkerColorOverrides : mPenColorOverrides;
+    trackTemporaryToolOwner(owner);
+    ToolColorOverride updated{owner, onLight, onDark};
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).owner == owner)
+        {
+            if (!updated.onLight.isValid())
+            {
+                updated.onLight = overrides.at(i).onLight;
+            }
+            if (!updated.onDark.isValid())
+            {
+                updated.onDark = overrides.at(i).onDark;
+            }
+            overrides.removeAt(i);
+        }
+    }
+    overrides.append(updated);
+    const QColor currentLight = marker ? markerColor(false) : penColor(false);
+    const QColor currentDark = marker ? markerColor(true) : penColor(true);
+    if (currentLight != previousLight || currentDark != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setUserToolColor(bool marker, const QColor& onLight, const QColor& onDark)
+{
+    if (!onLight.isValid() && !onDark.isValid())
+    {
+        return;
+    }
+    const QColor previousLight = marker ? markerColor(false) : penColor(false);
+    const QColor previousDark = marker ? markerColor(true) : penColor(true);
+    auto& overrides = marker ? mMarkerColorOverrides : mPenColorOverrides;
+    // Clear active session overrides for the updated side(s) so the durable write takes effect.
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (onLight.isValid())
+        {
+            overrides[i].onLight = {};
+        }
+        if (onDark.isValid())
+        {
+            overrides[i].onDark = {};
+        }
+        if (!overrides.at(i).onLight.isValid() && !overrides.at(i).onDark.isValid())
+        {
+            overrides.removeAt(i);
+        }
+    }
+    if (marker)
+    {
+        const QList<QColor> lightList = markerColors(false);
+        const QList<QColor> darkList = markerColors(true);
+        const int lightIndex = qBound(0, markerColorIndex(), qMax(0, lightList.size() - 1));
+        const int darkIndex = qBound(0, markerColorIndex(), qMax(0, darkList.size() - 1));
+        if (onLight.isValid() && !isPolicyManaged(boardMarkerLightBackgroundSelectedColors->path())
+            && lightIndex < boardMarkerLightBackgroundSelectedColors->colors().size())
+        {
+            boardMarkerLightBackgroundSelectedColors->setColor(lightIndex, onLight);
+        }
+        if (onDark.isValid() && !isPolicyManaged(boardMarkerDarkBackgroundSelectedColors->path())
+            && darkIndex < boardMarkerDarkBackgroundSelectedColors->colors().size())
+        {
+            boardMarkerDarkBackgroundSelectedColors->setColor(darkIndex, onDark);
+        }
+    }
+    else
+    {
+        const QList<QColor> lightList = penColors(false);
+        const QList<QColor> darkList = penColors(true);
+        const int lightIndex = qBound(0, penColorIndex(), qMax(0, lightList.size() - 1));
+        const int darkIndex = qBound(0, penColorIndex(), qMax(0, darkList.size() - 1));
+        if (onLight.isValid() && !isPolicyManaged(boardPenLightBackgroundSelectedColors->path())
+            && lightIndex < boardPenLightBackgroundSelectedColors->colors().size())
+        {
+            boardPenLightBackgroundSelectedColors->setColor(lightIndex, onLight);
+        }
+        if (onDark.isValid() && !isPolicyManaged(boardPenDarkBackgroundSelectedColors->path())
+            && darkIndex < boardPenDarkBackgroundSelectedColors->colors().size())
+        {
+            boardPenDarkBackgroundSelectedColors->setColor(darkIndex, onDark);
+        }
+    }
+    const QColor currentLight = marker ? markerColor(false) : penColor(false);
+    const QColor currentDark = marker ? markerColor(true) : penColor(true);
+    if (currentLight != previousLight || currentDark != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::clearTemporaryToolSettings(QObject* owner)
+{
+    if (!owner)
+    {
+        return;
+    }
+    mTemporaryToolOwners.remove(owner);
+    const int prevPenIdx = penWidthIndex();
+    const int prevMarkerIdx = markerWidthIndex();
+    const int prevEraserIdx = eraserWidthIndex();
+    const qreal prevPenWidth = currentPenWidth();
+    const qreal prevMarkerWidth = currentMarkerWidth();
+    const qreal prevEraserWidth = currentEraserWidth();
+    const QColor prevPenLight = penColor(false);
+    const QColor prevPenDark = penColor(true);
+    const QColor prevMarkerLight = markerColor(false);
+    const QColor prevMarkerDark = markerColor(true);
+
+    auto removeOwner = [owner](auto& list)
+    {
+        for (int i = list.size() - 1; i >= 0; --i)
+        {
+            if (list.at(i).owner == owner)
+            {
+                list.removeAt(i);
+            }
+        }
+    };
+    removeOwner(mPenWidthOverrides);
+    removeOwner(mMarkerWidthOverrides);
+    removeOwner(mEraserWidthOverrides);
+    removeOwner(mPenColorOverrides);
+    removeOwner(mMarkerColorOverrides);
+
+    const bool penIdxChanged = penWidthIndex() != prevPenIdx;
+    const bool markerIdxChanged = markerWidthIndex() != prevMarkerIdx;
+    const bool colorsChanged = penColor(false) != prevPenLight || penColor(true) != prevPenDark
+        || markerColor(false) != prevMarkerLight || markerColor(true) != prevMarkerDark;
+    const bool widthsChanged = penIdxChanged || markerIdxChanged || eraserWidthIndex() != prevEraserIdx
+        || !qFuzzyCompare(currentPenWidth(), prevPenWidth)
+        || !qFuzzyCompare(currentMarkerWidth(), prevMarkerWidth)
+        || !qFuzzyCompare(currentEraserWidth(), prevEraserWidth);
+
+    if (penIdxChanged)
+    {
+        emit penWidthIndexChanged(penWidthIndex());
+    }
+    if (markerIdxChanged)
+    {
+        emit markerWidthIndexChanged(markerWidthIndex());
+    }
+    if (colorsChanged)
+    {
+        emit colorContextChanged();
+    }
+    if (colorsChanged || widthsChanged)
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::clearAllTemporaryToolSettings()
+{
+    const QList<QObject*> owners = mTemporaryToolOwners.values();
+    for (QObject* owner : owners)
+    {
+        clearTemporaryToolSettings(owner);
+    }
 }
 
 bool UBSettings::sync()
@@ -1854,6 +2185,7 @@ QString UBSettings::replaceWildcard(QString& path)
 
 void UBSettings::closing()
 {
+    clearAllTemporaryToolSettings();
     save();
     cleanNonPersistentSettings();
 }
