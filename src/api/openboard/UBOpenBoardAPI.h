@@ -208,6 +208,7 @@ private:
     QHash<QString, QJsonObject> mActionRequests;  ///< Request id -> publication target, per running action.
     QHash<QUuid, QPointer<UBGraphicsWidgetItem>> mCameras;  ///< Camera widgets owned by this connection.
     QJsonObject mPreviousContext;                 ///< Last published context, for contextChanged diffs.
+    QJsonObject mPreviousToolSettings;            ///< Last published tool settings, for toolSettingsChanged.
     QString mRecordingFile;                       ///< Recording owned by this connection; empty when none.
     QString mRecordingStopRequest;                ///< Pending recording.stop request id.
     bool mApiRecordingStart = false;              ///< Suppresses the event of an API-initiated recording start.

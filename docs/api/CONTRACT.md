@@ -220,7 +220,7 @@ siblings, `objectChanged` reports those whose position changed; read
   - `web.hide({})` — hides and destroys the child web view
 - **Recording & camera (`Internal`):** `recording.start`, `recording.stop`, `webcam.open`, `webcam.close`
 
-## 6. Events (`openboard.onEvent`, up to 21)
+## 6. Events (`openboard.onEvent`, up to 22)
 
 Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, pageIndex?, origin, cause, requestId, data }`:
 
@@ -229,7 +229,7 @@ Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, 
   `toolActivated`, `toolSettingsChanged`, `backgroundChanged`, `viewChanged`,
   `panelChanged`, `objectCreated`, `objectChanged`, `objectRemoved`,
   `selectionChanged`, `strokeCommitted`, `eraseCommitted`, `historyChanged`,
-  `operationFinished`
+  `operationFinished`, `mediaStateChanged`
 - **Widget-capable profiles (scoped strictly to the owning widget bridge):**
   `widgetEntered`, `widgetLeft`, `widgetRemoving`, `widgetDropped`
 
@@ -250,6 +250,19 @@ export and import, folder creation, placing or discarding a capture, recording)
 are reported to Internal profiles only, with origin `user` and the action name
 of their `triggerAction` equivalent: `result` holds what they produced
 (`{ url, bytes }` for an export, the recording state) or is empty.
+
+`mediaStateChanged` carries `{ objectId, state, position }` when an audio or
+video object starts playing, pauses or stops (`state` as in its `media`
+descriptor, `position` in milliseconds). Its origin is that of the request:
+`api` for `media.play` and `media.pause`, `user` for the media toolbar; a media
+that ends by itself reports `system`. Playback never produces `objectChanged`.
+
+`toolSettingsChanged` carries the tool settings of `getState().toolSettings`
+and, in `previous`, the settings they replaced.
+
+`openboard.onEvent(handler)` receives every event; `openboard.onEvent(types,
+handler)` receives only the events whose `type` is in `types`, a non-empty
+array of event names. Both return a function that unsubscribes.
 
 Subscribe before requesting an initial snapshot (`getState`, `getPages`,
 `getObjects`), buffer incoming events, apply the snapshot at its returned

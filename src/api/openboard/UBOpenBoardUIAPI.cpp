@@ -39,6 +39,7 @@
 #include <QLocale>
 #include <QPointer>
 #include <QScrollBar>
+#include <utility>
 
 namespace
 {
@@ -727,8 +728,12 @@ void UBOpenBoardAPI::registerUICommands()
         return;
     }
 
+    mPreviousToolSettings = state().value("toolSettings").toObject();
     connect(preferences, &UBSettings::toolSettingsChanged, this, [this] {
-        publish("toolSettingsChanged", state().value("toolSettings").toObject(), UBNativeChangeScope::current());
+        const QJsonObject current = state().value("toolSettings").toObject();
+        QJsonObject data = current;
+        data.insert("previous", std::exchange(mPreviousToolSettings, current));
+        publish("toolSettingsChanged", data, UBNativeChangeScope::current());
     });
     auto* board = UBApplication::boardController;
     if (!board)

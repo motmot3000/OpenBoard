@@ -40,7 +40,8 @@
  * objectCreated/objectChanged/objectRemoved, selectionChanged, and the gesture
  * completions strokeCommitted and eraseCommitted. A committed objectChanged has
  * the phase "end"; a direct user manipulation also reports its first change with
- * the phase "start", before it is committed.
+ * the phase "start", before it is committed. Playback is reported by
+ * mediaStateChanged, never by objectChanged.
  */
 class UBAPIObjectObserver final : public QObject
 {

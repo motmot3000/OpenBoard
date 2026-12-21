@@ -324,7 +324,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
         events = QJsonArray{"contextChanged", "pagesChanged", "toolChanged", "toolActivated", "historyChanged",
                             "settingsChanged", "objectCreated", "objectChanged", "objectRemoved", "selectionChanged",
                             "strokeCommitted", "eraseCommitted", "toolSettingsChanged", "viewChanged",
-                            "backgroundChanged", "panelChanged", "operationFinished"};
+                            "backgroundChanged", "panelChanged", "operationFinished", "mediaStateChanged"};
     }
     if (UBAPIProfiles::WidgetCapable.testFlag(hostProfile()))
     {

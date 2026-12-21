@@ -251,6 +251,8 @@ void UBGraphicsMediaItemDelegate::mediaStatusChanged(QMediaPlayer::MediaStatus s
     {
         if (delegated()->getMediaType() == UBGraphicsMediaItem::mediaType_Video)
         {
+            // Loading the first frame is not a playback request.
+            UBNativeChangeScope origin(UBNativeChange::system());
             delegated()->play();
             delegated()->pause();
         }

@@ -27,6 +27,7 @@
 #include "core/UBApplication.h"
 #include "core/UBApplicationProfile.h"
 #include "domain/UBGraphicsItemDelegate.h"
+#include "domain/UBGraphicsMediaItem.h"
 #include "domain/UBGraphicsPolygonItem.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsShapeItem.h"
@@ -198,6 +199,17 @@ bool UBAPITestBridge::runObjectInteraction(const QStringList& objectIds, const Q
         {
             scene->changeZLevelTo(item, destination, true);
         }
+        return true;
+    }
+    if (action == "playback")
+    {
+        auto* media = dynamic_cast<UBGraphicsMediaItem*>(items.first());
+        if (!media)
+        {
+            return false;
+        }
+        // Same slot as the play/pause button of the media toolbar.
+        media->togglePlayPause();
         return true;
     }
     if (action == "clear") { scene->clearContent(UBGraphicsScene::clearItemsAndAnnotations); return true; }

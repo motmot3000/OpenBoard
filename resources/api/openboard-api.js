@@ -145,11 +145,23 @@
             });
 
             const facade = Object.create(null);
-            facade.onEvent = function (handler) {
+            facade.onEvent = function (types, handler) {
+                let accepted = null;
+                if (!Array.isArray(types)) {
+                    handler = types;
+                } else if (types.length === 0 || !types.every(function (type) { return typeof type === "string"; })) {
+                    throw new TypeError("Event types must be a non-empty array of strings.");
+                } else {
+                    accepted = new Set(types);
+                }
                 if (typeof handler !== "function") {
                     throw new TypeError("An event handler must be a function.");
                 }
-                const listener = function (event) { handler(event); };
+                const listener = function (event) {
+                    if (!accepted || accepted.has(event.type)) {
+                        handler(event);
+                    }
+                };
                 if (!stopped) {
                     listeners.add(listener);
                 }

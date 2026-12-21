@@ -85,6 +85,19 @@ void UBOpenBoardAPI::registerIntegrationActions()
                 scene->flushContentChanges();
                 finish(id, QJsonObject{{"object", UBAPIObjectObserver::capture(*scene).objects.value(media->uuid().toString(QUuid::WithoutBraces))}});
             };
+            // Listen only once the request is committed: a state reached synchronously is reported
+            // by mediaStateChanged before the request completes.
+            {
+                UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+                if (action == "media.play")
+                {
+                    media->play();
+                }
+                else
+                {
+                    media->pause();
+                }
+            }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
             connect(media->player(), &QMediaPlayer::playbackStateChanged, operation, [complete] { complete(); });
             connect(media->player(), &QMediaPlayer::errorOccurred, operation, [complete] { complete(); });
@@ -94,8 +107,6 @@ void UBOpenBoardAPI::registerIntegrationActions()
 #endif
             connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
             QTimer::singleShot(15000, operation, [complete] { complete(true); });
-            { UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
-              if (action == "media.play") media->play(); else media->pause(); }
             complete();
         },
             objectResult);

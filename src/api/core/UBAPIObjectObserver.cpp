@@ -355,7 +355,7 @@ namespace
         return result;
     }
 
-    // Descriptor keys whose value differs. Selection and stacking are reported separately.
+    // Descriptor keys whose value differs. Selection, stacking and playback are reported separately.
     QStringList changedProperties(const QJsonObject& before, const QJsonObject& after)
     {
         QStringList keys = before.keys() + after.keys();
@@ -364,7 +364,7 @@ namespace
         QStringList result;
         for (const QString& key : std::as_const(keys))
         {
-            if (key != "selected" && key != "zOrder" && before.value(key) != after.value(key))
+            if (key != "selected" && key != "zOrder" && key != "media" && before.value(key) != after.value(key))
             {
                 result.append(key);
             }
@@ -837,6 +837,12 @@ void UBAPIObjectObserver::refresh(const UBNativeChange& change, UBGraphicsScene:
         }
         else
         {
+            const QJsonObject media = it.value().value("media").toObject();
+            if (!media.isEmpty() && before->value("media").toObject().value("state") != media.value("state"))
+            {
+                events.append({"mediaStateChanged",
+                               {{"objectId", it.key()}, {"state", media.value("state")}, {"position", media.value("position")}}});
+            }
             QStringList changed = changedProperties(*before, it.value());
             const bool restackedObject = moved.contains(it.key());
             // A manipulation reported as started always ends, even when the object came back.

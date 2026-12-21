@@ -117,10 +117,17 @@
             "Partial themed color update clobbered the other theme or failed to clear custom width: "
             + JSON.stringify({presetIndex, darkOnlyPen}));
         // Marker opacity (session and user) and free eraser width.
+        const markerBefore = (await success(api.getState())).toolSettings.marker;
+        const settingsFrom = events.length;
         const sessionMarker = await success(api.setToolSettings({tool: "marker", settings: {opacity: 0.3, width: 22}}));
         assert(sessionMarker.presetIndex === null && Math.abs(sessionMarker.width - 22) < 0.001
             && Math.abs(sessionMarker.opacity - 0.3) < 0.001 && Math.abs(sessionMarker.color.opacity - 0.3) < 0.01,
             "Marker session opacity or custom width failed: " + JSON.stringify(sessionMarker));
+        const settingsChanges = events.slice(settingsFrom).filter(event => event.type === "toolSettingsChanged");
+        assert(settingsChanges.length > 0 && settingsChanges.every(event => event.origin === "api")
+            && JSON.stringify(settingsChanges[0].data.previous.marker) === JSON.stringify(markerBefore)
+            && Math.abs(settingsChanges[settingsChanges.length - 1].data.marker.width - 22) < 0.001,
+            "Tool settings changes must carry the settings they replace.");
         const durableOpacity = await success(api.setToolSettings({tool: "marker", settings: {opacity: 0.4}, persistence: "user"}));
         assert(Math.abs(durableOpacity.opacity - 0.4) < 0.001, "Durable marker opacity failed.");
         await success(api.setToolSettings({tool: "marker", settings: {opacity: initial.toolSettings.marker.opacity}, persistence: "user"}));
@@ -421,8 +428,25 @@
             "Single redo did not restore the entire mixed addObjects batch.");
         await historyAction("undo");
         const audio = (await success(add({url: files.audio}))).object;
+        // Playback is reported with the origin of its request, never as an object change.
+        const mediaFrom = events.length;
+        const mediaState = (from, origin, state) => events.slice(from).some(event => event.type === "mediaStateChanged"
+            && event.origin === origin && (origin === "api") === Boolean(event.requestId)
+            && event.data.objectId === audio.objectId && event.data.state === state);
         await success(action("media.play", {...target, objectId: audio.objectId}));
+        assert(mediaState(mediaFrom, "api", "playing"), "API playback lost its provenance.");
+        let mediaStep = events.length;
         await success(action("media.pause", {...target, objectId: audio.objectId}));
+        assert(mediaState(mediaStep, "api", "paused"), "API pause lost its provenance.");
+        for (const state of ["playing", "paused"]) {
+            mediaStep = events.length;
+            assert(await native("runObjectInteraction", [audio.objectId], "playback"), "Cannot toggle the native media playback.");
+            for (let attempt = 0; attempt < 200 && !mediaState(mediaStep, "user", state); ++attempt)
+                await new Promise(resolve => window.setTimeout(resolve, 50));
+            assert(mediaState(mediaStep, "user", state), "Native playback was not reported as " + state + ".");
+        }
+        assert(!events.slice(mediaFrom).some(event => event.type === "objectChanged" && event.data.object.objectId === audio.objectId
+            && event.data.changedProperties.includes("media")), "Playback was reported as an object change.");
         await success(action("capture.start", {...target, source: "board", selection: "full", destination: "page", geometry}));
 
         const folderId = initial.folders[0].folderId;

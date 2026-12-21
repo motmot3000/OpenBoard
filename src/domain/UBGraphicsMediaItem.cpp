@@ -31,6 +31,7 @@
 #include "UBGraphicsMediaItem.h"
 #include "UBGraphicsMediaItemDelegate.h"
 #include "UBGraphicsScene.h"
+#include "UBSceneContentChange.h"
 #include "UBGraphicsDelegateFrame.h"
 #include "document/UBDocumentProxy.h"
 #include "core/UBApplication.h"
@@ -40,6 +41,7 @@
 #include "frameworks/UBFileSystemUtils.h"
 
 #include <QGraphicsVideoItem>
+#include <utility>
 
 bool UBGraphicsMediaItem::sIsMutedByDefault = false;
 
@@ -117,9 +119,13 @@ UBGraphicsMediaItem::UBGraphicsMediaItem(const QUrl& pMediaFileUrl, QGraphicsIte
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
     connect(mMediaObject, &QMediaPlayer::errorOccurred,
             this, &UBGraphicsMediaItem::mediaError);
+    connect(mMediaObject, &QMediaPlayer::playbackStateChanged,
+            this, &UBGraphicsMediaItem::commitPlaybackChange);
 #else
     connect(mMediaObject, qOverload<QMediaPlayer::Error>(&QMediaPlayer::error),
             this, &UBGraphicsMediaItem::mediaError);
+    connect(mMediaObject, &QMediaPlayer::stateChanged,
+            this, &UBGraphicsMediaItem::commitPlaybackChange);
 #endif
 }
 
@@ -407,20 +413,39 @@ void UBGraphicsMediaItem::showOnDisplayChanged(bool shown)
 }
 void UBGraphicsMediaItem::play()
 {
+    if (!isPlaying())
+    {
+        mPlaybackChange = UBNativeChangeScope::current();
+    }
     mMediaObject->play();
     mStopped = false;
 }
 
 void UBGraphicsMediaItem::pause()
 {
+    if (!isPaused())
+    {
+        mPlaybackChange = UBNativeChangeScope::current();
+    }
     mMediaObject->pause();
     mStopped = false;
 }
 
 void UBGraphicsMediaItem::stop()
 {
+    if (playerState() != QMediaPlayer::StoppedState)
+    {
+        mPlaybackChange = UBNativeChangeScope::current();
+    }
     mMediaObject->stop();
     mStopped = true;
+}
+
+void UBGraphicsMediaItem::commitPlaybackChange()
+{
+    // The observer reports the new playback state with the origin of its request.
+    const auto change = std::exchange(mPlaybackChange, UBNativeChange{});
+    UBSceneContentChange contentChange(scene().get(), change);
 }
 
 void UBGraphicsMediaItem::togglePlayPause()

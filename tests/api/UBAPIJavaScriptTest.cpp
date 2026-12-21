@@ -206,6 +206,28 @@ private slots:
         verifyCompletion();
     }
 
+    void filtersEventsByType()
+    {
+        evaluate(R"JS(
+            var native = nativeBridge();
+            __openboardIntegration.connect(native);
+            check(openboardReady.then(function (services) {
+                var types = [];
+                var unsubscribe = services.openboard.onEvent(["toolChanged", "objectCreated"], function (event) { types.push(event.type); });
+                ["toolChanged", "objectChanged", "objectCreated"].forEach(function (type) { native.eventPublished.send({type: type}); });
+                unsubscribe();
+                native.eventPublished.send({type: "toolChanged"});
+                assert(types.join(",") === "toolChanged,objectCreated", "Event types were not filtered");
+                [[[], function () {}], [["toolChanged", 1], function () {}], ["toolChanged", function () {}], [["toolChanged"], null]].forEach(function (args) {
+                    var rejected = false;
+                    try { services.openboard.onEvent(args[0], args[1]); } catch (error) { rejected = error instanceof TypeError; }
+                    assert(rejected, "An invalid subscription was accepted");
+                });
+            }), function (error) { assert(!error, error && error.message); });
+        )JS");
+        verifyCompletion();
+    }
+
     void asyncApiConnectsBridgeWithoutExposingWindowChannel()
     {
         mEngine = std::make_unique<QJSEngine>();
