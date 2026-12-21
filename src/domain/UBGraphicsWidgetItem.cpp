@@ -879,7 +879,7 @@ void UBGraphicsWidgetItem::registerAPI()
     if (!mOpenBoardAPI)
     {
         mApiScope = std::make_shared<UBAPIWorkScope>();
-        mApiScope->setScopedDocument(document);
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
         mOpenBoardAPI = new UBOpenBoardAPI(mApiScope, mWebChannel, apiHostProfile());
 
         UBAPIWidgetHost host;
@@ -892,7 +892,7 @@ void UBGraphicsWidgetItem::registerAPI()
     }
     else
     {
-        mApiScope->setScopedDocument(document);
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
     }
 
     UBWebController::injectScripts(mWebEngineView, true, true, mOpenBoardAPI->buildLegacyPreload());

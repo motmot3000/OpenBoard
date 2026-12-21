@@ -55,14 +55,23 @@ Transport errors reject the Promise with `OpenBoardTransportError` and one of:
 |---|---|---|
 | `test-host` | Optional isolated development host (`--api-test`) | Full API, including `confirmation: "none"` on page deletion |
 | `tutorial` | Embedded tutorial overlay | Full `Internal` API; page deletion always requires confirmation (`confirmation: "none"` returns `PERMISSION_DENIED`) |
-| `widget-page` | Board page widget (`UBGraphicsWidgetItem`) | Board reads/writes, objects, tools, background, view, widget services, `library.showMetadata`; no page management, global settings, mode/panel switches, internal actions or web overlay |
-| `widget-tool` | Floating tool widget (`UBToolWidget`) | Same permission set as `widget-page`, scoped to the active board document |
-| `widget-html` | HTML widget (`Html.wgt`, page or tool mode) | Widget permissions plus `web.show` and `web.hide` child overlay actions |
+| `widget-page` | Board page widget (`UBGraphicsWidgetItem`) | Board reads/writes on the page that contains it, objects, tools, background, view, widget services, `library.showMetadata`; no page management, global settings, mode/panel switches, internal actions or web overlay |
+| `widget-tool` | Floating tool widget (`UBToolWidget`) | Same permission set as `widget-page`, scoped to the whole active board document |
+| `widget-html` | HTML widget (`Html.wgt`, page or tool mode) | Widget permissions plus `web.show` and `web.hide` child overlay actions; on a page, scoped to that page like `widget-page` |
 | `startup-hints` | Startup hints dialog (`UBStartupHintsPalette`) | Minimal read-only: `getCapabilities`, `getSettings`, `getRequestStatus`, `showNotification`, `settingsChanged` |
 | `library-search` | Library search view (`UBFeaturesWebView`) | Minimal: `getCapabilities`, `getSettings`, `getRequestStatus`, `showNotification`, `triggerAction("library.showMetadata")` |
 
 Disallowed commands and actions are omitted from `getCapabilities()` and fail
 with `PERMISSION_DENIED` if invoked directly.
+
+A host only reaches the documents and pages of its native work scope. A widget
+placed on a page reads and edits only that page: a command that targets another
+page fails with `NOT_FOUND` without loading it, `setTool` fails with
+`CONTEXT_CHANGED` while another page is shown, `getState().selection` is `null`
+there, and object events only come from its own page. The shared board state
+stays readable: context, page count, mode, tool, view, history, background of
+the shown page and `pagesChanged`. A tool widget reaches every page of the
+active document.
 
 ## 3. Units, identities and revisions
 

@@ -31,6 +31,7 @@
 #include "core/UBApplicationProfile.h"
 #include "core/UBSettings.h"
 #include "document/UBDocument.h"
+#include "document/UBDocumentToc.h"
 #include "domain/UBGraphicsItemDelegate.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsWidgetItem.h"
@@ -226,6 +227,63 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
     ok &= !deniedWebShow.value("ok").toBool()
         && deniedWebShow.value("error").toObject().value("code").toString() == "PERMISSION_DENIED";
     widgetApi.close();
+
+    // A page widget reads and edits only the page that contains it.
+    {
+        const auto document = UBDocument::getDocument(board->selectedDocument());
+        const QString documentId = board->selectedDocument()->uuid().toString(QUuid::WithoutBraces);
+        const QUuid shown = board->activeScene()->uuid();
+        QUuid other;
+        for (int index = 0; index < document->pageCount() && other.isNull(); ++index)
+        {
+            if (document->toc()->uuid(index) != shown)
+            {
+                other = document->toc()->uuid(index);
+            }
+        }
+        const auto pageScope = std::make_shared<UBAPIWorkScope>();
+        pageScope->setScopedDocument(document, shown);
+        UBOpenBoardAPI pageApi(pageScope, nullptr, UBAPIHostProfile::WidgetPage);
+        QJsonObject pageResult;
+        connect(&pageApi, &UBAPIRequestDispatcher::requestFinished, &pageApi,
+                [&pageResult](const QString&, const QJsonObject& value) { pageResult = value; });
+        int pageSerial = 0;
+        const auto callPage = [&pageApi, &pageResult, &pageSerial](const QString& method, const QJsonObject& args)
+        {
+            pageResult = {};
+            pageApi.execute(pageApi.connectionId() + ":" + QString::number(++pageSerial), method, args.toVariantMap());
+            return pageResult;
+        };
+        const auto code = [](const QJsonObject& value)
+        {
+            return value.value("error").toObject().value("code").toString();
+        };
+        const auto onPage = [&documentId](const QUuid& page, QJsonObject args)
+        {
+            args.insert("documentId", documentId);
+            args.insert("pageId", page.toString(QUuid::WithoutBraces));
+            return args;
+        };
+        const QJsonObject text{{"text", "scope"},
+                               {"geometry", QJsonObject{{"x", 0}, {"y", 0}, {"width", 100}, {"height", 40}}}};
+        const auto shownState = callPage("getState", {}).value("data").toObject();
+        // Requesting the current tool keeps the board unchanged should the refusal below fail.
+        const QString tool = shownState.value("tool").toString();
+        ok &= !other.isNull() && shownState.value("selection").isArray();
+        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
+        ok &= code(callPage("getObjects", onPage(other, {}))) == "NOT_FOUND";
+        ok &= code(callPage("addText", onPage(other, text))) == "NOT_FOUND";
+        // A widget whose page is not shown can neither switch tools nor read the shown page.
+        pageScope->setScopedDocument(document, other);
+        ok &= code(callPage("setTool", {{"tool", tool.isEmpty() ? "pen" : tool}})) == "CONTEXT_CHANGED";
+        ok &= callPage("getState", {}).value("data").toObject().value("selection").isNull();
+        ok &= code(callPage("getObjects", onPage(shown, {}))) == "NOT_FOUND";
+        ok &= callPage("getObjects", onPage(other, {})).value("ok").toBool();
+        // Without a page, as for a tool widget, the whole document is reachable.
+        pageScope->setScopedDocument(document);
+        ok &= callPage("getObjects", onPage(shown, {})).value("ok").toBool();
+        pageApi.close();
+    }
 
     // Verify StartupHints and LibrarySearch minimal profiles.
     {

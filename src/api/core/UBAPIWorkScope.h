@@ -39,11 +39,13 @@ class UBAPIWorkScope final : public std::enable_shared_from_this<UBAPIWorkScope>
 public:
     ~UBAPIWorkScope() { invalidate(); }
     bool adoptDocument(const std::shared_ptr<UBDocument>& document);
-    void setScopedDocument(const std::shared_ptr<UBDocument>& document);
+    // With a page identity, only that page of the document can be read or edited.
+    void setScopedDocument(const std::shared_ptr<UBDocument>& document, const QUuid& pageId = {});
     QString adoptFolder(const QModelIndex& folder);
     QModelIndex folder(const QString& id) const;
     QHash<QString, QPersistentModelIndex> folders() const { return mValid ? mFolders : QHash<QString, QPersistentModelIndex>{}; }
     std::shared_ptr<UBDocument> document(const QUuid& id) const;
+    bool containsPage(const QUuid& documentId, const QUuid& pageId) const;
     // Guards capture this scope weakly: they fail closed once the scope is invalidated or destroyed.
     std::function<bool()> pageGuard(const QUuid& documentId, const QUuid& pageId);
     std::function<bool()> documentGuard(const QUuid& documentId);
@@ -55,6 +57,7 @@ public:
 
 private:
     QHash<QUuid, std::shared_ptr<UBDocument>> mDocuments;
+    QUuid mPage;
     QHash<QString, QPersistentModelIndex> mFolders;
     QStringList mAuthorizedDestinations;
     std::vector<std::function<void()>> mCleanup;

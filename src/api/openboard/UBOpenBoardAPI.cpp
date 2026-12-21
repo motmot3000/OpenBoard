@@ -122,9 +122,9 @@ UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* p
             fail(id, "UNAVAILABLE", "There is no active board scene.");
             return;
         }
-        if (!scene->document() || !mScope->document(scene->document()->uuid()))
+        if (!scene->document() || !mScope->containsPage(scene->document()->uuid(), scene->uuid()))
         {
-            fail(id, "CONTEXT_CHANGED", "The active document is outside the native work scope.");
+            fail(id, "CONTEXT_CHANGED", "The active page is outside the native work scope.");
             return;
         }
         const int tool = toolNames.indexOf(parameters.value("tool").toString());
@@ -393,8 +393,9 @@ QJsonObject UBOpenBoardAPI::state() const
     snapshot.insert("pageSize", pageSize.isValid()
                     ? QJsonValue(QJsonObject{{"width", pageSize.width()}, {"height", pageSize.height()}})
                     : QJsonValue(QJsonValue::Null));
-    // Without an observer the page is outside the work scope of this host.
-    const auto* observer = scene ? mObjectObservers.value(scene.get()) : nullptr;
+    // The selection is page content: only reported for a page inside the work scope of this host.
+    const bool inScope = scene && scene->document() && mScope->containsPage(scene->document()->uuid(), scene->uuid());
+    const auto* observer = inScope ? mObjectObservers.value(scene.get()) : nullptr;
     snapshot.insert("selection", observer && observer->snapshot().error.isEmpty()
                     ? QJsonValue(observer->selection()) : QJsonValue(QJsonValue::Null));
     snapshot.insert("sequence", static_cast<double>(mSequence));

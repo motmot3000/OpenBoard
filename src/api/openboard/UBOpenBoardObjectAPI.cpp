@@ -202,6 +202,12 @@ std::shared_ptr<UBGraphicsScene> UBOpenBoardAPI::requireScene(const QString& req
         fail(requestId, "INVALID_ARGUMENT", "The page identity is invalid.");
         return {};
     }
+    // Checked before loading, so that a page outside the scope is neither loaded nor revealed.
+    if (!mScope->containsPage(document->proxy()->uuid(), identity))
+    {
+        fail(requestId, "NOT_FOUND", "The page is not available in this work scope.");
+        return {};
+    }
     const int index = document->toc()->findUuid(identity);
     if (index < 0)
     {
@@ -248,7 +254,7 @@ std::shared_ptr<UBGraphicsScene> UBOpenBoardAPI::requireScene(const QString& req
 
 UBAPIObjectObserver* UBOpenBoardAPI::observeScene(const std::shared_ptr<UBGraphicsScene>& scene)
 {
-    if (!scene || !scene->document() || !mScope->document(scene->document()->uuid()))
+    if (!scene || !scene->document() || !mScope->containsPage(scene->document()->uuid(), scene->uuid()))
         return nullptr;
     if (auto* existing = mObjectObservers.value(scene.get()))
         return existing;
@@ -266,7 +272,9 @@ UBAPIObjectObserver* UBOpenBoardAPI::observeScene(const std::shared_ptr<UBGraphi
         const auto target = weakScene.lock();
         if (!target || !target->document())
             return;
-        const auto document = mScope->document(target->document()->uuid());
+        const auto document = mScope->containsPage(target->document()->uuid(), target->uuid())
+            ? mScope->document(target->document()->uuid())
+            : nullptr;
         if (!document || !document->isPageStructureReady())
             return;
         const int index = document->toc()->findUuid(target->uuid());

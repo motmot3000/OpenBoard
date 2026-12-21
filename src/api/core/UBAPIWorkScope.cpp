@@ -41,7 +41,7 @@ bool UBAPIWorkScope::adoptDocument(const std::shared_ptr<UBDocument>& document)
     return true;
 }
 
-void UBAPIWorkScope::setScopedDocument(const std::shared_ptr<UBDocument>& document)
+void UBAPIWorkScope::setScopedDocument(const std::shared_ptr<UBDocument>& document, const QUuid& pageId)
 {
     if (!mValid)
     {
@@ -49,6 +49,7 @@ void UBAPIWorkScope::setScopedDocument(const std::shared_ptr<UBDocument>& docume
     }
 
     mDocuments.clear();
+    mPage = pageId;
 
     if (document && document->proxy() && !document->proxy()->uuid().isNull())
     {
@@ -64,6 +65,11 @@ std::shared_ptr<UBDocument> UBAPIWorkScope::document(const QUuid& id) const
     if (!document || document->proxy()->uuid() != id || !QFileInfo(document->proxy()->persistencePath()).isDir())
         return {};
     return document;
+}
+
+bool UBAPIWorkScope::containsPage(const QUuid& documentId, const QUuid& pageId) const
+{
+    return document(documentId) && (mPage.isNull() || mPage == pageId);
 }
 
 QString UBAPIWorkScope::adoptFolder(const QModelIndex& folder)
@@ -90,7 +96,7 @@ std::function<bool()> UBAPIWorkScope::pageGuard(const QUuid& documentId, const Q
     return [owner, documentId, pageId]
     {
         const auto scope = owner.lock();
-        const auto document = scope ? scope->document(documentId) : nullptr;
+        const auto document = scope && scope->containsPage(documentId, pageId) ? scope->document(documentId) : nullptr;
         return document && document->isPageStructureReady() && document->toc()->findUuid(pageId) >= 0;
     };
 }
