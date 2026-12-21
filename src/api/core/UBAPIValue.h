@@ -25,6 +25,8 @@
 #include <QColor>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QTransform>
+#include <cmath>
 
 /**
  * Shared JSON schema fragments and value conversions for the native API.
@@ -36,6 +38,31 @@
 namespace UBAPIValue
 {
     inline QJsonObject number() { return {{"type", "number"}}; }
+    constexpr double MaximumCoordinate = 1000000;
+    inline QJsonObject coordinate()
+    {
+        return {{"type", "number"}, {"minimum", -MaximumCoordinate}, {"maximum", MaximumCoordinate}};
+    }
+
+    // Check both directions: a nearly singular shear can have two short axes
+    // but still expand a single view pixel into an enormous local rectangle.
+    inline bool validSceneTransform(const QTransform& transform)
+    {
+        const auto boundedAxes = [](const QTransform& matrix)
+        {
+            return std::hypot(matrix.m11(), matrix.m12()) <= 10000
+                && std::hypot(matrix.m21(), matrix.m22()) <= 10000;
+        };
+        if (transform.m13() != 0 || transform.m23() != 0 || transform.m33() != 1
+            || !boundedAxes(transform) || std::abs(transform.dx()) > MaximumCoordinate
+            || std::abs(transform.dy()) > MaximumCoordinate)
+        {
+            return false;
+        }
+        bool invertible = false;
+        const auto inverse = transform.inverted(&invertible);
+        return invertible && boundedAxes(inverse);
+    }
     inline QJsonObject string() { return {{"type", "string"}}; }
     inline QJsonObject boolean() { return {{"type", "boolean"}}; }
     inline QJsonObject stringArray() { return {{"type", "array"}, {"items", string()}}; }
@@ -64,12 +91,13 @@ namespace UBAPIValue
     }
     inline QJsonObject frameSchema(bool required = true)
     {
-        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
-            {"width", number()}, {"height", number()}}, required ? QStringList{"x", "y", "width", "height"} : QStringList{});
+        return UBAPIRequestDispatcher::objectSchema({{"x", coordinate()}, {"y", coordinate()},
+            {"width", coordinate()}, {"height", coordinate()}},
+            required ? QStringList{"x", "y", "width", "height"} : QStringList{});
     }
     inline QJsonObject pointSchema()
     {
-        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()}}, {"x", "y"});
+        return UBAPIRequestDispatcher::objectSchema({{"x", coordinate()}, {"y", coordinate()}}, {"x", "y"});
     }
     inline QJsonObject shapeKindSchema()
     {
@@ -78,23 +106,23 @@ namespace UBAPIValue
     inline QJsonObject shapeGeometrySchema()
     {
         return UBAPIRequestDispatcher::objectSchema({
-            {"x", number()}, {"y", number()}, {"width", number()}, {"height", number()},
-            {"x1", number()}, {"y1", number()}, {"x2", number()}, {"y2", number()},
+            {"x", coordinate()}, {"y", coordinate()}, {"width", coordinate()}, {"height", coordinate()},
+            {"x1", coordinate()}, {"y1", coordinate()}, {"x2", coordinate()}, {"y2", coordinate()},
             {"points", QJsonObject{{"type", "array"}, {"items", pointSchema()}, {"minItems", 2}, {"maxItems", 1024}}},
-            {"cx", number()}, {"cy", number()}, {"radius", number()},
-            {"startAngle", number()}, {"spanAngle", number()}
+            {"cx", coordinate()}, {"cy", coordinate()}, {"radius", coordinate()},
+            {"startAngle", coordinate()}, {"spanAngle", coordinate()}
         });
     }
     inline QJsonObject shapeStyleSchema()
     {
         return UBAPIRequestDispatcher::objectSchema({{"outline", colorSchema()}, {"fill", colorSchema()},
-                                                     {"thickness", number()}});
+                                                     {"thickness", coordinate()}});
     }
     // Upper-left placement with natural dimensions when width and height are both omitted.
     inline QJsonObject naturalFrameSchema()
     {
-        return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
-            {"width", number()}, {"height", number()}}, {"x", "y"});
+        return UBAPIRequestDispatcher::objectSchema({{"x", coordinate()}, {"y", coordinate()},
+            {"width", coordinate()}, {"height", coordinate()}}, {"x", "y"});
     }
     inline QJsonObject textStyleSchema()
     {

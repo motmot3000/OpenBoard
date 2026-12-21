@@ -28,6 +28,7 @@
 
 
 #include "UBFileSystemUtils.h"
+#include <QSaveFile>
 #include "core/UBApplicationProfile.h"
 
 #include <QtGui>
@@ -60,6 +61,18 @@ UBFileSystemUtils::~UBFileSystemUtils()
     // NOOP
 }
 
+
+bool UBFileSystemUtils::isValidFileName(const QString& name)
+{
+    return !name.trimmed().isEmpty() && name.size() <= 255 && name != "." && name != ".."
+        && !name.contains('/') && !name.contains('\\') && !name.contains(QChar::Null);
+}
+
+bool UBFileSystemUtils::writeFileAtomically(const QString& path, const QByteArray& data)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
 
 QString UBFileSystemUtils::removeLocalFilePrefix(QString input)
 {

@@ -81,6 +81,14 @@
         const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         const inlineImg = await success(api.addObject({...target, source: {url: tinyPng}, geometry: {x: 15, y: 25}}));
         assert(inlineImg.object && inlineImg.object.type === "image", "Inline data:image/png addObject failed.");
+        const oversized = {source: {url: tinyPng}, geometry: {x: 0, y: 0, width: 500000, height: 20}};
+        const beforeOversized = (await success(api.getState())).history.index;
+        await error(api.addObject({...target, ...oversized}), "INVALID_ARGUMENT");
+        await error(api.addObjects({...target, objects: [
+            {type: "object", source: {url: files.image}, geometry}, {type: "object", ...oversized}
+        ]}), "INVALID_ARGUMENT");
+        assert((await objects()).length === 2 && (await success(api.getState())).history.index === beforeOversized,
+            "Out-of-range image scaling changed the page or history.");
         await error(api.addObject({...target, source: {url: "data:text/plain;base64,aGVsbG8="}, geometry: {x: 0, y: 0}}), "UNSUPPORTED");
         await success(api.showNotification({message: "API smoke notification"}));
         await success(api.triggerAction({actionId: "library.showMetadata", parameters: {metadata: {Title: "Smoke"}}}));
@@ -234,6 +242,11 @@
             "setView({fit: 'content'}) did not frame page annotations: " + JSON.stringify(contentFit));
         assert(events.slice(viewEventIndex).some(event => event.type === "viewChanged" && event.origin === "api"),
             "setView({fit: 'content'}) did not publish an API viewChanged event.");
+        const resizeFrom = events.length;
+        assert(await native("runContentInteraction", "resizeView"), "Cannot resize the board view.");
+        const resizeEvents = events.slice(resizeFrom).filter(event => event.type === "viewChanged");
+        assert(resizeEvents.length && resizeEvents.every(event => event.origin === "system" && event.requestId === null),
+            "Automatic viewport adjustment must have system origin.");
         await success(api.goToPage(target));
         const fitCleanupPages = await success(api.getPages({documentId}));
         await success(api.deletePage({...fitTarget, expectedRevision: fitCleanupPages.documentRevision, confirmation: "none"}));
@@ -271,6 +284,7 @@
         const map = catalog.resources[0];
         const cleanup = await native("checkSessionCleanup", map.resourceId, files.image);
         assert(cleanup.ok, cleanup.message);
+        const themeFrom = events.length;
         const widgetCheck = await new Promise(resolve => {
             const onDone = result => {
                 fixture.bundledWidgetCheckFinished.disconnect(onDone);
@@ -280,9 +294,16 @@
             fixture.startBundledWidgetCheck();
         });
         assert(widgetCheck.ok, widgetCheck.message || "Live bundled widget checks failed.");
+        assert(events.slice(themeFrom).some(event => event.type === "settingsChanged" && event.data.theme === "dark"
+            && event.origin === "system" && event.requestId === null), "Theme change lost its system origin.");
+        const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const vector = (await success(add({resourceId: map.resourceId}))).object;
         assert(vector.type === "svg" && vector.resourceId === map.resourceId && vector.resourceOrigin === map.url,
             "Catalog insertion lost its source identity.");
+        await historyAction("undo");
+        await error(api.getObject({...target, objectId: vector.objectId}), "NOT_FOUND");
+        await historyAction("redo");
+        assert((await get(vector.objectId)).resourceId === map.resourceId, "Redo lost the resource identity.");
         const start = events.length;
         assert(await native("insertNativeResource", map.resourceId), "Native library insertion failed.");
         const nativeMap = (await objects()).find(object => object.objectId !== vector.objectId && object.resourceId === map.resourceId);
@@ -318,7 +339,6 @@
         assert((await get(image.objectId)).hiddenOnDisplay === true, "Image hiddenOnDisplay did not survive page reload.");
         await success(api.updateObject({...target, objectId: image.objectId, changes: {hiddenOnDisplay: false}}));
         // Adding background resources replaces any prior background with clean undo/redo and persistence.
-        const historyAction = async act => assert(await native("runContentInteraction", act), "Cannot " + act);
         const bgImg = (await success(api.addObject({...target, source: {url: files.image}, geometry: {x: 0, y: 0}, background: true}))).object;
         assert(bgImg.role === "background" && bgImg.protection.background
             && JSON.stringify(bgImg.operations) === JSON.stringify(["background"]),
@@ -518,6 +538,12 @@
         assert(renamedFolder.folderId === folder.folderId && renamedFolder.name === folderName
             && renamedFolders.some(entry => entry.folderId === folder.folderId && entry.name === folderName),
             "The renamed folder lost its identity or its name.");
+        const legacy = await success(action("document.import", {folderId: folder.folderId, url: files.legacy}));
+        assert(legacy.pageIds.length === 1 && legacy.pageIds[0] === "11111111-2222-4333-8444-555555555555",
+            "Legacy archive without a TOC lost its page identity.");
+        const legacyPage = await success(api.getObjects({documentId: legacy.documentId, pageId: legacy.pageIds[0]}));
+        assert(legacyPage.objects.some(item => item.type === "text" && item.text === "Legacy text" && item.objectId),
+            "The legacy text was not restored as an addressable text object.");
         const unauthorized = new URL("unauthorized.pdf", new URL("../", files.pdf)).toString();
         await error(action("document.export", {documentId, format: "pdf", url: unauthorized}), "INVALID_ARGUMENT");
         for (const format of ["pdf", "openboard"]) {
@@ -525,9 +551,20 @@
             assert(exported.bytes > 100, "Export reported success without a file.");
             const loaded = await success(action("document.import", {folderId: folder.folderId, url: exported.url}));
             assert(loaded.documentId !== documentId, "Import reused the source document identity.");
-            assert(loaded.pageIds.length === (await success(api.getPages({documentId}))).pages.length, "Document import lost pages.");
-            for (const original of (await success(api.getPages({documentId}))).pages)
-                await success(api.getObjects({documentId, pageId: original.pageId}));
+            const originals = (await success(api.getPages({documentId}))).pages;
+            assert(originals.some(page => page.pageId === target.pageId), "The source page is missing before import comparison.");
+            assert(loaded.pageIds.length === originals.length, "Document import lost pages.");
+            for (const [index, pageId] of loaded.pageIds.entries()) {
+                const restored = await success(api.getObjects({documentId: loaded.documentId, pageId}));
+                if (format === "openboard" && originals[index].pageId === target.pageId) {
+                    assert(restored.objects.some(item => item.objectId === seededWidget.objectId && item.type === "widget"),
+                        "The imported archive lost the seeded widget.");
+                    assert(restored.objects.some(item => item.objectId === image.objectId && item.type === "image"
+                        && Math.abs(item.geometry.width - 360) < 0.01), "The imported archive lost the resized image.");
+                    assert(restored.objects.some(item => item.objectId === audio.objectId && item.type === "audio"),
+                        "The imported archive lost the audio object.");
+                }
+            }
         }
         // Selected-page PDF export and full-resolution single-page PNG export.
         const pdfSubset = await success(action("document.export", {

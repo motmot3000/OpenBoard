@@ -524,7 +524,7 @@ namespace
 
         auto* shape = dynamic_cast<UBGraphicsShapeItem*>(item);
         auto* text = dynamic_cast<UBGraphicsTextItem*>(item);
-        QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", number()},
+        QJsonObject geometryProperties{{"sceneTransform", QJsonObject{{"type", "array"}, {"items", coordinate()},
             {"minItems", 9}, {"maxItems", 9}}}};
         QStringList coordinates;
         if (shape)
@@ -559,7 +559,7 @@ namespace
         }
         for (const auto& key : coordinates)
         {
-            geometryProperties.insert(key, number());
+            geometryProperties.insert(key, coordinate());
         }
         QJsonObject properties{{"geometry", UBAPIRequestDispatcher::objectSchema(geometryProperties)}};
         if (UBGraphicsItem::Delegate(item))
@@ -568,7 +568,7 @@ namespace
         }
         if (shape)
         {
-            QJsonObject style{{"outline", colorSchema()}, {"thickness", number()}};
+            QJsonObject style{{"outline", colorSchema()}, {"thickness", coordinate()}};
             if (UBGraphicsShapeItem::hasFill(shape->definition().kind))
             {
                 style.insert("fill", colorSchema());
@@ -735,6 +735,12 @@ namespace
             sceneTransform = QTransform(matrix[0].toDouble(), matrix[1].toDouble(), matrix[2].toDouble(),
                                         matrix[3].toDouble(), matrix[4].toDouble(), matrix[5].toDouble(),
                                         matrix[6].toDouble(), matrix[7].toDouble(), matrix[8].toDouble());
+            if (!validSceneTransform(sceneTransform))
+            {
+                errorCode = "INVALID_ARGUMENT";
+                errorMessage = "The scene transform must be bounded, affine and invertible.";
+                return false;
+            }
         }
         const bool applyTransform = !geometry.isEmpty() && (!shape || geometry.contains("sceneTransform"));
         if (!shape)
@@ -765,10 +771,10 @@ namespace
                                                         geometry.value("y").toDouble(origin.y()) - origin.y());
         }
         const bool parentInvertible = !item->parentItem() || item->parentItem()->sceneTransform().isInvertible();
-        if (!parentInvertible || !sceneTransform.isAffine() || !sceneTransform.isInvertible())
+        if (!parentInvertible || (applyTransform && !validSceneTransform(sceneTransform)))
         {
             errorCode = "INVALID_ARGUMENT";
-            errorMessage = "The scene transform must be affine and invertible.";
+            errorMessage = "The resulting transform must be bounded, affine and invertible.";
             return false;
         }
 

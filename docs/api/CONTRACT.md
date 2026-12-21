@@ -81,6 +81,13 @@ active document.
 - **Revisions:** structural page mutations require `expectedRevision`; stale
   revisions fail with `CONTEXT_CHANGED`.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
+  Input frame coordinates, shape coordinates (including points, centers, radii and arc angles),
+  thickness, view centers and transform translations
+  have absolute value at most 1,000,000. Dimensions and thickness must be positive.
+  `geometry.sceneTransform` is an invertible affine matrix `[a,b,0,c,d,0,x,y,1]`.
+  Each axis vector of the matrix and its inverse has length at most 10,000. This scale limit
+  also applies to transforms computed when resizing objects, strokes and resources.
+  Out-of-range geometry returns `INVALID_ARGUMENT` before the edit enters the undo stack.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
 ## 4. Commands (46)
@@ -146,7 +153,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | Command | Profiles | Notes |
 |---|---|---|
 | `getObjects({ documentId, pageId, types?, area?, selectedOnly? })` | Board | Snapshot of page objects and logical strokes, bottom to top. The optional filters keep the objects whose `type` is in `types` (1 or more `objectTypes`), whose `bounds` touch `area` (`{ x, y, width, height }` in scene coordinates, positive size, edges included) and, with `selectedOnly: true`, that are selected; filters combine and keep the order |
-| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor (`editableProperties` and `operations` are empty when protected) |
+| `getObject({ documentId, pageId, objectId })` | Board | Single object descriptor; see `operations` below for the exceptions that let protected objects be unlocked or returned to the content layer |
 | `addShape({ documentId, pageId, shape, geometry, style? })` | Board | `rect`/`ellipse`/`triangle` (`{ x, y, width, height }`), `line`/`arrow` (`{ x1, y1, x2, y2 }`), `polygon` (`{ points }` with 3..1024 vertices), `polyline` (`{ points }` with 2..1024 vertices), `circle` (`{ cx, cy, radius }`), or `arc` (`{ cx, cy, radius, startAngle, spanAngle }` in degrees, 0° at 3 o'clock, counter-clockwise positive, `0 < \|spanAngle\| <= 360`); style `{ outline?, fill?, thickness? }` (`fill` is `UNSUPPORTED` on `line`, `arrow`, `polyline` and `arc`) |
 | `addText({ documentId, pageId, text? \| runs?, geometry, style? })` | Board | Frame `{ x, y, width, height }`, either plain `text` or structured `runs: [{ text, style? }]` (1..1024 runs, mutually exclusive with `text`; plain strings only, never HTML), optional base `style` (`fontFamily`, `fontSize`, `bold`, `italic`, `underline`, `color`, `align`: `left`, `center`, `right`, `justify`); each run inherits omitted properties from base `style` |
 | `addStroke({ documentId, pageId, points, tool?, color?, width? })` | Board | Native freehand stroke from 2..4096 bounded scene points `{ x, y }` (`\|x\|, \|y\| <= 1000000`), optional `tool` (`"pen"` default or `"marker"`), `color` (defaults to the active tool color for the page background) and `width` (`0 < width <= 1000`, defaults to the active tool width); integrates with native undo, selection, grouping, eraser and persistence, and emits `objectCreated` and `strokeCommitted` with `origin: "api"` |
@@ -242,6 +249,10 @@ Each event carries `{ sequence, type, sessionId, attemptId, documentId, pageId, 
   `operationFinished`, `mediaStateChanged`
 - **Widget-capable profiles (scoped strictly to the owning widget bridge):**
   `widgetEntered`, `widgetLeft`, `widgetRemoving`, `widgetDropped`
+
+Automatic view adjustments during layout emit `viewChanged` with origin
+`system` and a null `requestId`. A resize triggered synchronously by an API
+command retains that command's origin and request ID.
 
 `objectChanged` carries `{ object, phase, interaction, changedProperties }`.
 `phase` is `end` once the change is committed by a gesture, a command, an undo

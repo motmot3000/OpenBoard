@@ -49,7 +49,6 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
-#include <QSaveFile>
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QUndoStack>
@@ -77,6 +76,26 @@ struct PreparedItem {
     std::unique_ptr<QGraphicsItem> item;
     QStringList files;
     bool committed = false;
+
+    bool prepareFrame(bool sized, double width, double height)
+    {
+        if (!item || item->boundingRect().isEmpty())
+        {
+            return false;
+        }
+        if (sized)
+        {
+            const QRectF frame = item->boundingRect();
+            const auto transform = QTransform::fromScale(width / frame.width(), height / frame.height());
+            if (!UBAPIValue::validSceneTransform(transform))
+            {
+                return false;
+            }
+            item->setTransform(transform);
+        }
+        return true;
+    }
+
     ~PreparedItem()
     {
         item.reset();
@@ -94,8 +113,10 @@ struct PreparedItem {
             return file.open(QIODevice::ReadOnly) && file.readAll() == bytes && file.error() == QFile::NoError;
         }
         if (!QDir().mkpath(info.absolutePath())) return false;
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) return false;
+        if (!UBFileSystemUtils::writeFileAtomically(path, bytes))
+        {
+            return false;
+        }
         files.append(path);
         return true;
     }
@@ -572,9 +593,9 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             fail(id, errorCode, errorMessage);
             return;
         }
-        // One throwaway context object per insertion: the timeout, the content-loaded
-        // signals and the connection teardown all funnel into the single-shot callback.
-        auto* operation = new QObject(this);
+        // Own the timeout: a Qt 5 static singleShot can retain the scene and its
+        // WebEngine pages past profile shutdown even after the context is gone.
+        auto* operation = new QTimer(this);
         auto done = std::make_shared<bool>(false);
         const auto insert = [this, id, args, scene, prepared, operation, done, geometry, sized, width, height, url, sourceId, camera](bool loaded) {
             if (*done) return;
@@ -588,10 +609,11 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
                 fail(id, "CONTEXT_CHANGED", "The target page was reloaded during resource loading."); return;
             }
             auto* item = prepared->item.get();
-            const QRectF frame = item->boundingRect();
-            if (frame.isEmpty()) { fail(id, "INVALID_ARGUMENT", "The resource has an empty frame."); return; }
-            if (sized)
-                item->setTransform(QTransform::fromScale(width / frame.width(), height / frame.height()));
+            if (!prepared->prepareFrame(sized, width, height))
+            {
+                fail(id, "INVALID_ARGUMENT", "The resource frame is empty or its scale is out of range.");
+                return;
+            }
             item->setPos(geometry.value("x").toDouble(), geometry.value("y").toDouble());
             item->setFlag(QGraphicsItem::ItemIsMovable);
             item->setFlag(QGraphicsItem::ItemIsSelectable);
@@ -638,7 +660,9 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             }
         };
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-        QTimer::singleShot(30000, operation, [insert] { insert(false); });
+        connect(operation, &QTimer::timeout, operation, [insert] { insert(false); });
+        operation->setSingleShot(true);
+        operation->start(30000);
         if (auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(prepared->item.get())) {
             for (auto it = initialWidgetData.constBegin(); it != initialWidgetData.constEnd(); ++it)
             {
@@ -917,7 +941,7 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
     state->entries = std::move(entries);
     state->remaining = asyncCount;
 
-    auto* operation = new QObject(this);
+    auto* operation = new QTimer(this);
     connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
     const auto valid = mScope->pageGuard(QUuid(documentId), scene->uuid());
 
@@ -963,10 +987,10 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
         }
         for (const auto& slot : state->entries)
         {
-            if (slot.isResource && (!slot.prepared || !slot.prepared->item || slot.prepared->item->boundingRect().isEmpty()))
+            if (slot.isResource && (!slot.prepared || !slot.prepared->prepareFrame(slot.sized, slot.width, slot.height)))
             {
                 state->entries.clear();
-                fail(id, "INVALID_ARGUMENT", "The resource has an empty frame.");
+                fail(id, "INVALID_ARGUMENT", "The resource frame is empty or its scale is out of range.");
                 return;
             }
         }
@@ -987,11 +1011,6 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
                 auto* item = slot.prepared->item.get();
                 if (slot.isResource)
                 {
-                    const QRectF frame = item->boundingRect();
-                    if (slot.sized)
-                    {
-                        item->setTransform(QTransform::fromScale(slot.width / frame.width(), slot.height / frame.height()));
-                    }
                     item->setPos(slot.geometry.value("x").toDouble(), slot.geometry.value("y").toDouble());
                     item->setFlag(QGraphicsItem::ItemIsMovable);
                     item->setFlag(QGraphicsItem::ItemIsSelectable);
@@ -1059,10 +1078,12 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
 
     if (asyncCount > 0)
     {
-        QTimer::singleShot(30000, operation, [failBatch]
+        connect(operation, &QTimer::timeout, operation, [failBatch]
         {
             failBatch("IO_ERROR", "The batch resource load timed out.");
         });
+        operation->setSingleShot(true);
+        operation->start(30000);
     }
 
     for (int index = 0; index < state->entries.size(); ++index)

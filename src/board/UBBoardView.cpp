@@ -1857,6 +1857,10 @@ void UBBoardView::dropEvent (QDropEvent *event)
 
 void UBBoardView::resizeEvent (QResizeEvent * event)
 {
+    // Recentring during layout is not a pan gesture. Preserve an initiating
+    // API request when the resize is synchronous with a command.
+    const auto change = UBNativeChangeScope::current();
+    UBNativeChangeScope origin(change.origin == UBNativeChange::Origin::User ? UBNativeChange::system() : change);
     const qreal maxWidth = width () * 10;
     const qreal maxHeight = height () * 10;
 

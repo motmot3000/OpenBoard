@@ -33,7 +33,6 @@
 #include <QGraphicsView>
 #include <QJsonArray>
 #include <QMimeData>
-#include <QSaveFile>
 #include <QUrl>
 #include <QXmlStreamWriter>
 #include <cmath>
@@ -443,8 +442,7 @@ void UBOpenBoardAPI::onWidgetDownloadFinished(bool success, sDownloadFileDesc de
                                  + QLatin1Char('.') + extension;
     const QString destPath = ownFolder + QLatin1Char('/') + relativePath;
 
-    QSaveFile destFile(destPath);
-    if (!destFile.open(QIODevice::WriteOnly) || destFile.write(data) != data.size() || !destFile.commit())
+    if (!UBFileSystemUtils::writeFileAtomically(destPath, data))
     {
         return;
     }

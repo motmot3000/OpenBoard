@@ -1171,8 +1171,7 @@ UBAPIHostProfile UBGraphicsW3CWidgetItem::apiHostProfile() const
 
 QString UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(const QString& html, const QDir& pDir, const QSize& sizeHint, const QString& pName)
 {
-    if (pName.trimmed().isEmpty() || pName == "." || pName == ".." || pName.contains('/') ||
-        pName.contains('\\') || pName.contains(QChar::Null) || !pDir.exists())
+    if (!UBFileSystemUtils::isValidFileName(pName) || !pDir.exists())
         return {};
     QString widgetPath = pDir.path() + "/" + pName + ".wgt";
     widgetPath = UBFileSystemUtils::nextAvailableFileName(widgetPath);

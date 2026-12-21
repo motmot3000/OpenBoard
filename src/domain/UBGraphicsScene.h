@@ -153,9 +153,9 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         void endContentChange();
         void notifyContentChange();
         void flushContentChanges();
-    bool isContentChangeInProgress() const { return mContentChangeDepth != 0; }
-    UBNativeChange contentChange() const { return mContentChange; }
-    ContentGesture contentGesture() const { return mContentGesture; }
+        bool isContentChangeInProgress() const { return mContentChangeDepth != 0; }
+        UBNativeChange contentChange() const { return mContentChange; }
+        ContentGesture contentGesture() const { return mContentGesture; }
         void initStroke(const UBNativeChange& change);
 
         void leaveEvent (QEvent* event);

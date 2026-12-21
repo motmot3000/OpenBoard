@@ -22,6 +22,7 @@
 #pragma once
 
 #include <QString>
+#include <QLockFile>
 #include <QTemporaryDir>
 
 #include <memory>
@@ -45,6 +46,7 @@ private:
     Q_DISABLE_COPY(UBApplicationProfile)
 
     QTemporaryDir mDirectory;
+    QLockFile mLifetimeLock;
     mutable QString mSettingsFile;
     static const UBApplicationProfile* sCurrent;
 };

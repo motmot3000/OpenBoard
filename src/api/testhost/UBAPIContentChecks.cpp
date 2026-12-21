@@ -24,6 +24,7 @@
 #include <QAction>
 
 #include "board/UBBoardController.h"
+#include "board/UBBoardView.h"
 #include "core/UBApplication.h"
 #include "core/UBApplicationProfile.h"
 #include "domain/UBGraphicsItemDelegate.h"
@@ -56,6 +57,14 @@ bool UBAPITestBridge::runContentInteraction(const QString& action)
     if (mGestureScene || scene->isContentChangeInProgress())
         return false;
 
+    if (action == "resizeView")
+    {
+        auto* view = UBApplication::boardController->controlView();
+        const auto original = view->size();
+        view->resize(original + QSize(32, 16));
+        view->resize(original);
+        return true;
+    }
     if (action == "beginPen")
     {
         UBApplication::mainWindow->actionPen->trigger();

@@ -1,0 +1,8 @@
+<!-- Legacy 4.2 text encoding, before itemTextContent and persistent object IDs. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:ub="http://uniboard.mnemis.com/document"
+     ub:version="4.2.0" ub:uuid="11111111-2222-4333-8444-555555555555"
+     width="1024" height="768" viewBox="-512 -384 1024 768">
+    <text width="240" height="80" transform="matrix(1 0 0 1 20 40)">
+        <font face="Sans Serif" color="#012345">Legacy text</font>
+    </text>
+</svg>
