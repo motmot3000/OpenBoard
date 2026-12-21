@@ -156,6 +156,10 @@ std::shared_ptr<UBGraphicsScene> UBDocument::createPage(int index, bool saveToc,
     auto scene = persistence->createDocumentSceneAt(mProxy, pageId, false, useUndoRedoStack);
     mToc->setUuid(index, scene->uuid());
     mToc->setAssets(index, {});
+    if (options.prepareScene)
+    {
+        options.prepareScene(*scene);
+    }
 
     if (saveToc)
     {

@@ -135,7 +135,7 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `goToPage({ documentId, pageId })` | Internal | Activates target page by identity |
 | `nextPage({ documentId, fromPageId })` | Internal | Fails with `CONTEXT_CHANGED` or `OUT_OF_RANGE` |
 | `previousPage({ documentId, fromPageId })` | Internal | Symmetric backward navigation |
-| `insertPage({ documentId, index, expectedRevision })` | Internal | Preserves active page by identity |
+| `insertPage({ documentId, index, expectedRevision, background? })` | Internal | Preserves active page by identity. `background` takes the fields of `setBackground` (`dark`, `ruling`, `type`, `intermediateLines`, `gridSize`) with the same rules; omitted fields keep the default of a new page. The page is saved with it before `pagesChanged` |
 | `movePage({ documentId, pageId, toIndex, expectedRevision })` | Internal | Final index in `[0, count - 1]` |
 | `copyPage({ documentId, pageId, toIndex, expectedRevision })` | Internal | Returns `pageId`, `index`, `documentRevision`, `objectIdMap` |
 | `deletePage({ documentId, pageId, expectedRevision, confirmation? })` | Internal | `confirmation` defaults to `"ask"`; `"none"` is `test-host` only |
@@ -208,9 +208,11 @@ siblings, `objectChanged` reports those whose position changed; read
 | `removeWidgetFile({ path })` | Widgets, `test-host` | Deletes a regular file strictly inside the widget's own directory (rejects `..`, absolute paths, symlinks, `config.xml`, main HTML) |
 | `resizeWidget({ width, height })` | Widgets, `test-host` | Positive bounded dimensions (`1..16384`); resizes both page item and floating `UBToolWidget` frame |
 
-## 5. Actions (`triggerAction`, 25)
+## 5. Actions (`triggerAction`, 28)
 
-- **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`
+- **Documents & folders (`Internal`):** `folder.create`, `document.create`, `document.move`, `document.import`, `document.export`, `document.rename`, `document.duplicate`, `folder.rename`
+  - `document.rename({ documentId, name })` and `folder.rename({ folderId, name })` follow the rename editor of the documents interface: root, built-in or trashed items answer `PROTECTED_CONTENT`, and a name already used by an item of the same kind in the same folder answers `INVALID_ARGUMENT`. A renamed folder keeps its `folderId`.
+  - `document.duplicate({ documentId })` saves the document, copies it into the same folder like the documents interface and returns the copy `{ documentId, name, pageIds, documentRevision }`; a document in the trash answers `UNAVAILABLE`.
 - **Library (`Internal`):** `library.import`, `library.setFavorite`, `library.saveObject`
 - **Library metadata (`Board`, `library-search`):** `library.showMetadata({ metadata })` — displays key/value metadata in the library inspector (1..64 string entries)
 - **Capture & media (`Internal`):** `capture.start`, `media.play`, `media.pause`, `media.stop`

@@ -30,11 +30,13 @@
 #include <QUuid>
 
 #include <memory>
+#include <optional>
 
 class QGraphicsSceneDragDropEvent;
 class QMimeData;
 class QUndoCommand;
 class UBAPIWorkScope;
+class UBBackgroundRuling;
 class UBDocument;
 class UBGraphicsScene;
 class UBAPIObjectObserver;
@@ -125,6 +127,15 @@ private:
     QJsonObject panelTabs() const;
     QJsonObject backgroundState() const;
     QJsonArray backgroundCatalog() const;
+    // Background properties shared by setBackground and insertPage; only supplied ones change.
+    struct BackgroundRequest
+    {
+        std::optional<bool> dark;
+        std::optional<const UBBackgroundRuling*> ruling;
+        std::optional<int> gridSize;
+    };
+    QJsonObject backgroundProperties() const;
+    std::optional<BackgroundRequest> backgroundRequest(const QString& requestId, const QJsonObject& args);
     QJsonObject toolCapabilities() const;
     QJsonObject actionCapabilities() const;
     QJsonArray workFolders() const;

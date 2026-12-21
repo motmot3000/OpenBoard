@@ -182,6 +182,22 @@
         await error(api.setBackground({...target, type: "plain", intermediateLines: true}), "NOT_FOUND");
         await error(api.setBackground({...target, gridSize: gridSchema.minimum - 1}), "INVALID_ARGUMENT");
         await error(api.setBackground({...target, gridSize: gridSchema.maximum + 1}), "INVALID_ARGUMENT");
+        // A page is inserted with its background; a refused background inserts nothing.
+        const backgroundPages = await success(api.getPages({documentId}));
+        const backgroundInsertion = {documentId, index: backgroundPages.pages.length, expectedRevision: backgroundPages.documentRevision};
+        await error(api.insertPage({...backgroundInsertion, background: {ruling: "none", type: "plain"}}), "INVALID_ARGUMENT");
+        assert((await success(api.getPages({documentId}))).documentRevision === backgroundPages.documentRevision,
+            "A refused page background still inserted a page.");
+        const backgroundPage = await success(api.insertPage({...backgroundInsertion,
+            background: {dark: !reloadedBg.dark, type: "crossed", gridSize: 40}}));
+        const backgroundTarget = {documentId, pageId: backgroundPage.pageId};
+        await success(api.goToPage(backgroundTarget));
+        const insertedBg = (await success(api.getState())).background;
+        assert(insertedBg.dark === !reloadedBg.dark && insertedBg.type === "crossed" && insertedBg.gridSize === 40,
+            "The inserted page lost its background: " + JSON.stringify(insertedBg));
+        await success(api.goToPage(target));
+        const backgroundCleanup = await success(api.getPages({documentId}));
+        await success(api.deletePage({...backgroundTarget, expectedRevision: backgroundCleanup.documentRevision, confirmation: "none"}));
         const view = await success(api.setView({...target, zoom: 1.5, center: {x: 50, y: 40}}));
         assert(Math.abs(view.zoom - 1.5) < 0.001, "Zoom is not absolute.");
         const visible = view.visibleBounds;
@@ -483,6 +499,24 @@
         const moved = await success(action("document.move", {documentId: document.documentId, folderId: folder.folderId,
             expectedFolderId: initial.folders[0].folderId, expectedRevision: movedPages.documentRevision}));
         assert(moved.folderId === folder.folderId, "The document move result lost its parent identity.");
+        // Renaming and duplicating follow the documents interface.
+        for (const actionId of ["document.rename", "document.duplicate", "folder.rename"]) {
+            assert(capabilities.actions[actionId], "Missing action capability: " + actionId);
+        }
+        const renamed = await success(action("document.rename", {documentId: document.documentId, name: "API renamed"}));
+        assert(renamed.documentId === document.documentId && renamed.name === "API renamed", "The document was not renamed.");
+        await error(action("document.rename", {documentId: document.documentId, name: "a/b"}), "INVALID_ARGUMENT");
+        const copy = await success(action("document.duplicate", {documentId: document.documentId}));
+        assert(copy.documentId !== document.documentId && copy.pageIds.length === document.pageIds.length
+            && copy.name !== renamed.name, "The duplicate is not a separate copy of the document.");
+        await error(action("document.rename", {documentId: copy.documentId, name: renamed.name}), "INVALID_ARGUMENT");
+        // The suite runs twice in one session: keep the renamed folder name unique.
+        const folderName = "API renamed " + folder.folderId;
+        const renamedFolder = await success(action("folder.rename", {folderId: folder.folderId, name: folderName}));
+        const renamedFolders = (await success(api.getState())).folders;
+        assert(renamedFolder.folderId === folder.folderId && renamedFolder.name === folderName
+            && renamedFolders.some(entry => entry.folderId === folder.folderId && entry.name === folderName),
+            "The renamed folder lost its identity or its name.");
         const unauthorized = new URL("unauthorized.pdf", new URL("../", files.pdf)).toString();
         await error(action("document.export", {documentId, format: "pdf", url: unauthorized}), "INVALID_ARGUMENT");
         for (const format of ["pdf", "openboard"]) {

@@ -174,6 +174,10 @@ void UBOpenBoardAPI::registerPageCommands()
             properties.insert("pageId", identifier);
             required.append("pageId");
         }
+        else
+        {
+            properties.insert("background", objectSchema(backgroundProperties()));
+        }
         registerCommand(command, objectSchema(properties, required),
                          [this, insertion, copying, indexKey](const QString& id, const QJsonObject& parameters)
         {
@@ -211,10 +215,32 @@ void UBOpenBoardAPI::registerPageCommands()
                 fail(id, "PROTECTED_CONTENT", "The first page cannot be copied by this operation.");
                 return;
             }
+            std::optional<BackgroundRequest> background;
+            if (parameters.contains("background"))
+            {
+                background = backgroundRequest(id, parameters.value("background").toObject());
+                if (!background)
+                {
+                    return;
+                }
+            }
             QPointer<UBOpenBoardAPI> guard(this);
             const auto documentIsValid = mScope->documentGuard(document->proxy()->uuid());
             const auto isValid = [guard, documentIsValid] { return guard && !guard->isClosed() && documentIsValid(); };
-            const UBPageMutationOptions options{revision, UBNativeChange::api(id), isValid};
+            UBPageMutationOptions options{revision, UBNativeChange::api(id), isValid};
+            if (background)
+            {
+                // Saved, thumbnailed and announced with its background, like a page added natively.
+                options.prepareScene = [request = *background](UBGraphicsScene& scene)
+                {
+                    scene.setSceneBackground(request.dark.value_or(scene.isDarkBackground()),
+                                             request.ruling.value_or(scene.background()));
+                    if (request.gridSize)
+                    {
+                        scene.setBackgroundGridSize(*request.gridSize);
+                    }
+                };
+            }
             bool success;
             QHash<QUuid, QUuid> objectIds;
             if (insertion)
