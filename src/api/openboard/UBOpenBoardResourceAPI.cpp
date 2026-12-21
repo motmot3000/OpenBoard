@@ -593,9 +593,9 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             fail(id, errorCode, errorMessage);
             return;
         }
-        // One throwaway context object per insertion: the timeout, the content-loaded
-        // signals and the connection teardown all funnel into the single-shot callback.
-        auto* operation = new QObject(this);
+        // Own the timeout: a Qt 5 static singleShot can retain the scene and its
+        // WebEngine pages past profile shutdown even after the context is gone.
+        auto* operation = new QTimer(this);
         auto done = std::make_shared<bool>(false);
         const auto insert = [this, id, args, scene, prepared, operation, done, geometry, sized, width, height, url, sourceId, camera](bool loaded) {
             if (*done) return;
@@ -660,7 +660,9 @@ void UBOpenBoardAPI::addResource(const QString& id, const QJsonObject& args, boo
             }
         };
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-        QTimer::singleShot(30000, operation, [insert] { insert(false); });
+        connect(operation, &QTimer::timeout, operation, [insert] { insert(false); });
+        operation->setSingleShot(true);
+        operation->start(30000);
         if (auto* widget = dynamic_cast<UBGraphicsWidgetItem*>(prepared->item.get())) {
             for (auto it = initialWidgetData.constBegin(); it != initialWidgetData.constEnd(); ++it)
             {
@@ -918,7 +920,7 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
     state->entries = std::move(entries);
     state->remaining = asyncCount;
 
-    auto* operation = new QObject(this);
+    auto* operation = new QTimer(this);
     connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
     const auto valid = mScope->pageGuard(QUuid(documentId), scene->uuid());
 
@@ -1053,10 +1055,12 @@ void UBOpenBoardAPI::addObjectBatch(const QString& id, const QJsonObject& args)
 
     if (asyncCount > 0)
     {
-        QTimer::singleShot(30000, operation, [failBatch]
+        connect(operation, &QTimer::timeout, operation, [failBatch]
         {
             failBatch("IO_ERROR", "The batch resource load timed out.");
         });
+        operation->setSingleShot(true);
+        operation->start(30000);
     }
 
     for (int index = 0; index < state->entries.size(); ++index)

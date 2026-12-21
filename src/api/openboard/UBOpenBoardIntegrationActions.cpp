@@ -68,7 +68,7 @@ void UBOpenBoardAPI::registerIntegrationActions()
             if (!item) return;
             QPointer<UBGraphicsMediaItem> media = dynamic_cast<UBGraphicsMediaItem*>(item);
             if (!media) { fail(id, "UNSUPPORTED", "The object is not an audio or video player."); return; }
-            auto* operation = new QObject(this);
+            auto* operation = new QTimer(this);
             auto done = std::make_shared<bool>(false);
             const auto valid = mScope->pageGuard(QUuid(args.value("documentId").toString()), scene->uuid());
             const auto complete = [this, id, scene, media, operation, done, valid, action](bool timeout = false) {
@@ -106,7 +106,9 @@ void UBOpenBoardAPI::registerIntegrationActions()
             connect(media->player(), QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error), operation, [complete] { complete(); });
 #endif
             connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-            QTimer::singleShot(15000, operation, [complete] { complete(true); });
+            connect(operation, &QTimer::timeout, operation, [complete] { complete(true); });
+            operation->setSingleShot(true);
+            operation->start(15000);
             complete();
         },
             objectResult);
@@ -188,7 +190,7 @@ void UBOpenBoardAPI::registerIntegrationActions()
         if (!controller) { fail(id, "UNAVAILABLE", "The Web browser is unavailable."); return; }
         QPointer<WebView> tab = controller->createNewTab();
         if (!tab) { fail(id, "UNAVAILABLE", "A browser tab could not be created."); return; }
-        auto* operation = new QObject(this);
+        auto* operation = new QTimer(this);
         auto done = std::make_shared<bool>(false);
         const auto complete = [this, id, operation, done, tab](bool loaded) {
             if (*done || isClosed()) return;
@@ -201,7 +203,9 @@ void UBOpenBoardAPI::registerIntegrationActions()
         connect(tab, &QWebEngineView::loadFinished, operation, complete);
         connect(tab, &QObject::destroyed, operation, [complete] { complete(false); });
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-        QTimer::singleShot(60000, operation, [complete] { complete(false); });
+        connect(operation, &QTimer::timeout, operation, [complete] { complete(false); });
+        operation->setSingleShot(true);
+        operation->start(60000);
         tab->load(url);
     },
         objectSchema({{"url", string()}, {"title", string()}, {"loaded", boolean()}}, {"url", "title", "loaded"}),
@@ -253,7 +257,7 @@ void UBOpenBoardAPI::registerIntegrationActions()
             fail(id, "UNAVAILABLE", "This connection owns no active recording."); return;
         }
         if (recorder->recordingState() == UBPodcastController::Stopping) { fail(id, "BUSY", "The recording is already stopping."); return; }
-        auto* operation = new QObject(this);
+        auto* operation = new QTimer(this);
         auto done = std::make_shared<bool>(false);
         const auto complete = [this, id, operation, done](bool ok, const QString& file) {
             if (*done || isClosed()) return;
@@ -266,7 +270,9 @@ void UBOpenBoardAPI::registerIntegrationActions()
         };
         connect(recorder, &UBPodcastController::recordingFinished, operation, complete);
         connect(this, &UBAPIRequestDispatcher::closed, operation, &QObject::deleteLater);
-        QTimer::singleShot(60000, operation, [complete] { complete(false, {}); });
+        connect(operation, &QTimer::timeout, operation, [complete] { complete(false, {}); });
+        operation->setSingleShot(true);
+        operation->start(60000);
         mRecordingStopRequest = id;
         recorder->stop();
     },
