@@ -88,6 +88,24 @@ private slots:
 
 int main(int argc, char** argv)
 {
+    // Only the two child processes should see the parent's test profiles.
+    // Another smoke run could otherwise reclaim the abandoned one first.
+    const bool abandon = argc == 2 && QByteArray(argv[1]) == "--abandon-profile";
+    const bool clean = argc == 2 && QByteArray(argv[1]) == "--clean-profile";
+    std::unique_ptr<QTemporaryDir> sandbox;
+    if (!abandon && !clean)
+    {
+        sandbox = std::make_unique<QTemporaryDir>();
+        if (!sandbox->isValid())
+        {
+            return EXIT_FAILURE;
+        }
+        const auto path = QFile::encodeName(sandbox->path());
+        if (!qputenv("TMPDIR", path) || !qputenv("TEMP", path) || !qputenv("TMP", path))
+        {
+            return EXIT_FAILURE;
+        }
+    }
     QString error;
     auto profile = UBApplicationProfile::createTemporary(&error);
     if (!profile)
@@ -95,12 +113,12 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
     const QString root = profile->rootPath();
-    if (argc == 2 && QByteArray(argv[1]) == "--abandon-profile")
+    if (abandon)
     {
         QTextStream(stdout) << root << '\n';
         std::_Exit(EXIT_SUCCESS);
     }
-    if (argc == 2 && QByteArray(argv[1]) == "--clean-profile")
+    if (clean)
     {
         return EXIT_SUCCESS;
     }
