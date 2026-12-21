@@ -31,6 +31,8 @@
     window.sankore.removeFile("objects/sample.png");
     window.sankore.sendFileMetadata("<metadata><data><key>Title</key><value>Cat</value></data></metadata>");
     window.sankore.addObject("data:image/png;base64,AAAA", 0, 0, 10, 20, true);
+    window.sankore.setBackground(true, true);
+    window.sankore.setBackground(false, false);
 
     let webShownResult = null;
     window.sankore.showWebPage("https://example.org", 0, 40, 500, 300, function (ok) { webShownResult = ok; });
@@ -40,7 +42,7 @@
     const native = nativeBridge();
     native.commandNames = [
         "getCapabilities", "getState", "getSettings", "getRequestStatus",
-        "setTool", "setToolSettings", "addObject", "triggerAction",
+        "setTool", "setToolSettings", "setBackground", "addObject", "triggerAction",
         "getWidgetContext", "getWidgetData", "setWidgetData",
         "setWidgetDropEnabled", "removeWidgetFile", "resizeWidget", "showNotification"
     ];
@@ -91,6 +93,8 @@
         assert(findReq("removeWidgetFile", function (p) { return p.path === "objects/sample.png"; }), "removeFile failed");
         assert(findReq("triggerAction", function (p) { return p.actionId === "library.showMetadata" && p.parameters.metadata.Title === "Cat"; }), "sendFileMetadata failed");
         assert(findReq("addObject", function (p) { return p.documentId === "doc-1" && p.background === true && p.geometry.width === undefined; }), "addObject failed");
+        assert(findReq("setBackground", function (p) { return p.documentId === "doc-1" && p.pageId === "page-1" && p.dark === true && p.type === "crossed" && p.intermediateLines === false && p.ruling === undefined; }), "setBackground(true, true) did not request crossed ruling");
+        assert(findReq("setBackground", function (p) { return p.documentId === "doc-1" && p.pageId === "page-1" && p.dark === false && p.type === "plain" && p.intermediateLines === false && p.ruling === undefined; }), "setBackground(false, false) did not request plain ruling");
         assert(findReq("triggerAction", function (p) { return p.actionId === "web.show" && p.parameters.url === "https://example.org"; }), "showWebPage failed");
         assert(findReq("triggerAction", function (p) { return p.actionId === "web.show" && p.parameters.url === undefined && p.parameters.area.y === 50; }), "setWebPageArea failed");
         assert(findReq("triggerAction", function (p) { return p.actionId === "web.hide"; }), "hideWebPage failed");

@@ -540,31 +540,16 @@
             if (typeof api.getState !== "function" || typeof api.setBackground !== "function") {
                 return null;
             }
-            return Promise.all([api.getState({}), api.getCapabilities({})]).then(function (results) {
-                const stateRes = results[0];
-                const capRes = results[1];
+            return api.getState({}).then(function (stateRes) {
                 if (!stateRes || !stateRes.ok || !stateRes.data || !stateRes.data.documentId || !stateRes.data.pageId) {
                     return null;
-                }
-                let ruling = "none";
-                if (isCrossed && capRes && capRes.ok && capRes.data && capRes.data.commandSchemas
-                    && capRes.data.commandSchemas.setBackground
-                    && capRes.data.commandSchemas.setBackground.properties
-                    && capRes.data.commandSchemas.setBackground.properties.ruling
-                    && Array.isArray(capRes.data.commandSchemas.setBackground.properties.ruling.enum)) {
-                    const rulings = capRes.data.commandSchemas.setBackground.properties.ruling.enum;
-                    for (let i = 0; i < rulings.length; ++i) {
-                        if (rulings[i] !== "none") {
-                            ruling = rulings[i];
-                            break;
-                        }
-                    }
                 }
                 return api.setBackground({
                     documentId: stateRes.data.documentId,
                     pageId: stateRes.data.pageId,
                     dark: Boolean(isDark),
-                    ruling: ruling
+                    type: isCrossed ? "crossed" : "plain",
+                    intermediateLines: false
                 });
             });
         });
