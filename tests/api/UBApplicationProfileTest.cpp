@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QSettings>
 #include <QtTest>
 
@@ -19,6 +20,25 @@ private slots:
         QVERIFY(!error.isEmpty());
     }
 
+    void recoversOnlyAbandonedProfiles()
+    {
+        const QString root = UBApplicationProfile::current()->rootPath();
+        QTemporaryDir unrelated(QDir::tempPath() + "/OpenBoard-api-XXXXXX");
+        QVERIFY(unrelated.isValid());
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), {"--abandon-profile"});
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(child.exitCode(), 0);
+        const QString abandoned = QString::fromUtf8(child.readAllStandardOutput()).trimmed();
+        QVERIFY(!abandoned.isEmpty() && QDir(abandoned).exists());
+        child.start(QCoreApplication::applicationFilePath(), {"--clean-profile"});
+        QVERIFY(child.waitForFinished());
+        QCOMPARE(child.exitCode(), 0);
+        QVERIFY(!QDir(abandoned).exists());
+        QVERIFY(QDir(root).exists());
+        QVERIFY(QDir(unrelated.path()).exists());
+    }
+
     void isolatesSettingsAndRetainsInstalledDefaults()
     {
         const auto* profile = UBApplicationProfile::current();
@@ -32,6 +52,8 @@ private slots:
             QSettings defaults(source, QSettings::IniFormat);
             defaults.setValue("App/DataDirectory", "/personal/data");
             defaults.setValue("App/UserImageDirectory", "/personal/images");
+            defaults.setValue("App/UserInteractiveContentDirectory", "/personal/content");
+            defaults.setValue("App/UserInteractiveFavoritesDirectory", "/personal/favorites");
             defaults.setValue("Unrelated/Value", "preserved");
             defaults.sync();
             QCOMPARE(defaults.status(), QSettings::NoError);
@@ -45,6 +67,12 @@ private slots:
         QCOMPARE(settings.value("App/UserImageDirectory").toString(), profile->path("images"));
         QCOMPARE(settings.value("App/UserVideoDirectory").toString(), profile->path("videos"));
         QCOMPARE(settings.value("App/UserAudioDirectory").toString(), profile->path("audio"));
+        for (const auto& key : {"App/UserInteractiveContentDirectory", "App/UserInteractiveFavoritesDirectory"})
+        {
+            const QDir directory(settings.value(key).toString());
+            QVERIFY(directory.exists());
+            QVERIFY(directory.canonicalPath().startsWith(QDir(profile->rootPath()).canonicalPath() + '/'));
+        }
         QCOMPARE(settings.value("Podcast/RecordingDirectory").toString(), profile->path("recordings"));
         QVERIFY(settings.value("Web/PrivateBrowsing").toBool());
         QVERIFY(!settings.value("App/EnableAutomaticSoftwareUpdates").toBool());
@@ -63,8 +91,19 @@ int main(int argc, char** argv)
     QString error;
     auto profile = UBApplicationProfile::createTemporary(&error);
     if (!profile)
+    {
         return EXIT_FAILURE;
+    }
     const QString root = profile->rootPath();
+    if (argc == 2 && QByteArray(argv[1]) == "--abandon-profile")
+    {
+        QTextStream(stdout) << root << '\n';
+        std::_Exit(EXIT_SUCCESS);
+    }
+    if (argc == 2 && QByteArray(argv[1]) == "--clean-profile")
+    {
+        return EXIT_SUCCESS;
+    }
     int result;
     {
         QCoreApplication application(argc, argv);
@@ -73,7 +112,9 @@ int main(int argc, char** argv)
     }
     profile.reset();
     if (QDir(root).exists())
+    {
         return EXIT_FAILURE;
+    }
     return result;
 }
 

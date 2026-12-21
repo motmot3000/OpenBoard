@@ -26,10 +26,46 @@
 #include <QFile>
 #include <QSettings>
 
+namespace
+{
+    const QString lockName = QStringLiteral(".openboard-api-profile.lock");
+
+    void removeAbandonedProfiles(const QString& currentPath)
+    {
+        const QDir temporary(QDir::tempPath());
+        const auto owner = QFileInfo(currentPath).ownerId();
+        const auto profiles = temporary.entryInfoList({"OpenBoard-api-??????"}, QDir::Dirs | QDir::NoSymLinks);
+        for (const auto& profile : profiles)
+        {
+            if (profile.absoluteFilePath() == currentPath || profile.ownerId() != owner)
+            {
+                continue;
+            }
+            QDir directory(profile.absoluteFilePath());
+            const QFileInfo marker(directory.filePath(lockName));
+            if (!marker.isFile() || marker.isSymLink() || marker.ownerId() != profile.ownerId())
+            {
+                continue;
+            }
+            // Never reclaim a live profile on the basis of its age, or an unmarked directory.
+            QLockFile lock(marker.absoluteFilePath());
+            lock.setStaleLockTime(0);
+            qint64 pid = 0;
+            QString host, application;
+            if (lock.getLockInfo(&pid, &host, &application) && pid > 0 && lock.tryLock(0))
+            {
+                lock.unlock();
+                directory.removeRecursively();
+            }
+        }
+    }
+}
+
 const UBApplicationProfile* UBApplicationProfile::sCurrent = nullptr;
 
 UBApplicationProfile::UBApplicationProfile()
     : mDirectory(QDir::tempPath() + "/OpenBoard-api-XXXXXX")
+    , mLifetimeLock(mDirectory.filePath(lockName))
 {
 }
 
@@ -38,7 +74,9 @@ std::unique_ptr<UBApplicationProfile> UBApplicationProfile::createTemporary(QStr
     if (sCurrent || QCoreApplication::instance())
     {
         if (error)
+        {
             *error = "The isolated profile must be created before the application.";
+        }
         return nullptr;
     }
 
@@ -46,18 +84,32 @@ std::unique_ptr<UBApplicationProfile> UBApplicationProfile::createTemporary(QStr
     if (!profile->mDirectory.isValid())
     {
         if (error)
+        {
             *error = profile->mDirectory.errorString();
+        }
         return nullptr;
     }
 
+    if (!profile->mLifetimeLock.tryLock(0))
+    {
+        if (error)
+        {
+            *error = "Cannot lock the isolated profile.";
+        }
+        return nullptr;
+    }
+    removeAbandonedProfiles(profile->rootPath());
+
     const QStringList directories{"data", "images", "videos", "audio", "recordings",
-                                  "imports", "exports", "temporary"};
+                                  "imports", "exports", "temporary", "interactive content", "interactive favorites"};
     for (const QString& directory : directories)
     {
         if (!QDir().mkpath(profile->path(directory)))
         {
             if (error)
+            {
                 *error = "Cannot create profile directory: " + directory;
+            }
             return nullptr;
         }
     }
@@ -69,7 +121,9 @@ std::unique_ptr<UBApplicationProfile> UBApplicationProfile::createTemporary(QStr
 UBApplicationProfile::~UBApplicationProfile()
 {
     if (sCurrent == this)
+    {
         sCurrent = nullptr;
+    }
 }
 
 const UBApplicationProfile* UBApplicationProfile::current()
@@ -91,19 +145,25 @@ QString UBApplicationProfile::prepareSettings(const QString& defaultsFile, QStri
 {
     const QString settingsFile = path("OpenBoard.config");
     if (!mSettingsFile.isEmpty())
+    {
         return mSettingsFile;
+    }
 
     QFile defaults(defaultsFile);
     if (!defaults.copy(settingsFile))
     {
         if (error)
+        {
             *error = "Cannot copy application defaults: " + defaults.errorString();
+        }
         return {};
     }
     if (!QFile::setPermissions(settingsFile, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
     {
         if (error)
+        {
             *error = "Cannot make the isolated settings file writable.";
+        }
         QFile::remove(settingsFile);
         return {};
     }
@@ -118,6 +178,8 @@ QString UBApplicationProfile::prepareSettings(const QString& defaultsFile, QStri
         settings.setValue("App/UserImageDirectory", path("images"));
         settings.setValue("App/UserVideoDirectory", path("videos"));
         settings.setValue("App/UserAudioDirectory", path("audio"));
+        settings.setValue("App/UserInteractiveContentDirectory", path("interactive content"));
+        settings.setValue("App/UserInteractiveFavoritesDirectory", path("interactive favorites"));
         settings.setValue("Podcast/RecordingDirectory", path("recordings"));
         settings.setValue("App/RunInWindow", true);
         settings.setValue("App/UseMultiscreenMode", false);
@@ -134,7 +196,9 @@ QString UBApplicationProfile::prepareSettings(const QString& defaultsFile, QStri
                                      "Library/LastImportToLibraryPath", "Library/LastPicturePath",
                                      "Library/LastWidgetPath", "Library/LastVideoPath"};
         for (const QString& key : importKeys)
+        {
             settings.setValue(key, path("imports"));
+        }
         settings.setValue("Export/LastExportFilePath", path("exports"));
         settings.setValue("Export/LastExportDirPath", path("exports"));
         settings.sync();
@@ -143,7 +207,9 @@ QString UBApplicationProfile::prepareSettings(const QString& defaultsFile, QStri
     if (status != QSettings::NoError)
     {
         if (error)
+        {
             *error = "Cannot initialize isolated application settings.";
+        }
         QFile::remove(settingsFile);
         return {};
     }
