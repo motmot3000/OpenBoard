@@ -58,46 +58,6 @@ namespace
             return QJsonArray::fromStringList(manager->importFileExtensions(true));
         return QJsonArray{};
     }
-
-    QJsonObject objectDescriptors()
-    {
-        const QStringList readable{"objectId", "type", "bounds", "selected", "visible", "opacity", "protection",
-                                   "resourceId", "resourceOrigin", "editableProperties"};
-        const QStringList editable{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "sceneTransform"};
-        QJsonObject result;
-        for (const QString& type : UBAPIObjectObserver::objectTypes())
-        {
-            QStringList typeReadable = readable;
-            QStringList typeEditable = editable;
-            if (type == "text")
-            {
-                typeReadable << "text" << "style";
-                typeEditable << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color";
-            }
-            else if (type == "shape")
-            {
-                typeReadable << "shape" << "style" << "geometry";
-                typeEditable << "style.outline" << "style.thickness" << "style.fill";
-                result.insert(type, QJsonObject{{"readable", QJsonArray::fromStringList(typeReadable)},
-                                                {"editable", QJsonArray::fromStringList(typeEditable)},
-                                                {"geometry", QJsonObject{{"rectangle", QJsonArray{"x", "y", "width", "height"}},
-                                                                         {"line", QJsonArray{"x1", "y1", "x2", "y2"}}}}});
-                continue;
-            }
-            else if (type == "stroke")
-            {
-                typeReadable << "tool" << "contourRevision";
-                typeEditable = QStringList{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.color"};
-            }
-            else if (type == "audio" || type == "video")
-            {
-                typeReadable << "media";
-            }
-            result.insert(type, QJsonObject{{"readable", QJsonArray::fromStringList(typeReadable)},
-                                            {"editable", QJsonArray::fromStringList(typeEditable)}});
-        }
-        return result;
-    }
 }
 
 UBOpenBoardAPI::UBOpenBoardAPI(std::shared_ptr<UBAPIWorkScope> scope, QObject* parent, UBAPIHostProfile profile)
@@ -329,7 +289,7 @@ QJsonObject UBOpenBoardAPI::capabilities() const
             {"methods", QJsonArray::fromStringList(commandNames())}, {"commandSchemas", commandSchemas()},
             {"events", events},
             {"objectTypes", QJsonArray::fromStringList(UBAPIObjectObserver::objectTypes())},
-            {"objectDescriptors", objectDescriptors()},
+            {"objectDescriptors", UBAPIObjectObserver::descriptors()},
             {"tools", QJsonArray::fromStringList(toolNames)},
             {"toolSettings", toolCapabilities()},
             {"actions", actionCapabilities()},

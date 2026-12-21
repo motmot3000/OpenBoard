@@ -88,6 +88,53 @@ namespace
         return false;
     }
 
+    // Keys of a captured descriptor; getCapabilities declares the same lists.
+    QStringList readableProperties(const QString& type)
+    {
+        QStringList properties{"objectId", "type", "bounds", "geometry", "selected", "visible", "opacity",
+                               "protection", "resourceId", "resourceOrigin", "editableProperties"};
+        if (type == "text")
+        {
+            properties << "text" << "contentWidth" << "style";
+        }
+        else if (type == "shape")
+        {
+            properties << "shape" << "style";
+        }
+        else if (type == "stroke")
+        {
+            properties << "tool" << "style" << "contourRevision";
+        }
+        else if (type == "audio" || type == "video")
+        {
+            properties << "media";
+        }
+        return properties;
+    }
+
+    // Changes accepted by updateObject; the properties of a shape depend on its kind.
+    QStringList editableProperties(const QString& type, const QString& shape = {})
+    {
+        const QStringList frame{"geometry.x", "geometry.y", "geometry.width", "geometry.height"};
+        if (type == "stroke")
+        {
+            return frame + QStringList{"style.color"};
+        }
+        if (type == "shape")
+        {
+            const bool box = shape == "rect" || shape == "ellipse";
+            const QStringList coordinates = box ? frame + QStringList{"style.fill"}
+                                                : QStringList{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
+            return coordinates + QStringList{"geometry.sceneTransform", "style.outline", "style.thickness"};
+        }
+        QStringList properties = frame + QStringList{"geometry.sceneTransform"};
+        if (type == "text")
+        {
+            properties << "text" << "style.fontFamily" << "style.fontSize" << "style.bold" << "style.italic" << "style.color";
+        }
+        return properties;
+    }
+
     QJsonObject describe(const QGraphicsItem& item, const QUuid& id, const QString& type,
                          const UBGraphicsScene& scene)
     {
@@ -121,6 +168,34 @@ QStringList UBAPIObjectObserver::objectTypes()
 {
     return {"image", "svg", "shape", "pdf", "text", "audio", "video", "widget", "group", "stroke",
             "curtain", "ruler", "compass", "protractor", "triangle", "axes", "mask", "magnifier"};
+}
+
+QJsonObject UBAPIObjectObserver::descriptors()
+{
+    QJsonObject result;
+    for (const QString& type : objectTypes())
+    {
+        QJsonObject descriptor{{"readable", QJsonArray::fromStringList(readableProperties(type))},
+                               {"editable", QJsonArray::fromStringList(editableProperties(type))}};
+        if (type == "shape")
+        {
+            QStringList editable;
+            QJsonObject byShape;
+            for (const auto kind : {UBGraphicsShapeItem::Kind::Rectangle, UBGraphicsShapeItem::Kind::Ellipse,
+                                    UBGraphicsShapeItem::Kind::Line, UBGraphicsShapeItem::Kind::Arrow})
+            {
+                const QString shape = UBGraphicsShapeItem::kindName(kind);
+                const QStringList properties = editableProperties(type, shape);
+                editable += properties;
+                byShape.insert(shape, QJsonArray::fromStringList(properties));
+            }
+            editable.removeDuplicates();
+            descriptor.insert("editable", QJsonArray::fromStringList(editable));
+            descriptor.insert("editableByShape", byShape);
+        }
+        result.insert(type, descriptor);
+    }
+    return result;
 }
 
 UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene& scene)
@@ -178,10 +253,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
                 object.insert("resourceId", asset->mediaAssetUuid().toString(QUuid::WithoutBraces));
         if (!item->sourceUrl().isEmpty()) object.insert("resourceOrigin", item->sourceUrl().toString());
         if (!item->sourceResourceId().isEmpty()) object.insert("resourceId", item->sourceResourceId());
-        QJsonArray editable{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "geometry.sceneTransform"};
-        if (type == "text")
-            editable = {"geometry.x", "geometry.y", "geometry.width", "geometry.height", "geometry.sceneTransform",
-                        "text", "style.fontFamily", "style.fontSize", "style.bold", "style.italic", "style.color"};
+        QStringList editable = editableProperties(type);
         if (const auto* shape = dynamic_cast<const UBGraphicsShapeItem*>(graphics))
         {
             const auto& definition = shape->definition();
@@ -200,11 +272,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             if (box)
                 style.insert("fill", UBAPIValue::color(definition.fill));
             object.insert("style", style);
-            editable = box ? QJsonArray{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.fill"}
-                           : QJsonArray{"geometry.x1", "geometry.y1", "geometry.x2", "geometry.y2"};
-            editable.append("geometry.sceneTransform");
-            editable.append("style.outline");
-            editable.append("style.thickness");
+            editable = editableProperties(type, UBGraphicsShapeItem::kindName(definition.kind));
         }
         if (const auto* text = dynamic_cast<const UBGraphicsTextItem*>(graphics))
         {
@@ -228,7 +296,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
                 {"position", static_cast<double>(media->mediaPosition())},
                 {"duration", static_cast<double>(media->mediaDuration())}});
         result.objects.insert(id, object);
-        result.objects[id].insert("editableProperties", locked(*graphics) ? QJsonArray{} : editable);
+        result.objects[id].insert("editableProperties", locked(*graphics) ? QJsonArray{} : QJsonArray::fromStringList(editable));
     }
 
     for (auto it = strokes.begin(); it != strokes.end(); ++it)
@@ -262,7 +330,7 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         object.insert("geometry", geometry);
         object.insert("editableProperties", locked(*first)
                       ? QJsonArray{}
-                      : QJsonArray{"geometry.x", "geometry.y", "geometry.width", "geometry.height", "style.color"});
+                      : QJsonArray::fromStringList(editableProperties("stroke")));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

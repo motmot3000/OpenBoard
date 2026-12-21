@@ -128,6 +128,30 @@ with `PERMISSION_DENIED` if invoked directly.
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
 | `triggerAction({ actionId, parameters })` | Board, `library-search` | Dispatches registered application actions filtered by per-action profile |
 
+### Object descriptors
+
+Object commands and object events return one descriptor shape.
+`getCapabilities().objectDescriptors[type]` declares it: `readable` lists the
+keys of every descriptor of that type, `editable` lists every change that
+`updateObject` accepts for at least one object of that type. Shapes add
+`editableByShape` (`rect`, `ellipse`, `line`, `arrow`), as boxes and lines take
+different coordinates. The `editableProperties` of a descriptor list the
+changes accepted for that object now.
+
+| Key | Content |
+|---|---|
+| `objectId`, `type` | Identity and one of `objectTypes` |
+| `bounds` | Scene bounding box |
+| `geometry` | Objects: `localFrame`, `sceneTransform` (9 numbers, row by row) and the scene `x`, `y`, `width`, `height`; shapes replace the latter with their `coordinateSpace: "local"` box or `x1`, `y1`, `x2`, `y2`; strokes: scene box with `coordinateSpace: "scene"` and `extent` |
+| `selected`, `visible`, `opacity` | Native state; `opacity` is the effective opacity |
+| `protection` | `{ locked, background }` |
+| `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
+| `editableProperties` | Accepted changes; empty when the object is locked |
+| `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` |
+| `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
+| `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |
+| `media` | Audio and video: `{ state, position, duration }` |
+
 ### Widget services
 
 | Command | Profiles | Notes |

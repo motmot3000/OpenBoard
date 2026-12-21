@@ -167,6 +167,18 @@
 
         const defaults = (await success(api.addShape(Object.assign({}, target, rectangle)))).object;
         assert(defaults.style.outline.rgb === "#000000" && defaults.style.outline.opacity === 1 && defaults.style.fill.opacity === 0 && defaults.style.thickness === 2, "Shape defaults are not deterministic.");
+
+        const descriptors = (await success(api.getCapabilities())).objectDescriptors;
+        const sorted = function (values) { return JSON.stringify(values.slice().sort()); };
+        const described = new Set();
+        (await objects()).forEach(function (object) {
+            const descriptor = descriptors[object.type];
+            assert(descriptor && sorted(Object.keys(object)) === sorted(descriptor.readable), "Capabilities do not declare the keys of a " + object.type + " descriptor.");
+            const editable = object.protection.locked ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
+            assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
+            described.add(object.type);
+        });
+        assert(["text", "shape", "stroke", "group"].every(function (type) { return described.has(type); }), "The descriptor check did not cover every edited object type.");
         const savedShapes = (await objects()).filter(function (object) { return object.type === "shape"; });
         await success(api.goToPage({documentId: initial.documentId, pageId: initial.pageId}));
         await success(api.goToPage(target));

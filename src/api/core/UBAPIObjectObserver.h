@@ -52,6 +52,8 @@ public:
     explicit UBAPIObjectObserver(const std::shared_ptr<UBGraphicsScene>& scene, QObject* parent = nullptr);
     static Snapshot capture(const UBGraphicsScene& scene);
     static QStringList objectTypes();
+    // Readable keys and accepted changes per type, as reported by getCapabilities.
+    static QJsonObject descriptors();
     const Snapshot& snapshot() const { return mSnapshot; }
     void refresh(const UBNativeChange& change = {},
                  UBGraphicsScene::ContentGesture gesture = UBGraphicsScene::ContentGesture::None);
