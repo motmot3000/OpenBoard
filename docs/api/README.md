@@ -112,6 +112,11 @@ without `CONFIG+=api_test_host`) omit `UBAPITestHost` and reject
 ## Compatibility checks
 
 Keep `getCapabilities()`, `CONTRACT.md` and the corresponding tests in sync.
+The smoke suite imports a synthetic 4.2 `.ubz` with a page UUID, no table of
+contents and no text object ID. It also checks the installed widget bridges,
+including a Slider image drop and `removeFile`, switches startup hints from
+light to dark and passes an empty result to the Pixabay handler offline.
+
 Use copies of historical `.ubz` files for manual checks: edit, undo, redo,
 save, close and reopen, then compare page contents and object properties.
 Check the HTML editor, paper generator, camera, color picker and image drops
