@@ -31,6 +31,7 @@
 #define UBWEBCONTROLLER_H_
 
 #include <QtGui>
+#include <QJsonObject>
 #include <QRegularExpression>
 
 #include <QWebEnginePage>
@@ -97,7 +98,10 @@ class UBWebController : public QObject
         void setFeaturePermission(const QUrl &securityOrigin, QWebEnginePage::Feature feature, QWebEnginePage::PermissionPolicy policy);
 #endif
 
-        static bool injectScripts(QWebEngineView* view, bool exposeOpenBoardAPI = false);
+        static bool injectScripts(QWebEngineView* view,
+                                  bool exposeOpenBoardAPI = true,
+                                  bool exposeLegacyCompat = false,
+                                  const QJsonObject& preload = {});
 
     protected:
         void setupPalettes();

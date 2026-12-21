@@ -55,6 +55,27 @@ QJsonObject documentInfo(const std::shared_ptr<UBDocument>& document)
             {"name", document->proxy()->name()}, {"pageIds", pages},
             {"documentRevision", document->toc()->revision().toString(QUuid::WithoutBraces)}};
 }
+
+// Mirrors the rename editor of the documents interface: siblings of the same kind keep distinct names.
+bool nameTaken(const UBDocumentTreeModel* model, const QModelIndex& index, const QString& name)
+{
+    const auto* node = model->nodeFromIndex(index);
+    if (!node)
+    {
+        return false;
+    }
+    const QModelIndex parent = index.parent();
+    for (int row = 0; row < model->rowCount(parent); ++row)
+    {
+        const QModelIndex sibling = model->index(row, 0, parent);
+        const auto* other = model->nodeFromIndex(sibling);
+        if (sibling != index && other && other->nodeType() == node->nodeType() && other->nodeName() == name)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 void UBOpenBoardAPI::registerDocumentActions()
@@ -242,4 +263,173 @@ void UBOpenBoardAPI::registerDocumentActions()
         }
     },
         objectSchema({{"url", string()}, {"bytes", number()}}, {"url", "bytes"}));
+
+    const auto documentResult = objectSchema({{"documentId", string()}, {"name", string()}, {"pageIds", stringArray()},
+                                              {"documentRevision", string()}},
+                                             {"documentId", "name", "pageIds", "documentRevision"});
+    const auto renamable = [this](const QString& id, const UBDocumentTreeModel* model, const QModelIndex& index,
+                                  const QString& name)
+    {
+        if (!model->isOkToRename(index))
+        {
+            fail(id, "PROTECTED_CONTENT", "This item cannot be renamed.");
+            return false;
+        }
+        if (nameTaken(model, index, name))
+        {
+            fail(id, "INVALID_ARGUMENT", "Another item of the same kind already has this name.");
+            return false;
+        }
+        return true;
+    };
+
+    registerAction("document.rename", objectSchema({{"documentId", string()}, {"name", string()}}, {"documentId", "name"}),
+                   [this, renamable](const QString& id, const QJsonObject& args)
+    {
+        const QString name = args.value("name").toString();
+        if (!validName(name))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply a valid name.");
+            return;
+        }
+        const auto document = requireDocument(id, args.value("documentId").toString());
+        if (!document)
+        {
+            return;
+        }
+        auto* model = UBPersistenceManager::persistenceManager()->mDocumentTreeStructureModel;
+        const QModelIndex index = model->indexForProxy(document->proxy());
+        if (!index.isValid())
+        {
+            fail(id, "NOT_FOUND", "The document is not in the native document tree.");
+            return;
+        }
+        if (!renamable(id, model, index, name))
+        {
+            return;
+        }
+        if (!model->setData(index, name, Qt::EditRole))
+        {
+            fail(id, "IO_ERROR", "The document could not be renamed.");
+            return;
+        }
+        finish(id, documentInfo(document));
+    },
+        documentResult);
+
+    registerAction("folder.rename", objectSchema({{"folderId", string()}, {"name", string()}}, {"folderId", "name"}),
+                   [this, renamable](const QString& id, const QJsonObject& args)
+    {
+        const QString name = args.value("name").toString();
+        if (!validName(name))
+        {
+            fail(id, "INVALID_ARGUMENT", "Supply a valid name.");
+            return;
+        }
+        const QPersistentModelIndex folder = mScope->folder(args.value("folderId").toString());
+        if (!folder.isValid())
+        {
+            fail(id, "NOT_FOUND", "The work folder no longer exists.");
+            return;
+        }
+        auto* persistence = UBPersistenceManager::persistenceManager();
+        auto* model = persistence->mDocumentTreeStructureModel;
+        if (!renamable(id, model, folder, name))
+        {
+            return;
+        }
+        const QString previous = folder.data().toString();
+        if (!model->setData(folder, name, Qt::EditRole))
+        {
+            fail(id, "IO_ERROR", "The folder could not be renamed.");
+            return;
+        }
+        // The documents interface saves the folder tree only when OpenBoard closes.
+        if (!persistence->persistFolders())
+        {
+            model->setData(folder, previous, Qt::EditRole);
+            fail(id, "IO_ERROR", "The folder could not be saved.");
+            return;
+        }
+        finish(id, QJsonObject{{"folderId", args.value("folderId")}, {"name", folder.data().toString()}});
+    },
+        objectSchema({{"folderId", string()}, {"name", string()}}, {"folderId", "name"}));
+
+    registerAction("document.duplicate", objectSchema({{"documentId", string()}}, {"documentId"}),
+                   [this](const QString& id, const QJsonObject& args)
+    {
+        const auto document = requireDocument(id, args.value("documentId").toString());
+        if (!document)
+        {
+            return;
+        }
+        auto* persistence = UBPersistenceManager::persistenceManager();
+        auto* model = persistence->mDocumentTreeStructureModel;
+        const QPersistentModelIndex source = model->indexForProxy(document->proxy());
+        if (!source.isValid())
+        {
+            fail(id, "NOT_FOUND", "The document is not in the native document tree.");
+            return;
+        }
+        if (model->inTrash(source))
+        {
+            fail(id, "UNAVAILABLE", "A document in the trash cannot be duplicated.");
+            return;
+        }
+        // The copy is made from the saved files: save the pages first.
+        const auto valid = mScope->documentGuard(document->proxy()->uuid());
+        QPointer<UBOpenBoardAPI> guard(this);
+        for (int index = 0; index < document->pageCount(); ++index)
+        {
+            const auto scene = document->loadScene(index, false);
+            if (!guard || isClosed())
+            {
+                return;
+            }
+            if (!valid() || !source.isValid())
+            {
+                fail(id, "CONTEXT_CHANGED", "The document changed.");
+                return;
+            }
+            if (!scene || scene->isContentChangeInProgress())
+            {
+                fail(id, "BUSY", "Finish editing before duplicating.");
+                return;
+            }
+            if (!persistence->persistDocumentSceneImmediately(document->proxy(), scene, document->toc()->pageId(index)))
+            {
+                fail(id, "IO_ERROR", "A page could not be saved before duplicating.");
+                return;
+            }
+        }
+        persistence->waitForAllSaved();
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (!valid() || !source.isValid() || !document->toc()->save())
+        {
+            fail(id, "IO_ERROR", "The document could not be saved before duplicating.");
+            return;
+        }
+        const auto proxy = model->proxyForIndex(
+            model->copyIndexToNewParent(source, source.parent(), UBDocumentTreeModel::aContentCopy));
+        const auto duplicate = proxy ? UBDocument::getDocument(proxy) : nullptr;
+        if (!guard || isClosed())
+        {
+            return;
+        }
+        if (!duplicate || !duplicate->isPageStructureReady() || duplicate->pageCount() == 0)
+        {
+            fail(id, "IO_ERROR", "The document could not be duplicated.");
+            return;
+        }
+        if (!mScope->adoptDocument(duplicate))
+        {
+            fail(id, "CONTEXT_CHANGED", "The work scope is closed.");
+            return;
+        }
+        finish(id, documentInfo(duplicate));
+    },
+        documentResult);
 }

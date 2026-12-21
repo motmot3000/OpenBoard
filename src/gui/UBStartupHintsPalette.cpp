@@ -34,8 +34,10 @@
 #include <QWebEnginePage>
 #include <QWebChannel>
 #include "UBStartupHintsPalette.h"
+#include "api/core/UBAPIHostProfile.h"
+#include "api/core/UBAPIWorkScope.h"
+#include "api/openboard/UBOpenBoardAPI.h"
 #include "core/UBApplication.h"
-#include "core/UBThemeManager.h"
 #include "web/UBWebController.h"
 
 #include "globals/UBGlobals.h"
@@ -56,11 +58,11 @@ UBStartupHintsPalette::UBStartupHintsPalette(QWidget *parent) :
     setLayout(mLayout);
     QString url = UBSettings::settings()->applicationStartupHintsDirectory() + "/index.html";
     mpWebView = new UBWebEngineView(this);
-    mpSankoreAPI = new UBWidgetUniboardAPI(0);
-    QWebChannel* channel = new QWebChannel(this);
+    QWebChannel* channel = new QWebChannel(mpWebView->page());
+    mOpenBoardAPI = new UBOpenBoardAPI(std::make_shared<UBAPIWorkScope>(), channel, UBAPIHostProfile::StartupHints);
     mpWebView->page()->setWebChannel(channel);
-    mpWebView->page()->webChannel()->registerObject("sankore", mpSankoreAPI);
-    UBWebController::injectScripts(mpWebView);
+    channel->registerObject(QStringLiteral("openboardBridge"), mOpenBoardAPI);
+    UBWebController::injectScripts(mpWebView, true, true, mOpenBoardAPI->buildLegacyPreload());
     mpWebView->setUrl(QUrl::fromLocalFile(url));
     mpWebView->setAcceptDrops(false);
     mLayout->addWidget(mpWebView);
@@ -69,8 +71,6 @@ UBStartupHintsPalette::UBStartupHintsPalette(QWidget *parent) :
     mShowNextTime = new QCheckBox(tr("Visible next time"),this);
     mShowNextTime->setChecked(UBSettings::settings()->appStartupHintsEnabled->get().toBool());
     connect(mShowNextTime,SIGNAL(stateChanged(int)),this,SLOT(onShowNextTimeStateChanged(int)));
-    
-    connect(UBThemeManager::instance(), &UBThemeManager::themeChanged, mpSankoreAPI, &UBWidgetUniboardAPI::themeChanged);
 
     mButtonLayout->addStretch();
     mButtonLayout->addWidget(mShowNextTime);
@@ -80,8 +80,14 @@ UBStartupHintsPalette::UBStartupHintsPalette(QWidget *parent) :
 
 UBStartupHintsPalette::~UBStartupHintsPalette()
 {
-//    DELETEPTR(mButtonLayout);
-//    DELETEPTR(mLayout);
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->close();
+    }
+    if (mpWebView && mpWebView->page())
+    {
+        mpWebView->page()->setWebChannel(nullptr);
+    }
 }
 
 void UBStartupHintsPalette::paintEvent(QPaintEvent *event)

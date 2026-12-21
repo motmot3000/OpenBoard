@@ -33,6 +33,10 @@ QJsonObject UBOpenBoardAPI::actionCapabilities() const
     QJsonObject actions;
     for (auto it = mActions.constBegin(); it != mActions.constEnd(); ++it)
     {
+        if (!it.value().allowedProfiles.testFlag(hostProfile()))
+        {
+            continue;
+        }
         QJsonObject descriptor{{"parameters", it.value().schema}};
         if (!it.value().result.isEmpty())
             descriptor.insert("result", it.value().result);
@@ -45,13 +49,15 @@ QJsonObject UBOpenBoardAPI::actionCapabilities() const
 }
 
 void UBOpenBoardAPI::registerAction(const QString& name, QJsonObject schema, Handler handler,
-                                    QJsonObject result, std::function<QJsonObject()> availability)
+                                    QJsonObject result, std::function<QJsonObject()> availability,
+                                    UBAPIHostProfiles allowedProfiles)
 {
     Action action;
     action.schema = std::move(schema);
     action.result = std::move(result);
     action.availability = std::move(availability);
     action.handler = std::move(handler);
+    action.allowedProfiles = allowedProfiles;
     mActions.insert(name, action);
 }
 
@@ -70,12 +76,19 @@ void UBOpenBoardAPI::registerActionCommands()
     registerDocumentActions();
     registerLibraryActions();
     registerIntegrationActions();
+    registerWidgetActions();
     registerCommand("triggerAction", objectSchema({{"actionId", UBAPIValue::string()},
         {"parameters", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}}, {"actionId", "parameters"}),
         [this](const QString& id, const QJsonObject& args) {
         const QString name = args.value("actionId").toString();
         if (!mActions.contains(name)) { fail(id, "UNSUPPORTED", "Unknown action."); return; }
         const auto action = mActions.value(name);
+        if (!action.allowedProfiles.testFlag(hostProfile()))
+        {
+            fail(id, "PERMISSION_DENIED", "This host profile is not allowed to trigger that action.",
+                 {{"actionId", name}, {"hostProfile", UBAPIProfiles::name(hostProfile())}});
+            return;
+        }
         const auto parameters = args.value("parameters").toObject();
         if (!validate(parameters, action.schema)) { fail(id, "INVALID_ARGUMENT", "Invalid action parameters."); return; }
         if (!mScope->isValid()) { fail(id, "CONTEXT_CHANGED", "The work scope is closed."); return; }
@@ -93,12 +106,21 @@ void UBOpenBoardAPI::registerActionCommands()
         mActionRequests.insert(id, target);
         UBNativeChangeScope origin(UBNativeChange::api(id));
         action.handler(id, parameters);
-    });
+    }, UBAPIProfiles::Metadata);
     connect(this, &UBAPIRequestDispatcher::requestFinished, this, [this](const QString& id, const QJsonObject& result) {
         if (!mActionRequests.contains(id)) return;
         auto target = mActionRequests.take(id);
-        const auto action = target.take("action");
-        publish("operationFinished", {{"action", action}, {"result", result}}, UBNativeChange::api(id), target);
+        const auto action = target.take("action").toString();
+        auto outcome = UBNativeOutcome::Failed;
+        if (result.value("ok").toBool())
+        {
+            outcome = UBNativeOutcome::Succeeded;
+        }
+        else if (result.value("error").toObject().value("code").toString() == "CANCELLED")
+        {
+            outcome = UBNativeOutcome::Cancelled;
+        }
+        publishOperation(action, outcome, result, UBNativeChange::api(id), target);
     });
 }
 

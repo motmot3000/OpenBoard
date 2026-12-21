@@ -41,6 +41,22 @@ bool UBAPIWorkScope::adoptDocument(const std::shared_ptr<UBDocument>& document)
     return true;
 }
 
+void UBAPIWorkScope::setScopedDocument(const std::shared_ptr<UBDocument>& document, const QUuid& pageId)
+{
+    if (!mValid)
+    {
+        return;
+    }
+
+    mDocuments.clear();
+    mPage = pageId;
+
+    if (document && document->proxy() && !document->proxy()->uuid().isNull())
+    {
+        mDocuments.insert(document->proxy()->uuid(), document);
+    }
+}
+
 std::shared_ptr<UBDocument> UBAPIWorkScope::document(const QUuid& id) const
 {
     if (!mValid || id.isNull())
@@ -49,6 +65,11 @@ std::shared_ptr<UBDocument> UBAPIWorkScope::document(const QUuid& id) const
     if (!document || document->proxy()->uuid() != id || !QFileInfo(document->proxy()->persistencePath()).isDir())
         return {};
     return document;
+}
+
+bool UBAPIWorkScope::containsPage(const QUuid& documentId, const QUuid& pageId) const
+{
+    return document(documentId) && (mPage.isNull() || mPage == pageId);
 }
 
 QString UBAPIWorkScope::adoptFolder(const QModelIndex& folder)
@@ -75,7 +96,7 @@ std::function<bool()> UBAPIWorkScope::pageGuard(const QUuid& documentId, const Q
     return [owner, documentId, pageId]
     {
         const auto scope = owner.lock();
-        const auto document = scope ? scope->document(documentId) : nullptr;
+        const auto document = scope && scope->containsPage(documentId, pageId) ? scope->document(documentId) : nullptr;
         return document && document->isPageStructureReady() && document->toc()->findUuid(pageId) >= 0;
     };
 }
@@ -103,14 +124,58 @@ void UBAPIWorkScope::authorizeDestination(const QString& directory)
 
 bool UBAPIWorkScope::isDestinationAuthorized(const QString& filePath) const
 {
-    if (!mValid || filePath.isEmpty()) return false;
-    const QFileInfo info(QDir::cleanPath(filePath));
-    const QString canonical = info.canonicalFilePath();
-    const QString candidate = canonical.isEmpty() ? info.absoluteFilePath() : canonical;
-    for (const QString& directory : mAuthorizedDestinations)
+    if (!mValid || filePath.isEmpty() || filePath.contains(QChar::Null))
     {
-        if (candidate == directory || candidate.startsWith(directory + QLatin1Char('/')))
-            return true;
+        return false;
+    }
+
+    const QString cleaned = QDir::cleanPath(filePath);
+    const QFileInfo targetInfo(cleaned);
+    if (targetInfo.isSymLink())
+    {
+        return false;
+    }
+
+    // Walk up to the nearest existing ancestor so symlinks in parent directories
+    // cannot escape an authorized root when the target file does not yet exist.
+    QString current = targetInfo.absoluteFilePath();
+    QStringList tail;
+    while (!current.isEmpty())
+    {
+        const QFileInfo currentInfo(current);
+        if (currentInfo.isSymLink())
+        {
+            return false;
+        }
+        if (currentInfo.exists())
+        {
+            const QString canonical = currentInfo.canonicalFilePath();
+            if (canonical.isEmpty())
+            {
+                return false;
+            }
+            QString candidate = canonical;
+            for (auto it = tail.crbegin(); it != tail.crend(); ++it)
+            {
+                candidate += QLatin1Char('/') + *it;
+            }
+            for (const QString& directory : mAuthorizedDestinations)
+            {
+                if (candidate == directory || candidate.startsWith(directory + QLatin1Char('/')))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const QString fileName = currentInfo.fileName();
+        const QString parent = currentInfo.absolutePath();
+        if (fileName.isEmpty() || parent == current)
+        {
+            break;
+        }
+        tail.append(fileName);
+        current = parent;
     }
     return false;
 }

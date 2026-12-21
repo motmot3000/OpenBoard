@@ -156,6 +156,10 @@ std::shared_ptr<UBGraphicsScene> UBDocument::createPage(int index, bool saveToc,
     auto scene = persistence->createDocumentSceneAt(mProxy, pageId, false, useUndoRedoStack);
     mToc->setUuid(index, scene->uuid());
     mToc->setAssets(index, {});
+    if (options.prepareScene)
+    {
+        options.prepareScene(*scene);
+    }
 
     if (saveToc)
     {
@@ -423,16 +427,18 @@ void UBDocument::sceneLoaded(UBGraphicsScene* scene, std::shared_ptr<void> handl
         }
 
         // generate and load thumbnail from scene if not already existing and loaded
-        if (mThumbnailScene) mThumbnailScene->ensureThumbnail(index, scene);
+        thumbnailScene()->ensureThumbnail(index, scene);
     }
 
     // prepare next scene
-    QTimer::singleShot(5, mSceneAssetLoader, [this](){
-        if (mSceneAssetLoader)
-        {
-            mSceneAssetLoader->resultProcessed();
-        }
-    });
+    if (mSceneAssetLoader)
+    {
+        // The document may be deleted before the timer fires, e.g. when it was only created to
+        // receive this scene. Capture the loader instead: the timer is cancelled with it.
+        QTimer::singleShot(5, mSceneAssetLoader, [loader = mSceneAssetLoader](){
+            loader->resultProcessed();
+        });
+    }
 }
 
 void UBDocument::scanAssets()
@@ -497,14 +503,8 @@ void UBDocument::scanAssets()
             UBApplication::showMessage(UBDocumentController::tr("Scan terminated"));
         });
 
-        mSceneAssetLoader->load(paths, -1, [this](int pageId, QString path){
-            // check that the scene file actually exists to avoid a race condition
-            // with saving scene files during import
-            while (!QFile::exists(path))
-            {
-                QThread::msleep(10);
-            }
-        });
+        // the scene files saved in the background were written by waitForAllSaved() above
+        mSceneAssetLoader->load(paths);
     }
 }
 
@@ -548,11 +548,15 @@ void UBDocument::scan(bool tocPresent)
 
     // scan through the pages starting from the smallest number and counting up.
     QStringList pages = UBPersistenceManager::persistenceManager()->pageFiles(mProxy->persistencePath());
+    mProxy->setPagesNotFound(pages.isEmpty());
 
     if (pages.isEmpty())
     {
+        // The page files may be out of reach only for a moment, e.g. on a network share: change
+        // nothing, so that the document is scanned again when it is loaded the next time.
         qWarning() << "No pages found - " << mProxy->persistencePath();
-        mProxy->setMetaData(UBSettings::documentName, UBPersistenceManager::tr("Broken - %1").arg(mProxy->documentFolderName()));
+        QApplication::restoreOverrideCursor();
+        return;
     }
 
     // create a list of page IDs and paths for background loading
@@ -750,6 +754,12 @@ bool UBDocument::copyPage(int fromIndex, UBDocument* to, int toIndex,
 
 void UBDocument::deleteUnreferencedAssets()
 {
+    if (pageCount() == 0 || mProxy->pagesNotFound())
+    {
+        // the pages were not found, so the referenced media assets are not known
+        return;
+    }
+
     // Go through the TOC and create a set of all referenced media assets.
     QSet<QString> referencedMediaAssets;
 

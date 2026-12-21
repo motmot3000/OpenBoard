@@ -84,5 +84,7 @@ private:
     QVector<QVariantMap> mToc;
     QUuid mRevision{QUuid::createUuid()};
     int mNextAvailablePageId{0};
-    bool mModified{false};
+
+    // a TOC which was not loaded is not on disk yet, even without pages
+    bool mModified{true};
 };

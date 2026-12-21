@@ -147,7 +147,7 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         bool inputDeviceMove(const QPointF& scenePos, const qreal& pressure = 1.0, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
         bool inputDeviceRelease(int tool = -1, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
 
-        enum class ContentGesture { None, Stroke, Erase };
+        enum class ContentGesture { None, Stroke, Erase, Manipulation };
         Q_ENUM(ContentGesture)
         void beginContentChange(const UBNativeChange& change = {}, ContentGesture gesture = ContentGesture::None);
         void endContentChange();
@@ -155,6 +155,7 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         void flushContentChanges();
     bool isContentChangeInProgress() const { return mContentChangeDepth != 0; }
     UBNativeChange contentChange() const { return mContentChange; }
+    ContentGesture contentGesture() const { return mContentGesture; }
         void initStroke(const UBNativeChange& change);
 
         void leaveEvent (QEvent* event);
@@ -175,6 +176,13 @@ class UBGraphicsScene: public UBCoreGraphicsScene, public UBItem, public std::en
         UBGraphicsSvgItem* addSvg(const QUrl& pSvgFileUrl, const QPointF& pPos = QPointF(0, 0), const QByteArray pData = QByteArray());
         // Takes ownership of a fully prepared item and records one native undo step.
         void addContentItem(QGraphicsItem* item);
+        // Takes ownership of a prepared background item, replacing any existing background in one undo step.
+        void addBackgroundContentItem(QGraphicsItem* item, bool adaptTransformation = false);
+        // Places an item back into a content layer, generating a fresh z value when omitted.
+        qreal assignObjectLayer(QGraphicsItem* item,
+                                int layerType = UBItemLayerType::Object,
+                                itemLayerType::Enum zLayerType = itemLayerType::ObjectItem,
+                                std::optional<qreal> zValue = std::nullopt);
         UBGraphicsTextItem* addText(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0));
 
         UBGraphicsTextItem*  addTextWithFont(const QString& pString, const QPointF& pTopLeft = QPointF(0, 0)
@@ -388,6 +396,8 @@ public slots:
 signals:
         void zoomChanged(qreal zoomFactor);
         void contentCommitted(const UBNativeChange& change, UBGraphicsScene::ContentGesture gesture);
+        // Content changed inside an open manipulation, before it is committed.
+        void contentManipulated();
 
     protected:
 

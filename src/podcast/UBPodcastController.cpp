@@ -64,8 +64,8 @@
     #include "ffmpeg/UBFFmpegVideoEncoder.h"
     #include "ffmpeg/UBMicrophoneInput.h"
 #elif defined(Q_OS_LINUX)
-    #include "frameworks/UBDesktopPortal.h"
-    #include "frameworks/UBPipewireSink.h"
+    #include "frameworks/linux/UBScreenCastDesktopPortalWrapper.h"
+    #include "frameworks/linux/UBPipewireSink.h"
     #include "ffmpeg/UBFFmpegVideoEncoder.h"
     #include "ffmpeg/UBMicrophoneInput.h"
 #endif
@@ -235,9 +235,9 @@ void UBPodcastController::setSourceWidget(QWidget* pWidget)
 
             if (bv && !mIsDesktopMode)
             {
-                connect(UBApplication::boardController, SIGNAL(activeSceneChanged()), this, SLOT(activeSceneChanged()));
-                connect(UBApplication::boardController, SIGNAL(backgroundChanged()), this, SLOT(sceneBackgroundChanged()));
-                connect(UBApplication::boardController, SIGNAL(controlViewportChanged()), this, SLOT(activeSceneChanged()));
+                connect(UBApplication::boardController, SIGNAL(activeSceneChanged()), this, SLOT(activeSceneChanged()), Qt::UniqueConnection);
+                connect(UBApplication::boardController, SIGNAL(backgroundChanged()), this, SLOT(sceneBackgroundChanged()), Qt::UniqueConnection);
+                connect(UBApplication::boardController, SIGNAL(controlViewportChanged()), this, SLOT(activeSceneChanged()), Qt::UniqueConnection);
 
                 activeSceneChanged();
             }
@@ -325,6 +325,8 @@ void UBPodcastController::start()
                 height = ((height / 4) * 4);
 
         mVideoFrameSizeAtStart = QSize(width, height);
+
+        setSourceWidget(nullptr);
 
         applicationMainModeChanged(UBApplication::applicationController->displayMode());
 
@@ -426,6 +428,11 @@ void UBPodcastController::start()
             UBApplication::showMessage(tr("No Podcast encoder available ..."), false);
         }
     }
+}
+
+bool UBPodcastController::canPause() const
+{
+    return mVideoEncoder && mVideoEncoder->canPause();
 }
 
 void UBPodcastController::pause()
@@ -698,21 +705,23 @@ void UBPodcastController::applicationDesktopMode(bool displayed)
             // create a ScreenCast session
             if (!mPortal)
             {
-                mPortal = new UBDesktopPortal{this};
+                mPortal = new UBScreenCastDesktopPortalWrapper{this};
 
                 // delete portal if screencast was aborted
-                connect(mPortal, &UBDesktopPortal::screenCastAborted, this, [this](){
+                connect(mPortal, &UBScreenCastDesktopPortalWrapper::screenCastAborted, this, [this](){
                     mPortal->deleteLater();
                     mPortal = nullptr;
                 });
+                connect(mPortal, &UBScreenCastDesktopPortalWrapper::showGlassPane,
+                        UBApplication::applicationController, &UBApplicationController::showGlassPane);
             }
 
             if (mRecordingState == Recording)
             {
                 mPipewireSink = new UBPipewireSink{this};
 
-                disconnect(mPortal, &UBDesktopPortal::streamStarted, mPortal, &UBDesktopPortal::stopScreenCast);
-                connect(mPortal, &UBDesktopPortal::streamStarted, mPipewireSink, &UBPipewireSink::start);
+                disconnect(mPortal, &UBScreenCastDesktopPortalWrapper::streamStarted, mPortal, &UBScreenCastDesktopPortalWrapper::stopScreenCast);
+                connect(mPortal, &UBScreenCastDesktopPortalWrapper::streamStarted, mPipewireSink, &UBPipewireSink::start);
                 connect(mPipewireSink, &UBPipewireSink::gotImage, this, [this](QImage image){
                     if (mPipewireSink)
                     {
@@ -723,7 +732,7 @@ void UBPodcastController::applicationDesktopMode(bool displayed)
             else
             {
                 // stop stream, we just selected the screen
-                connect(mPortal, &UBDesktopPortal::streamStarted, mPortal, &UBDesktopPortal::stopScreenCast);
+                connect(mPortal, &UBScreenCastDesktopPortalWrapper::streamStarted, mPortal, &UBScreenCastDesktopPortalWrapper::stopScreenCast);
             }
 
             mPortal->startScreenCast(true);

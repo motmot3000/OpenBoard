@@ -87,7 +87,7 @@ class UBGraphicsMediaItemDelegate :  public UBGraphicsItemDelegate
 
         DelegateButton* mPlayPauseButton;
         DelegateButton* mStopButton;
-        DelegateButton* mMuteButton;
+        DelegateButton* mMuteButton{nullptr};
         DelegateMediaControl* mMediaControl;
 
         QTimer* mToolBarShowTimer;

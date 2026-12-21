@@ -65,6 +65,20 @@ UBDrawingController::UBDrawingController(QObject * parent)
     , mIsDesktopMode(false)
 {
     connect(UBSettings::settings(), SIGNAL(colorContextChanged()), this, SIGNAL(colorPaletteChanged()));
+    connect(UBSettings::settings(), &UBSettings::penWidthIndexChanged, this, [this](int index)
+    {
+        if (mStylusTool == UBStylusTool::Pen || mStylusTool == UBStylusTool::Line)
+        {
+            emit lineWidthIndexChanged(index);
+        }
+    });
+    connect(UBSettings::settings(), &UBSettings::markerWidthIndexChanged, this, [this](int index)
+    {
+        if (mStylusTool == UBStylusTool::Marker)
+        {
+            emit lineWidthIndexChanged(index);
+        }
+    });
 
     connect(UBApplication::mainWindow->actionPen, SIGNAL(triggered(bool)), this, SLOT(penToolSelected(bool)));
     connect(UBApplication::mainWindow->actionEraser, SIGNAL(triggered(bool)), this, SLOT(eraserToolSelected(bool)));
@@ -350,14 +364,7 @@ void UBDrawingController::setMarkerColor(bool onDarkBackground, const QColor& co
 
 void UBDrawingController::setMarkerAlpha(qreal alpha)
 {
-    UBSettings::settings()->boardMarkerLightBackgroundColors->setAlpha(alpha);
-    UBSettings::settings()->boardMarkerLightBackgroundSelectedColors->setAlpha(alpha);
-
-    UBSettings::settings()->boardMarkerDarkBackgroundColors->setAlpha(alpha);
-    UBSettings::settings()->boardMarkerDarkBackgroundSelectedColors->setAlpha(alpha);
-
-    UBSettings::settings()->boardMarkerAlpha->set(alpha);
-
+    UBSettings::settings()->setUserMarkerAlpha(alpha);
     emit colorPaletteChanged();
 }
 

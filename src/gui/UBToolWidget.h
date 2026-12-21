@@ -33,14 +33,16 @@
 #include <QtGui>
 #include <QWidget>
 
+#include <memory>
+
 #include "core/UB.h"
 
+class UBAPIWorkScope;
 class UBGraphicsWidgetItem;
+class UBOpenBoardAPI;
 class QWidget;
 class UBGraphicsScene;
 class UBWebEngineView;
-class UBWidgetUniboardAPI;
-class UBW3CWidgetAPI;
 
 class UBToolWidget : public QWidget
 {
@@ -76,8 +78,8 @@ class UBToolWidget : public QWidget
     protected:
         UBWebEngineView *mWebView;
         UBGraphicsWidgetItem *mToolWidget;
-        UBWidgetUniboardAPI *mUniboardAPI = nullptr;
-        UBW3CWidgetAPI* mWidgetAPI = nullptr;
+        std::shared_ptr<UBAPIWorkScope> mApiScope;
+        UBOpenBoardAPI* mOpenBoardAPI = nullptr;
 
         static QPixmap *sClosePixmap;
         static QPixmap *sUnpinPixmap;

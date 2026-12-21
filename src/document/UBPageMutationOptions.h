@@ -26,11 +26,15 @@
 #include <QUuid>
 #include <functional>
 
+class UBGraphicsScene;
+
 struct UBPageMutationOptions
 {
     QUuid expectedRevision;
     UBNativeChange change;
     std::function<bool()> isValid;
+    // Completes a created page before it is saved and shown.
+    std::function<void(UBGraphicsScene&)> prepareScene;
 
     bool accepts(const QUuid& revision) const
     {

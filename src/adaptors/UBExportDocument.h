@@ -49,7 +49,7 @@ class UBExportDocument : public UBExportAdaptor, public UBProcessingProgressList
 
         virtual QString exportName();
         virtual QString exportExtention();
-        virtual void persist(std::shared_ptr<UBDocumentProxy> pDocument);
+        virtual Outcome persist(std::shared_ptr<UBDocumentProxy> pDocument);
 
         virtual bool persistsDocument(std::shared_ptr<UBDocumentProxy> pDocument, const QString& filename);
 

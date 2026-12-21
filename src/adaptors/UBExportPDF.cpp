@@ -59,9 +59,9 @@ UBExportPDF::~UBExportPDF()
     // NOOP
 }
 
-void UBExportPDF::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
+UBExportAdaptor::Outcome UBExportPDF::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 {
-    persistLocally(pDocumentProxy, tr("Export as PDF File"));
+    return persistLocally(pDocumentProxy, tr("Export as PDF File"));
 }
 
 bool UBExportPDF::associatedActionactionAvailableFor(const QModelIndex &selectedIndex)
@@ -108,7 +108,7 @@ bool UBExportPDF::persistsDocument(std::shared_ptr<UBDocumentProxy> pDocumentPro
 
         if (!scene)
         {
-            return false;
+            continue;
         }
 
         UBApplication::showMessage(tr("Exporting page %1 of %2").arg(pageIndex + 1).arg(existingPageCount));

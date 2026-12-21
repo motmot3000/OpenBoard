@@ -52,6 +52,14 @@ struct UBNativeChange
 
 Q_DECLARE_METATYPE(UBNativeChange)
 
+/** How an operation ended; cancelling a dialog is not a success. */
+enum class UBNativeOutcome
+{
+    Succeeded,
+    Cancelled,
+    Failed
+};
+
 // Synchronous native UI signals inherit the initiating operation across API bridges.
 class UBNativeChangeScope final
 {

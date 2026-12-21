@@ -57,15 +57,18 @@ UBExportWeb::~UBExportWeb()
 }
 
 
-void UBExportWeb::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
+UBExportAdaptor::Outcome UBExportWeb::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 {
     if (!pDocumentProxy)
-        return;
+    {
+        return {};
+    }
 
     QString dirName = askForDirName(pDocumentProxy, tr("Export as Web data"));
 
     if (dirName.length() > 0)
     {
+        Outcome outcome;
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
         UBApplication::showMessage(tr("Exporting document..."));
 
@@ -79,6 +82,7 @@ void UBExportWeb::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
             UBApplication::showMessage(tr("Export successful."));
 
             QDesktopServices::openUrl(QUrl::fromLocalFile(htmlPath));
+            outcome = {UBNativeOutcome::Succeeded, dirName};
         }
         else
         {
@@ -87,7 +91,10 @@ void UBExportWeb::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 
 
         QApplication::restoreOverrideCursor();
+        return outcome;
     }
+
+    return {UBNativeOutcome::Cancelled, {}};
 }
 
 

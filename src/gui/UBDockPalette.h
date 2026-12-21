@@ -118,6 +118,9 @@ public:
     bool isExpanded() const { return width() > mCollapseWidth; }
     void setExpanded(bool expanded);
     QString activeTab() const { return mCrntTabWidget; }
+    QStringList tabs() const;
+    QStringList registeredTabs() const;
+    bool setActiveTab(const QString& tabName);
     QRect getTabPaletteRect();
 
     virtual void assignParent(QWidget *widget);

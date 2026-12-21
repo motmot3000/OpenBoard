@@ -186,9 +186,9 @@ void UBExportFullPDF::saveOverlayPdf(std::shared_ptr<UBDocumentProxy> pDocumentP
 }
 
 
-void UBExportFullPDF::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
+UBExportAdaptor::Outcome UBExportFullPDF::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 {
-    persistLocally(pDocumentProxy, tr("Export as PDF File"));
+    return persistLocally(pDocumentProxy, tr("Export as PDF File"));
 }
 
 

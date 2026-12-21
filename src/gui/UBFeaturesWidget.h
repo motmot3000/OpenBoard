@@ -49,12 +49,14 @@
 #include <QTreeWidget>
 
 #include "UBDockPaletteWidget.h"
+#include "core/UBDownloadManager.h"
 #include "core/UBSettings.h"
 #include "board/UBFeaturesController.h"
-#include "api/widget/UBWidgetUniboardAPI.h"
 #include "UBFeaturesActionBar.h"
 #include "UBRubberBand.h"
 #include <QWebEngineView>
+
+class UBOpenBoardAPI;
 
 #define THUMBNAIL_WIDTH 400
 #define ID_LISTVIEW 0
@@ -314,7 +316,7 @@ public:
 private:
     QWebEngineView* mpView;
     QVBoxLayout* mpLayout;
-    UBWidgetUniboardAPI* mpSankoreAPI;
+    UBOpenBoardAPI* mOpenBoardAPI;
 };
 
 class UBFeatureProperties : public QWidget

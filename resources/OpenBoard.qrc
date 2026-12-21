@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/api">
         <file alias="openboard-api.js">api/openboard-api.js</file>
+        <file alias="sankore-compat.js">api/sankore-compat.js</file>
     </qresource>
     <qresource prefix="/">
         <file>images/OpenBoard.png</file>
@@ -82,6 +83,7 @@
         <file>images/toolbar/largeEraser.png</file>
         <file>images/toolbar/web.png</file>
         <file>images/toolbar/board.png</file>
+        <file>images/toolbar/warning.png</file>
         <file>images/toolbar/home.png</file>
         <file>images/toolbar/profile.png</file>
         <file>images/toolbar/library.png</file>

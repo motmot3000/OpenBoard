@@ -62,9 +62,9 @@ UBExportDocument::~UBExportDocument()
     // NOOP
 }
 
-void UBExportDocument::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
+UBExportAdaptor::Outcome UBExportDocument::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 {
-    persistLocally(pDocumentProxy, tr("Export as UBZ File"));
+    return persistLocally(pDocumentProxy, tr("Export as UBZ File"));
 }
 
 

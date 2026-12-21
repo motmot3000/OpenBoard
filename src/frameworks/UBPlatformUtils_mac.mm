@@ -36,6 +36,7 @@
 
 #include <QWidget>
 #include <QRegularExpression>
+#include <dirent.h>
 
 #import <Foundation/NSAutoreleasePool.h>
 #import <Cocoa/Cocoa.h>
@@ -196,6 +197,19 @@ void UBPlatformUtils::setFileType(const QString &filePath, unsigned long fileTyp
     ((FileInfo*)(catalogInfo.finderInfo))->fileCreator = 'UniB';
 
     FSSetCatalogInfo(&ref, whichInfo, &catalogInfo);
+}
+
+bool UBPlatformUtils::canListDirectory(const QString& directory)
+{
+    DIR* handle = opendir(QFile::encodeName(directory).constData());
+
+    if (!handle)
+    {
+        return false;
+    }
+
+    closedir(handle);
+    return true;
 }
 
 static CGDisplayFadeReservationToken token = NULL;
@@ -752,8 +766,14 @@ void UBPlatformUtils::showOSK(bool show)
     }
 }
 
-void UBPlatformUtils::grabScreen(QScreen* screen, std::function<void (QPixmap)> callback, QRect rect)
+void UBPlatformUtils::grabScreen(QScreen* screen, std::function<void (QPixmap)> callback, bool crop)
 {
-    QPixmap pixmap = screen->grabWindow(0, rect.x(), rect.y(), rect.width(), rect.height());
+    Q_UNUSED(crop)
+    QPixmap pixmap = screen->grabWindow(0);
     callback(pixmap);
+}
+
+bool UBPlatformUtils::grabCanCrop()
+{
+    return false;
 }

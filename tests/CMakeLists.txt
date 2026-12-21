@@ -2,6 +2,7 @@ find_package(Qt${QT_VERSION} REQUIRED COMPONENTS Test Qml)
 
 add_executable(ub-api-dispatcher-test
     api/UBAPIRequestDispatcherTest.cpp
+    ../src/api/core/UBAPIHostProfile.h
     ../src/api/core/UBAPIRequestDispatcher.cpp
     ../src/api/core/UBAPIRequestDispatcher.h
 )

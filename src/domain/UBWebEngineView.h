@@ -29,16 +29,43 @@
 #ifndef UBWEBENGINEVIEW_H
 #define UBWEBENGINEVIEW_H
 
+#include <QMargins>
+#include <QPointer>
 #include <QWebEngineView>
 
 class QMainWindow;
+class QResizeEvent;
+class QUrl;
 
 class UBWebEngineView : public QWebEngineView
 {
     Q_OBJECT
 public:
     explicit UBWebEngineView(QWidget *parent = nullptr);
-    virtual ~UBWebEngineView() override = default;
+    ~UBWebEngineView() override;
+
+    /**
+     * @brief Show a web page over an area of this view as the main frame of a child view.
+     *
+     * The child view has no OpenBoard API scripts or QWebChannel attached, and lets
+     * websites sending X-Frame-Options or CSP frame-ancestors load cleanly. The caller
+     * must validate that the URL is allowed before calling this method.
+     *
+     * @return false when the area does not intersect this view.
+     */
+    bool showWebPage(const QUrl& url, const QRect& area);
+
+    /**
+     * @brief Move and resize the web page shown by showWebPage() without reloading it.
+     *
+     * @return false when no overlay page is active or the area does not intersect this view.
+     */
+    bool setWebPageArea(const QRect& area);
+
+    /**
+     * @brief Hide and delete the child web page view created by showWebPage(), if any.
+     */
+    void hideWebPage();
 
 public slots:
     void inspectPage();
@@ -47,9 +74,12 @@ public slots:
 protected:
     void contextMenuEvent(QContextMenuEvent *event) override;
     QWebEngineView *createWindow(QWebEnginePage::WebWindowType type) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     QMainWindow* mInspectorWindow;
+    QPointer<UBWebEngineView> mWebPageView;
+    QMargins mWebPageMargins;
 };
 
 #endif // UBWEBENGINEVIEW_H

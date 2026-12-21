@@ -62,7 +62,7 @@ UBExportDocumentSetAdaptor::~UBExportDocumentSetAdaptor()
     // NOOP
 }
 
-void UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
+UBExportAdaptor::Outcome UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocumentProxy)
 {
     QModelIndex treeViewParentIndex;
     UBPersistenceManager *persistenceManager = UBPersistenceManager::persistenceManager();
@@ -74,7 +74,7 @@ void UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocum
         if (!treeViewParentIndex.isValid()) {
             qDebug() << "failed to export";
             UBApplication::showMessage(tr("Failed to export..."));
-            return;
+            return {};
         }
         filename = askForFileName(pDocumentProxy, tr("Export as UBX File"));
 
@@ -83,7 +83,7 @@ void UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocum
         if (!treeViewParentIndex.isValid()) {
             qDebug() << "failed to export";
             UBApplication::showMessage(tr("Failed to export..."));
-            return;
+            return {};
         }
 
         UBDocumentTreeNode* node = treeModel->nodeFromIndex(treeViewParentIndex);
@@ -99,7 +99,9 @@ void UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocum
         if (mIsVerbose)
             UBApplication::showMessage(tr("Exporting document..."));
 
+         Outcome outcome;
          if (persistData(treeViewParentIndex, filename)) {
+             outcome = {UBNativeOutcome::Succeeded, filename};
              if (mIsVerbose) {
                  UBApplication::showMessage(tr("Export successful."));
              }
@@ -110,7 +112,10 @@ void UBExportDocumentSetAdaptor::persist(std::shared_ptr<UBDocumentProxy> pDocum
          }
 
          QApplication::restoreOverrideCursor();
+         return outcome;
     }
+
+    return {UBNativeOutcome::Cancelled, {}};
 }
 
 bool UBExportDocumentSetAdaptor::persistData(const QModelIndex &pRootIndex, QString filename)

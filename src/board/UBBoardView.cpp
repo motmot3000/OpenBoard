@@ -336,6 +336,12 @@ bool UBBoardView::event (QEvent * e)
 
 void UBBoardView::tabletEvent (QTabletEvent * event)
 {
+    if (!bIsControl && !bIsDesktop)
+    {
+        event->ignore();
+        return;
+    }
+
     if (!mUseHighResTabletEvent) {
         event->setAccepted (false);
         return;
@@ -1099,7 +1105,8 @@ void UBBoardView::longPressEvent()
 
 void UBBoardView::mousePressEvent (QMouseEvent *event)
 {
-    if (!bIsControl && !bIsDesktop) {
+    if (!bIsControl && !bIsDesktop)
+    {
         event->ignore();
         return;
     }
@@ -1125,7 +1132,10 @@ void UBBoardView::mousePressEvent (QMouseEvent *event)
 
         mContentInteraction.reset();
         if (currentTool == UBStylusTool::Selector || currentTool == UBStylusTool::Play || currentTool == UBStylusTool::Text)
-            mContentInteraction = std::make_unique<UBSceneContentChange>(scene().get(), UBNativeChange::user());
+        {
+            mContentInteraction = std::make_unique<UBSceneContentChange>(scene().get(), UBNativeChange::user(),
+                                                                         UBGraphicsScene::ContentGesture::Manipulation);
+        }
 
         switch (currentTool) {
         case UBStylusTool::ZoomIn :
@@ -1409,7 +1419,8 @@ void UBBoardView::mouseReleaseEvent (QMouseEvent *event)
             graphicsItem->Delegate()->commitUndoStep();
 
         bool bReleaseIsNeed = true;
-        if (getMovingItem() != determineItemToPress(scene()->itemAt(this->mapToScene(eventPosition.toPoint()), QTransform())))
+        if (getMovingItem() != determineItemToPress(scene()->itemAt(this->mapToScene(eventPosition.toPoint()), QTransform()))
+                && (!getMovingItem() || getMovingItem()->type() != DelegateButton::Type))
         {
             setMovingItem(nullptr);
             bReleaseIsNeed = false;

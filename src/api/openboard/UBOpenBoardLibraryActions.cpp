@@ -24,6 +24,7 @@
 #include "api/core/UBAPIWorkScope.h"
 #include "board/UBBoardController.h"
 #include "board/UBFeaturesController.h"
+#include "core/UBApplication.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBItem.h"
 
@@ -66,9 +67,12 @@ void UBOpenBoardAPI::registerLibraryActions()
     const auto retention = enumeration({"session", "user"});
     const auto categories = enumeration({UBFeaturesController::picturesPath, UBFeaturesController::audiosPath,
         UBFeaturesController::moviesPath, UBFeaturesController::appPath});
-    QPointer<UBFeaturesController> controller(library());
-    QPointer<QObject> owner(this);
-    mScope->onCleanup([controller, owner] { if (controller && owner) controller->clearTemporaryFavorites(owner); });
+    if (UBAPIProfiles::Internal.testFlag(hostProfile()))
+    {
+        QPointer<UBFeaturesController> controller(library());
+        QPointer<QObject> owner(this);
+        mScope->onCleanup([controller, owner] { if (controller && owner) controller->clearTemporaryFavorites(owner); });
+    }
     const auto importResult = objectSchema({{"resourceId", string()}, {"url", string()}, {"name", string()},
         {"categoryId", string()}, {"persistence", string()}},
         {"resourceId", "url", "name", "categoryId", "persistence"});
@@ -168,4 +172,36 @@ void UBOpenBoardAPI::registerLibraryActions()
         importLibraryResource(id, {}, bytes, name, UBFeaturesController::picturesPath, args.value("persistence").toString());
     },
         importResult);
+
+    registerAction("library.showMetadata",
+                   objectSchema({{"metadata", QJsonObject{{"type", "object"}, {"additionalProperties", true}}}}, {"metadata"}),
+                   [this](const QString& id, const QJsonObject& args)
+    {
+        const QJsonObject metaObj = args.value("metadata").toObject();
+        if (metaObj.isEmpty() || metaObj.size() > 64)
+        {
+            fail(id, "INVALID_ARGUMENT", "Metadata must contain between 1 and 64 string entries.");
+            return;
+        }
+        QMap<QString, QString> metadata;
+        for (auto it = metaObj.constBegin(); it != metaObj.constEnd(); ++it)
+        {
+            if (it.key().isEmpty() || !it.value().isString())
+            {
+                fail(id, "INVALID_ARGUMENT", "Metadata keys must be non-empty and values must be strings.");
+                return;
+            }
+            metadata.insert(it.key(), it.value().toString());
+        }
+        if (!UBApplication::boardController)
+        {
+            fail(id, "UNAVAILABLE", "The board controller is unavailable.");
+            return;
+        }
+        UBApplication::boardController->displayMetaData(metadata);
+        finish(id, QJsonObject{{"shown", true}});
+    },
+    objectSchema({{"shown", boolean()}}, {"shown"}),
+    {},
+    UBAPIProfiles::Metadata);
 }

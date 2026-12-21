@@ -27,6 +27,7 @@
 #include "core/UBApplication.h"
 #include "core/UBApplicationProfile.h"
 #include "domain/UBGraphicsItemDelegate.h"
+#include "domain/UBGraphicsMediaItem.h"
 #include "domain/UBGraphicsPolygonItem.h"
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsShapeItem.h"
@@ -110,20 +111,32 @@ bool UBAPITestBridge::runContentInteraction(const QString& action)
 
 bool UBAPITestBridge::runShapeInteraction(const QString& objectId, const QString& action)
 {
+    if (action == "release")
+    {
+        if (!mShapeGesture)
+        {
+            return false;
+        }
+        mShapeGesture.reset();
+        return true;
+    }
     const auto scene = UBApplication::boardController->activeScene();
     if (!UBApplicationProfile::current() || !scene || scene->isContentChangeInProgress())
         return false;
     auto* item = dynamic_cast<UBGraphicsShapeItem*>(scene->itemForUuid(QUuid(objectId)));
     if (!item || !QStringList{"select", "move", "resize", "rotate"}.contains(action))
         return false;
-    UBSceneContentChange change(scene.get(), UBNativeChange::user());
     if (action == "select")
     {
+        UBSceneContentChange change(scene.get(), UBNativeChange::user());
         scene->clearSelection();
         item->setSelected(true);
     }
     else
     {
+        // Stays open until "release", like a drag on the board.
+        mShapeGesture = std::make_unique<UBSceneContentChange>(scene.get(), UBNativeChange::user(),
+                                                               UBGraphicsScene::ContentGesture::Manipulation);
         item->Delegate()->startUndoStep();
         if (action == "move")
             item->setPos(item->pos() + QPointF(30, 25));
@@ -177,6 +190,26 @@ bool UBAPITestBridge::runObjectInteraction(const QStringList& objectIds, const Q
     if (action == "delete")
     {
         for (auto* item : items) if (auto* delegate = UBGraphicsItem::Delegate(item)) delegate->remove();
+        return true;
+    }
+    if (action == "front" || action == "back")
+    {
+        const auto destination = action == "front" ? UBZLayerController::top : UBZLayerController::bottom;
+        for (auto* item : items)
+        {
+            scene->changeZLevelTo(item, destination, true);
+        }
+        return true;
+    }
+    if (action == "playback")
+    {
+        auto* media = dynamic_cast<UBGraphicsMediaItem*>(items.first());
+        if (!media)
+        {
+            return false;
+        }
+        // Same slot as the play/pause button of the media toolbar.
+        media->togglePlayPause();
         return true;
     }
     if (action == "clear") { scene->clearContent(UBGraphicsScene::clearItemsAndAnnotations); return true; }

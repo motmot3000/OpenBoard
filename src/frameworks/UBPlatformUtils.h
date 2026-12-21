@@ -196,6 +196,8 @@ public:
         static QString applicationTemplateDirectory();
         static void hideFile(const QString &filePath);
         static void setFileType(const QString &filePath, unsigned long fileType);
+        // true if the entries of an existing directory can be read
+        static bool canListDirectory(const QString& directory);
         static void fadeDisplayOut();
         static void fadeDisplayIn();
         static QString translationPath(QString pFilePrefix, QString pLanguage);
@@ -213,7 +215,8 @@ public:
         static void setFrontProcess();
         static void showFullScreen(QWidget * pWidget);
         static void showOSK(bool show);
-        static void grabScreen(QScreen* screen, std::function<void(QPixmap)> callback, QRect rect = {});
+        static void grabScreen(QScreen* screen, std::function<void(QPixmap)> callback, bool crop = false);
+        static bool grabCanCrop();
 
 #ifdef Q_OS_OSX
         static void SetMacLocaleByIdentifier(const QString& id);

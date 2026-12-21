@@ -213,6 +213,11 @@ void UBGraphicsMediaItemDelegate::remove(bool canUndo)
 
 void UBGraphicsMediaItemDelegate::toggleMute()
 {
+    if (!mMuteButton)
+    {
+        return;
+    }
+
     if (delegated()->isMuted())
         mMuteButton->setFileName(":/images/soundOff.svg");
     else
@@ -251,6 +256,8 @@ void UBGraphicsMediaItemDelegate::mediaStatusChanged(QMediaPlayer::MediaStatus s
     {
         if (delegated()->getMediaType() == UBGraphicsMediaItem::mediaType_Video)
         {
+            // Loading the first frame is not a playback request.
+            UBNativeChangeScope origin(UBNativeChange::system());
             delegated()->play();
             delegated()->pause();
         }
@@ -317,9 +324,5 @@ void UBGraphicsMediaItemDelegate::totalTimeChanged(qint64 newTotalTime)
 
 void UBGraphicsMediaItemDelegate::showHide(bool show)
 {
-    QVariant showFlag = QVariant(show ? UBItemLayerType::Object : UBItemLayerType::Control);
-    showHideRecurs(showFlag, mDelegated);
-    mDelegated->update();
-
-    emit showOnDisplayChanged(show);
+    UBGraphicsItemDelegate::showHide(show);
 }

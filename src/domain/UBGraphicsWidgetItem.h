@@ -34,6 +34,9 @@
 #include <QDomElement>
 #include <QGraphicsProxyWidget>
 
+#include <memory>
+
+#include "api/core/UBAPIHostProfile.h"
 #include "core/UB.h"
 
 #include "UBMediaAssetItem.h"
@@ -41,10 +44,9 @@
 
 class QWebChannel;
 
-class UBWidgetUniboardAPI;
+class UBAPIWorkScope;
 class UBGraphicsScene;
-class UBW3CWidgetAPI;
-class UBW3CWidgetWebStorageAPI;
+class UBOpenBoardAPI;
 class UBGraphiscItem;
 class UBGraphiscItemDelegate;
 class UBWebEngineView;
@@ -101,6 +103,7 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
         void runScript(const QString& script);
         void evaluateScript(const QString& script, const std::function<void(const QVariant&)>& complete);
         virtual void removeScript();
+        virtual UBAPIHostProfile apiHostProfile() const;
 
         bool processDropEvent(QGraphicsSceneDragDropEvent *event);
         bool isDropableData(const QMimeData *data) const;
@@ -207,7 +210,8 @@ class UBGraphicsWidgetItem : public QGraphicsProxyWidget, public UBMediaAssetIte
         bool mIsWebActive;
         bool mShouldMoveWidget;
         QWebChannel* mWebChannel;
-        UBWidgetUniboardAPI* mUniboardAPI;
+        std::shared_ptr<UBAPIWorkScope> mApiScope;
+        UBOpenBoardAPI* mOpenBoardAPI;
         QPixmap mSnapshot;
         QPointF mLastMousePos;
         QUrl mOwnFolder;
@@ -266,18 +270,15 @@ class UBGraphicsW3CWidgetItem : public UBGraphicsWidgetItem
         virtual void removeScript() override;
         virtual void sendJSEnterEvent() override;
         virtual void sendJSLeaveEvent() override;
+        virtual UBAPIHostProfile apiHostProfile() const override;
 
         static QString createHtmlWrapperInDir(const QString& html, const QDir& pDir, const QSize& sizeHint,  const QString& pName);
 
         Metadata mMetadatas;
 
-    private slots:
-        virtual void registerAPI() override;
-
     private:
         static QString textForSubElementByLocale(QDomElement rootElement, QString subTagName, QLocale locale);
 
-        UBW3CWidgetAPI* mW3CWidgetAPI;
         QMap<QString, PreferenceValue> mPreferences;
 };
 

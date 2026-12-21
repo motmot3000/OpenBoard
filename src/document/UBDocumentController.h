@@ -33,6 +33,7 @@
 #include "document/UBDocumentContainer.h"
 #include "core/UBApplicationController.h"
 #include "core/UBApplication.h"
+#include "core/UBNativeChange.h"
 
 
 #include "document/UBSortFilterProxyModel.h"
@@ -53,6 +54,7 @@ class UBDocumentGroupTreeItem;
 class UBDocumentProxyTreeItem;
 class UBMainWindow;
 class UBDocumentToolsPalette;
+class UBNotification;
 
 
 class UBDocumentReplaceDialog : public QDialog
@@ -422,6 +424,8 @@ class UBDocumentController : public UBDocumentContainer
         int getSelectedItemIndex();
         void setActiveThumbnail(int sceneIndex);
 
+        // show the icon and tell the user when the pages of the document were not found
+        void updatePagesNotFound(std::shared_ptr<UBDocumentProxy> proxy);
 
         bool pageCanBeMovedUp(int page);
         bool pageCanBeMovedDown(int page);
@@ -469,6 +473,10 @@ class UBDocumentController : public UBDocumentContainer
     signals:
         void exportDone();
         void reorderDocumentsRequested();
+        // Outcomes of operations started from the documents interface.
+        void exportFinished(UBNativeOutcome outcome, const QString& file);
+        void importFinished(UBNativeOutcome outcome);
+        void folderCreationFinished(UBNativeOutcome outcome);
 
     public slots:
         void createNewDocument();
@@ -529,6 +537,7 @@ class UBDocumentController : public UBDocumentContainer
         UBMainWindow* mMainWindow;
         QWidget *mDocumentWidget;
         QPointer<UBMessageWindow> mMessageWindow;
+        UBNotification* mPagesNotFound{nullptr};
         QAction* mAddFolderOfImagesAction;
         QAction* mAddFileToDocumentAction;
         QAction* mAddImagesAction;

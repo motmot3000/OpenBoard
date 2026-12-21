@@ -61,6 +61,7 @@
 
 #include "domain/UBGraphicsScene.h"
 #include "domain/UBGraphicsPixmapItem.h"
+#include "domain/UBSceneContentChange.h"
 
 #include "document/UBDocumentProxy.h"
 #include "podcast/UBPodcastController.h"
@@ -269,6 +270,10 @@ void UBBoardPaletteManager::setupPalettes()
     mAddItemPalette->setClosable(true);
     mAddItemPalette->adjustSizeAndPosition();
     mAddItemPalette->hide();
+    connect(mAddItemPalette, &UBActionPalette::closed, this, [this]()
+    {
+        finishCapture(UBNativeOutcome::Cancelled);
+    });
 
     QList<QAction*> eraseActions;
 
@@ -622,6 +627,7 @@ void UBBoardPaletteManager::tooglePodcastPalette(bool checked)
 
 void UBBoardPaletteManager::addItem(const QUrl& pUrl)
 {
+    finishCapture(UBNativeOutcome::Cancelled);
     mItemUrl = pUrl;
     mPixmap = QPixmap();
     mPos = QPointF(0, 0);
@@ -809,6 +815,8 @@ void UBBoardPaletteManager::changeMode(eUBDockPaletteWidgetMode newMode, bool is
 
 void UBBoardPaletteManager::addItem(const QPixmap& pPixmap, const QPointF& pos,  qreal scaleFactor, const QUrl& sourceUrl)
 {
+    finishCapture(UBNativeOutcome::Cancelled);
+    mCapturePending = true;
     mItemUrl = sourceUrl;
     mPixmap = pPixmap;
     mPos = pos;
@@ -833,11 +841,16 @@ void UBBoardPaletteManager::addItemToCurrentPage()
     }
     else
     {
-        UBGraphicsPixmapItem* item = UBApplication::boardController->activeScene()->addPixmap(mPixmap, NULL, mPos, mScaleFactor);
+        const auto scene = UBApplication::boardController->activeScene();
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::user());
+            UBGraphicsPixmapItem* item = scene->addPixmap(mPixmap, NULL, mPos, mScaleFactor);
 
-        item->setSelected(true);
+            item->setSelected(true);
+        }
 
         UBDrawingController::drawingController()->setStylusTool(UBStylusTool::Selector);
+        finishCapture(UBNativeOutcome::Succeeded);
     }
 }
 
@@ -887,6 +900,17 @@ void UBBoardPaletteManager::addItemToLibrary()
     }
 
     mAddItemPalette->hide();
+    finishCapture(data.isEmpty() ? UBNativeOutcome::Failed : UBNativeOutcome::Succeeded);
+}
+
+void UBBoardPaletteManager::finishCapture(UBNativeOutcome outcome)
+{
+    if (!mCapturePending)
+    {
+        return;
+    }
+    mCapturePending = false;
+    emit captureFinished(outcome);
 }
 
 void UBBoardPaletteManager::zoomButtonPressed()

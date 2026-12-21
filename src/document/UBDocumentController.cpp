@@ -53,6 +53,7 @@
 #include "gui/UBMessageWindow.h"
 #include "gui/UBMainWindow.h"
 #include "gui/UBDocumentToolsPalette.h"
+#include "gui/UBNotification.h"
 #include "gui/UBThumbnail.h"
 
 #include "domain/UBGraphicsScene.h"
@@ -525,6 +526,12 @@ QVariant UBDocumentTreeModel::data(const QModelIndex &index, int role) const
     if (index.column() == 0) {
         switch (role) {
         case (Qt::DecorationRole) :
+            if (dataNode->nodeType() == UBDocumentTreeNode::Document && dataNode->proxyData()
+                    && dataNode->proxyData()->pagesNotFound())
+            {
+                return QIcon(":images/toolbar/warning.png");
+            }
+
             if (mCurrentNode && mCurrentNode == dataNode) {
                 return QIcon(":images/currentDocument.png");
             } else {
@@ -1547,6 +1554,15 @@ void UBDocumentTreeView::dropEvent(QDropEvent *event)
         std::shared_ptr<UBDocumentProxy> targetDocProxy = docModel->proxyData(targetIndex);
         auto targetDocument = UBDocument::getDocument(targetDocProxy);
 
+        if (targetDocProxy && targetDocProxy->pagesNotFound())
+        {
+            // A TOC listing only the copied pages would be written, and the pages of the
+            // document would not be found any more when they are back.
+            docModel->setHighLighted(QModelIndex());
+            UBApplication::documentController->updatePagesNotFound(targetDocProxy);
+            return;
+        }
+
         const UBMimeData *ubMime = qobject_cast <const UBMimeData*>(event->mimeData());
         if (!targetDocument || !ubMime || !ubMime->items().count()) {
             qDebug() << "an error ocured while parsing " << UBApplication::mimeTypeUniboardPage;
@@ -1875,6 +1891,7 @@ void UBDocumentController::createNewDocumentGroup()
     mDocumentUI->documentTreeView->setSelectedAndExpanded(newIndex, true, true);
 
     pageSelectionChanged();
+    emit folderCreationFinished(newIndex.isValid() ? UBNativeOutcome::Succeeded : UBNativeOutcome::Failed);
 }
 
 
@@ -1923,6 +1940,8 @@ void UBDocumentController::TreeViewSelectionChanged(const QModelIndex &current, 
         setDocument(currentDocumentProxy, false);
     }
     //N/C - NNE  - 20140414 : END
+
+    updatePagesNotFound(currentDocumentProxy);
 
 
     if (mCurrentIndexMoved) {
@@ -2191,6 +2210,8 @@ void UBDocumentController::setupViews()
 
         mMessageWindow->setCustomPosition(true);
         mMessageWindow->hide();
+
+        mPagesNotFound = new UBNotification(mDocumentWidget, mDocumentUI->thumbnailWidget);
     }
 }
 
@@ -2343,6 +2364,7 @@ void UBDocumentController::openSelectedItem()
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
     QList<QGraphicsItem*> selectedItems = mDocumentUI->thumbnailWidget->selectedItems();
+    bool opened = false;
 
     if (selectedItems.count() > 0)
     {
@@ -2357,6 +2379,7 @@ void UBDocumentController::openSelectedItem()
                 UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
                 UBApplication::applicationController->showBoard();
                 mBoardController->setActiveDocumentScene(proxy, thumb->sceneIndex());
+                opened = true;
             }
         }
     }
@@ -2369,10 +2392,14 @@ void UBDocumentController::openSelectedItem()
             UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
             mBoardController->setActiveDocumentScene(proxy);
             UBApplication::applicationController->showBoard();
+            opened = true;
         }
     }
 
-    UBApplication::showMessage(tr("Document opened successfully"), false);
+    if (opened)
+    {
+        UBApplication::showMessage(tr("Document opened successfully"), false);
+    }
 
     QApplication::restoreOverrideCursor();
 }
@@ -2838,7 +2865,8 @@ void UBDocumentController::deleteDocumentsInFolderOlderThan(const QModelIndex &i
 {
     UBDocumentTreeModel *docModel = UBPersistenceManager::persistenceManager()->mDocumentTreeStructureModel;
 
-    QModelIndexList list;
+    // persistent, because deleting a document removes its row
+    QList<QPersistentModelIndex> list;
     for (int i = 0; i < docModel->rowCount(index); i++)
     {
         list << docModel->index(i, 0, index);
@@ -2869,7 +2897,8 @@ void UBDocumentController::deleteEmptyFolders(const QModelIndex &index)
 {
     UBDocumentTreeModel *docModel = UBPersistenceManager::persistenceManager()->mDocumentTreeStructureModel;
 
-    QModelIndexList list;
+    // persistent, because deleting a folder removes its row
+    QList<QPersistentModelIndex> list;
     for (int i = 0; i < docModel->rowCount(index); i++)
     {
         list << docModel->index(i, 0, index);
@@ -2951,16 +2980,8 @@ void UBDocumentController::deleteIndexAndAssociatedData(const QModelIndex &pInde
         }
     }
 
-    if (proxyData)
-    {
-        // need to recall indexForProxy as rows could have changed when performing a multiple deletion
-        QModelIndex indexForProxy = docModel->indexForProxy(proxyData);
-        if (!docModel->removeRow(indexForProxy.row(), indexForProxy.parent()))
-        {
-            qDebug() << "could not remove row (r:" << indexForProxy.row() << "p:" << indexForProxy.parent() << ")";
-        }
-    }
-    else
+    // the row of a document was removed with its files
+    if (!proxyData)
     {
         if (docModel->isCatalog(pIndex))
         {
@@ -2981,9 +3002,9 @@ void UBDocumentController::exportDocument()
 
     std::shared_ptr<UBDocumentProxy> proxy = firstSelectedTreeProxy();
 
-    selectedExportAdaptor->persist(proxy);
+    const auto outcome = selectedExportAdaptor->persist(proxy);
     emit exportDone();
-
+    emit exportFinished(outcome.status, outcome.file);
 }
 
 void UBDocumentController::exportDocumentSet()
@@ -3015,6 +3036,7 @@ void UBDocumentController::importFile()
 
     //same behavior as with an ubx : if multiples files are imported, we don't change the selection.
     bool multipleFilesImported = filePaths.size() > 1;
+    auto outcome = filePaths.isEmpty() ? UBNativeOutcome::Cancelled : UBNativeOutcome::Succeeded;
 
     for (auto& filePath : filePaths)
     {
@@ -3024,7 +3046,12 @@ void UBDocumentController::importFile()
         {
             UBApplication::boardController->ClearUndoStack();
 
-            UBPersistenceManager::persistenceManager()->createDocumentProxiesStructure(docManager->importUbx(filePath, UBSettings::userDocumentDirectory()), true);
+            const QFileInfoList imported = docManager->importUbx(filePath, UBSettings::userDocumentDirectory());
+            if (imported.isEmpty())
+            {
+                outcome = UBNativeOutcome::Failed;
+            }
+            UBPersistenceManager::persistenceManager()->createDocumentProxiesStructure(imported, true);
         }
         else
         {
@@ -3050,6 +3077,10 @@ void UBDocumentController::importFile()
                 UBApplication::showMessage(tr("Importing file %1...").arg(fileInfo.baseName()), true);
 
                 createdDocument = docManager->importFile(selectedFile, groupName);
+                if (!createdDocument)
+                {
+                    outcome = UBNativeOutcome::Failed;
+                }
 
                 if (createdDocument && !multipleFilesImported) {
                     selectDocument(createdDocument->proxy(), true, true, true);
@@ -3065,7 +3096,7 @@ void UBDocumentController::importFile()
     }
 
     QApplication::restoreOverrideCursor();
-
+    emit importFinished(outcome);
 }
 
 void UBDocumentController::addFolderOfImages()
@@ -3223,10 +3254,10 @@ void UBDocumentController::thumbnailPageDoubleClicked(QGraphicsItem* item, int i
             UBApplication::showMessage(tr("Opening document in Board. Please wait..."), true);
             mBoardController->setActiveDocumentScene(proxy, index);
             UBApplication::applicationController->showBoard();
+            UBApplication::showMessage(tr("Document opened successfully"), false);
         }
     }
 
-    UBApplication::showMessage(tr("Document opened successfully"), false);
     QApplication::restoreOverrideCursor();
 }
 
@@ -3291,9 +3322,9 @@ void UBDocumentController::addToDocument()
             mBoardController->addScene(pageInfoList.at(i).first, pageInfoList.at(i).second, false);
         }
 
+        selectDocument(mBoardController->selectedDocument());
         int newActiveSceneIndex = selectedItems.count() == mBoardController->activeDocument()->pageCount() ? 0 : oldActiveSceneIndex + 1;
         mDocumentUI->thumbnailWidget->selectItemAt(newActiveSceneIndex, false);
-        selectDocument(mBoardController->selectedDocument());
         QDateTime now = QDateTime::currentDateTime();
         mBoardController->selectedDocument()->setMetaData(UBSettings::documentUpdatedAt, UBStringUtils::toUtcIsoDateTime(now));
         UBMetadataDcSubsetAdaptor::persist(mBoardController->selectedDocument());
@@ -3316,6 +3347,13 @@ void UBDocumentController::renameSelectedItem()
 bool UBDocumentController::isOKToOpenDocument(std::shared_ptr<UBDocumentProxy> proxy)
 {
     static UBWidgetUpgradeAdaptor widgetUpgradeAdaptor;
+
+    if (proxy->pagesNotFound())
+    {
+        // there is no page to show on the board
+        updatePagesNotFound(proxy);
+        return false;
+    }
 
     //check version
     QString docVersion = proxy->metaData(UBSettings::documentVersion).toString();
@@ -3340,6 +3378,30 @@ bool UBDocumentController::isOKToOpenDocument(std::shared_ptr<UBDocumentProxy> p
             return false;
         }
     }
+}
+
+void UBDocumentController::updatePagesNotFound(std::shared_ptr<UBDocumentProxy> proxy)
+{
+    if (proxy)
+    {
+        // the pages are searched for when the document is loaded, after its row was drawn
+        UBDocumentTreeModel* docModel = UBPersistenceManager::persistenceManager()->mDocumentTreeStructureModel;
+        const QModelIndex index = docModel->indexForProxy(proxy);
+        emit docModel->dataChanged(index, index, {Qt::DecorationRole});
+    }
+
+    if (!proxy || !proxy->pagesNotFound())
+    {
+        mPagesNotFound->hide();
+        return;
+    }
+
+    const QString supportEmail = UBSettings::settings()->supportEmail->get().toString();
+    const QString details = supportEmail.isEmpty()
+            ? tr("OpenBoard cannot find any page in this document. If the problem persists, contact your administrator.")
+            : tr("OpenBoard cannot find any page in this document. If the problem persists, contact your administrator (%1).").arg(supportEmail);
+
+    mPagesNotFound->showInformation(tr("Pages not found"), details);
 }
 
 

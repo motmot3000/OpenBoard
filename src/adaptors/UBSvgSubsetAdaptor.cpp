@@ -183,13 +183,13 @@ void UBSvgSubsetAdaptor::setSceneUuid(std::shared_ptr<UBDocumentProxy> proxy, co
     replicateScene(path, path, pUuid);
 }
 
-void UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString& targetPath, QUuid uuid)
+bool UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString& targetPath, QUuid uuid)
 {
     QFile fromFile(sourcePath);
 
     if (!fromFile.exists() || !fromFile.open(QIODevice::ReadOnly))
     {
-        return;
+        return false;
     }
 
     QTextStream textReadStream(&fromFile);
@@ -200,7 +200,7 @@ void UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString
     if (-1 == uuidIndex)
     {
         qWarning() << "Cannot read UUID from file" << sourcePath << "to set new UUID";
-        return;
+        return false;
     }
 
     int quoteStartIndex = xmlContent.indexOf('"', uuidIndex);
@@ -208,7 +208,7 @@ void UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString
     if (-1 == quoteStartIndex)
     {
         qWarning() << "Cannot read UUID from file" << sourcePath << "to set new UUID";
-        return;
+        return false;
     }
 
     int quoteEndIndex = xmlContent.indexOf('"', quoteStartIndex + 1);
@@ -216,7 +216,7 @@ void UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString
     if (-1 == quoteEndIndex)
     {
         qWarning() << "Cannot read UUID from file" << sourcePath << "to set new UUID";
-        return;
+        return false;
     }
 
     QString newXmlContent = xmlContent.left(quoteStartIndex + 1);
@@ -225,16 +225,18 @@ void UBSvgSubsetAdaptor::replicateScene(const QString& sourcePath, const QString
 
     QFile toFile(targetPath);
 
-    if (toFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
-    {
-        QTextStream textWriteStream(&toFile);
-        textWriteStream << newXmlContent;
-        toFile.close();
-    }
-    else
+    if (!toFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
     {
         qWarning() << "Cannot open file" << targetPath  << "to write UUID";
+        return false;
     }
+
+    QTextStream textWriteStream(&toFile);
+    textWriteStream << newXmlContent;
+    textWriteStream.flush();
+    toFile.close();
+
+    return textWriteStream.status() == QTextStream::Ok && toFile.error() == QFileDevice::NoError;
 }
 
 QString UBSvgSubsetAdaptor::uniboardDocumentNamespaceUriFromVersion(int mFileVersion)
@@ -634,8 +636,8 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             QUuid groupUuid(ubUuid.toString());
             if (groupUuid.isNull())
             {
+                // Deterministic v5 UUIDs stay stable across reloads without dirtying legacy documents on open.
                 groupUuid = QUuid::createUuidV5(mScene->uuid(), QByteArray("group:") + offset);
-                saveSceneAfterLoading = true;
             }
             strokesGroup->setUuid(groupUuid);
             const QString groupKey = groupUuid.toString(QUuid::WithoutBraces);
@@ -651,7 +653,6 @@ void UBSvgSubsetAdaptor::UBSvgSubsetReader::processElement()
             if (mStrokeUuid.isNull())
             {
                 mStrokeUuid = QUuid::createUuidV5(mScene->uuid(), QByteArray("stroke:") + offset);
-                saveSceneAfterLoading = true;
             }
             mStrokeTool = mXmlReader.attributes().value(mNamespaceUri, "stroke-tool").toString();
             mStrokeWidth = mXmlReader.attributes().value(mNamespaceUri, "stroke-width").toDouble();

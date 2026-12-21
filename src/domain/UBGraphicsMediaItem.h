@@ -39,6 +39,7 @@
 // #include <QtMultimedia/QVideoFrame>
 
 #include "board/UBBoardController.h"
+#include "core/UBNativeChange.h"
 #include "domain/UBMediaAssetItem.h"
 #include "domain/UBResizableGraphicsItem.h"
 
@@ -159,6 +160,12 @@ protected:
     qint64 mInitialPos;
 
     QString mErrorString;
+
+private:
+    void commitPlaybackChange();
+
+    // Provenance of the last playback request, until the player reaches a new state.
+    UBNativeChange mPlaybackChange;
 };
 
 class UBGraphicsAudioItem: public UBGraphicsMediaItem

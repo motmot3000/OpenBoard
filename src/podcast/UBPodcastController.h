@@ -40,7 +40,7 @@ class UBGraphicsScene;
 class WebView;
 class UBPodcastRecordingPalette;
 
-class UBDesktopPortal;
+class UBScreenCastDesktopPortalWrapper;
 class UBPipewireSink;
 
 
@@ -71,6 +71,8 @@ class UBPodcastController : public QObject
         RecordingState recordingState() const { return mRecordingState; }
         QString recordingFile() const { return mRecordingFile; }
         bool startLocalRecording();
+        // Only some encoders can pause a running recording.
+        bool canPause() const;
 
     signals:
 
@@ -198,7 +200,7 @@ class UBPodcastController : public QObject
         bool mLocalRecording = false;
 
 #ifdef Q_OS_LINUX
-        UBDesktopPortal* mPortal{nullptr};
+        UBScreenCastDesktopPortalWrapper* mPortal{nullptr};
         UBPipewireSink* mPipewireSink{nullptr};
 #endif
 };

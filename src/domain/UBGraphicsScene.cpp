@@ -73,6 +73,7 @@
 #include "UBGraphicsTextItem.h"
 #include "UBGraphicsStrokesGroup.h"
 #include "UBSelectionFrame.h"
+#include "UBGraphicsDelegateFrame.h"
 #include "UBGraphicsItemZLevelUndoCommand.h"
 
 #include "domain/UBGraphicsGroupContainerItem.h"
@@ -387,6 +388,7 @@ UBGraphicsScene::~UBGraphicsScene()
 
     if (mGraphicsCache)
     {
+        removeItemFromDeletion(mGraphicsCache);
         delete mGraphicsCache;
     }
 }
@@ -1890,6 +1892,31 @@ void UBGraphicsScene::addContentItem(QGraphicsItem* item)
     setDocumentUpdated();
 }
 
+void UBGraphicsScene::addBackgroundContentItem(QGraphicsItem* item, bool adaptTransformation)
+{
+    UBSceneContentChange change(this);
+    QGraphicsItem* previous = mBackgroundObject;
+    setAsBackgroundObject(item, adaptTransformation);
+    if (mUndoRedoStackEnabled)
+    {
+        UBApplication::undoStack->push(new UBGraphicsItemUndoCommand(shared_from_this(), previous, item));
+    }
+    setDocumentUpdated();
+}
+
+qreal UBGraphicsScene::assignObjectLayer(QGraphicsItem* item, int layerType,
+                                         itemLayerType::Enum zLayerType, std::optional<qreal> zValue)
+{
+    item->setData(UBGraphicsItemData::ItemLayerType, layerType);
+    const itemLayerType::Enum targetLayer = zLayerType == itemLayerType::NoLayer
+        ? itemLayerType::ObjectItem
+        : zLayerType;
+    mZLayerController->setLayerType(item, targetLayer);
+    const qreal assigned = zValue.has_value() ? *zValue : mZLayerController->generateZLevel(item);
+    UBGraphicsItem::assignZValue(item, assigned);
+    return assigned;
+}
+
 UBGraphicsTextItem* UBGraphicsScene::addText(const QString& pString, const QPointF& pTopLeft)
 {
     return addTextWithFont(pString, pTopLeft, UBSettings::settings()->fontPixelSize()
@@ -2092,9 +2119,20 @@ QRectF UBGraphicsScene::annotationsBoundingRect() const
 {
     QRectF boundingRect;
 
-    foreach (QGraphicsItem *item, items()) {
-        if (!mTools.contains(rootItem(item)))
-            boundingRect |= item->sceneBoundingRect();
+    for (QGraphicsItem* item : items())
+    {
+        if (!item || !item->isVisible())
+        {
+            continue;
+        }
+        QGraphicsItem* root = rootItem(item);
+        if (mTools.contains(root) || root == mSelectionFrame
+            || item->type() == UBGraphicsItemType::DelegateButtonType
+            || dynamic_cast<UBGraphicsDelegateFrame*>(root))
+        {
+            continue;
+        }
+        boundingRect |= item->sceneBoundingRect();
     }
 
     return boundingRect;

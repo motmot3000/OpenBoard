@@ -31,6 +31,7 @@
 #include "UBApplicationProfile.h"
 
 #include <QtGui>
+#include <QStorageInfo>
 
 
 #include "frameworks/UBPlatformUtils.h"
@@ -108,6 +109,13 @@ QColor UBSettings::boardThumbnailsViewColor = QColor(237, 242, 247);
 QColor UBSettings::pageNavigationWidgetColor = QColor(Qt::white);
 
 QPointer<QSettings> UBSettings::sAppSettings = 0;
+QPointer<QSettings> UBSettings::sAdminSettings = 0;
+QPointer<QSettings> UBSettings::sPolicySettings = 0;
+
+// the data directory used in this session, and the decision taken when the configured one is not available
+static QString sDataDirPath;
+static bool sUseLocalDataDirectory = false;
+static bool sDataDirectoryDecisionPending = false;
 
 const int UBSettings::maxThumbnailWidth = 400;
 const int UBSettings::defaultThumbnailWidth = 150;
@@ -211,6 +219,105 @@ QSettings* UBSettings::getAppSettings()
     }
 
     return UBSettings::sAppSettings;
+}
+
+// system wide directory of the administrator configuration files, kept on updates
+static QString systemConfigDirectory()
+{
+#if defined(Q_OS_WIN)
+    QString programData = qEnvironmentVariable("ProgramData");
+
+    if (programData.isEmpty())
+    {
+        programData = "C:/ProgramData";
+    }
+
+    return QDir::fromNativeSeparators(programData) + "/" + qApp->applicationName();
+#elif defined(Q_OS_MACOS)
+    return "/Library/Application Support/" + qApp->applicationName();
+#else
+    return "/etc/" + qApp->applicationName().toLower();
+#endif
+}
+
+// an optional, read-only configuration file, searched in the system configuration directory
+// first, then next to OpenBoard.config, once the application name is known
+static QSettings* openOptionalSettings(QPointer<QSettings>& settings, bool& loaded, const QString& fileSuffix, const char* description)
+{
+    // Isolated application profiles (tests, API smoke runs) must not inherit system admin/policy overrides.
+    if (UBApplicationProfile::current())
+    {
+        return nullptr;
+    }
+
+    if (loaded || qApp->applicationName().isEmpty())
+    {
+        return settings;
+    }
+
+    loaded = true;
+    const QStringList directories{systemConfigDirectory(), UBPlatformUtils::applicationEtcDirectory()};
+
+    for (const QString& directory : directories)
+    {
+        const QString path = directory + "/" + qApp->applicationName() + fileSuffix;
+
+        if (QFile::exists(path))
+        {
+            settings = new QSettings(path, QSettings::IniFormat, nullptr);
+#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
+            settings->setIniCodec("utf-8");
+#endif
+            qInfo() << description << settings->fileName();
+            break;
+        }
+    }
+
+    return settings;
+}
+
+QSettings* UBSettings::getAdminSettings()
+{
+    static bool loaded = false;
+    return openOptionalSettings(sAdminSettings, loaded, "Admin.config", "Administrator settings:");
+}
+
+QSettings* UBSettings::getPolicySettings()
+{
+    static bool loaded = false;
+    return openOptionalSettings(sPolicySettings, loaded, "Policy.config", "Policy settings:");
+}
+
+bool UBSettings::isPolicyManaged(const QString& key)
+{
+    QSettings* policy = getPolicySettings();
+    return policy && policy->contains(key);
+}
+
+bool UBSettings::systemContains(const QString& key)
+{
+    QSettings* admin = getAdminSettings();
+    return isPolicyManaged(key) || (admin && admin->contains(key)) || getAppSettings()->contains(key);
+}
+
+QVariant UBSettings::systemValue(const QString& key, const QVariant& defaultValue)
+{
+    // Policy > Admin > Default (OpenBoard.config), for settings which cannot be set by the user
+    QSettings* policy = getPolicySettings();
+
+    if (policy && policy->contains(key))
+    {
+        return policy->value(key);
+    }
+
+    QSettings* admin = getAdminSettings();
+
+    if (admin && admin->contains(key))
+    {
+        return admin->value(key);
+    }
+
+    return getAppSettings()->value(key, defaultValue);
 }
 
 
@@ -322,6 +429,8 @@ void UBSettings::init()
     boardMarkerPressureSensitive = new UBSetting(this, "Board", "MarkerPressureSensitive", false);
 
     boardUseHighResTabletEvent = new UBSetting(this, "Board", "UseHighResTabletEvent", true);
+
+    boardDisplayFullViewportUpdate = new UBSetting(this, "Board", "DisplayFullViewportUpdate", false);
 
     boardInterpolatePenStrokes = new UBSetting(this, "Board", "InterpolatePenStrokes", true);
     boardSimplifyPenStrokes = new UBSetting(this, "Board", "SimplifyPenStrokes", true);
@@ -496,6 +605,7 @@ void UBSettings::init()
     documentSortOrder           = new UBSetting(this, "Document", "SortOrder", UBSettings::defaultSortOrder);
     documentSplitterLeftSize    = new UBSetting(this, "Document", "SplitterLeftSize", UBSettings::defaultSplitterLeftSize);
     documentSplitterRightSize   = new UBSetting(this, "Document", "SplitterRightSize", UBSettings::defaultSplitterRightSize);
+    supportEmail                = new UBSetting(this, "App", "SupportEmail", "");
 
     libraryShowDetailsForLocalItems = new UBSetting(this, "Library", "ShowDetailsForLocalItems", false);
 
@@ -546,8 +656,17 @@ void UBSettings::init()
  */
 QVariant UBSettings::value ( const QString & key, const QVariant & defaultValue)
 {
-    // Check first the settings queue, then the app settings, then the user settings.
+    // Priority: Policy > User > Admin > Default (OpenBoard.config).
+    // Check first the policy settings, then the settings queue, then the user settings,
+    // then the admin settings, then the app settings.
     // If the key exists in neither of these, then defaultValue is returned.
+
+    QSettings* policy = getPolicySettings();
+
+    if (policy && policy->contains(key))
+    {
+        return policy->value(key);
+    }
 
     if (mSettingsQueue.contains(key))
         return mSettingsQueue.value(key);
@@ -556,8 +675,8 @@ QVariant UBSettings::value ( const QString & key, const QVariant & defaultValue)
     if (!sAppSettings->contains(key) && !(defaultValue == QVariant()))
         sAppSettings->setValue(key, defaultValue);
 
-    // Get the value from the user settings (or if it doesn't exist there, from the app settings)
-    QVariant val = mUserSettings->value(key, sAppSettings->value(key, defaultValue));
+    // Get the value from the user settings (or if it doesn't exist there, from the admin or app settings)
+    QVariant val = mUserSettings->value(key, baseValue(key, defaultValue));
 
     // Add the value to the settings queue for faster access next time it is requested
     mSettingsQueue[key] = val;
@@ -566,10 +685,24 @@ QVariant UBSettings::value ( const QString & key, const QVariant & defaultValue)
 }
 
 
+QVariant UBSettings::baseValue(const QString& key, const QVariant& defaultValue)
+{
+    // value used when the user did not change the setting: Admin > Default
+    QSettings* admin = getAdminSettings();
+
+    if (admin && admin->contains(key))
+    {
+        return admin->value(key);
+    }
+
+    return getAppSettings()->value(key, defaultValue);
+}
+
 void UBSettings::setValue (const QString & key, const QVariant & value)
 {
     // Save the setting to the queue only; a call to save() is necessary to persist the settings
     mSettingsQueue[key] = value;
+    mChangedSettings.insert(key);
 }
 
 /**
@@ -580,13 +713,27 @@ void UBSettings::save()
     QHash<QString, QVariant>::const_iterator it = mSettingsQueue.constBegin();
 
     while (it != mSettingsQueue.constEnd()) {
+        // values imposed by the policy are never stored in the user settings
+        if (isPolicyManaged(it.key()))
+        {
+            ++it;
+            continue;
+        }
+
         /*
          * We save the setting to the user settings if
          * a) it is different from the (non-null) value stored in the user settings, or
          * b) it doesn't currently exist in the user settings AND has changed from the app settings
          * An invalid value indicates removal of the setting
         */
-        if (mUserSettings->contains(it.key())
+        if (mChangedSettings.contains(it.key())
+                && (!it.value().isValid() || it.value() == baseValue(it.key())))
+        {
+            // Changed back to the value of the administrator or the default: not stored, so that the
+            // setting follows later changes of the administrator.
+            mUserSettings->remove(it.key());
+        }
+        else if (mUserSettings->contains(it.key())
                 && it.value() != mUserSettings->value(it.key()))
         {
             if (it.value().isValid())
@@ -600,7 +747,7 @@ void UBSettings::save()
         }
 
         else if (!mUserSettings->contains(it.key())
-                 && it.value() != mAppSettings->value(it.key()))
+                 && it.value() != baseValue(it.key()))
         {
             if (it.value().isValid())
             {
@@ -621,17 +768,117 @@ void UBSettings::save()
     qDebug() << "User settings saved";
 }
 
+int UBSettings::effectiveWidthIndex(const QList<ToolWidthOverride>& overrides, const QString& key, int defaultValue)
+{
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).presetIndex.has_value())
+        {
+            return qBound(0, *overrides.at(i).presetIndex, 2);
+        }
+    }
+    return qBound(0, value(key, defaultValue).toInt(), 2);
+}
+
+void UBSettings::trackTemporaryToolOwner(QObject* owner)
+{
+    if (!owner || mTemporaryToolOwners.contains(owner))
+    {
+        return;
+    }
+    mTemporaryToolOwners.insert(owner);
+    connect(owner, &QObject::destroyed, this, [this, owner]
+    {
+        clearTemporaryToolSettings(owner);
+    });
+}
+
+void UBSettings::setTemporaryWidthOverride(QList<ToolWidthOverride>& overrides, QObject* owner,
+                                           std::optional<int> presetIndex, std::optional<qreal> width)
+{
+    if (!owner)
+    {
+        return;
+    }
+    trackTemporaryToolOwner(owner);
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).owner == owner)
+        {
+            overrides.removeAt(i);
+        }
+    }
+    overrides.append(ToolWidthOverride{owner, presetIndex, width});
+}
+
 int UBSettings::penWidthIndex()
 {
-    return value("Board/PenLineWidthIndex", 0).toInt();
+    return effectiveWidthIndex(mPenWidthOverrides, "Board/PenLineWidthIndex", 0);
+}
+
+bool UBSettings::hasCustomPenWidth() const
+{
+    return !mPenWidthOverrides.isEmpty() && mPenWidthOverrides.last().width.has_value();
 }
 
 
 void UBSettings::setPenWidthIndex(int index)
 {
-    if (index != penWidthIndex())
+    if (isPolicyManaged("Board/PenLineWidthIndex"))
     {
-        setValue("Board/PenLineWidthIndex", index);
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = penWidthIndex();
+    const bool previousCustom = hasCustomPenWidth();
+    const qreal previousWidth = currentPenWidth();
+    mPenWidthOverrides.clear();
+    setValue("Board/PenLineWidthIndex", bounded);
+    const int currentIndex = penWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit penWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || previousCustom != hasCustomPenWidth()
+        || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryPenWidthIndex(QObject* owner, int index)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = penWidthIndex();
+    const bool previousCustom = hasCustomPenWidth();
+    const qreal previousWidth = currentPenWidth();
+    setTemporaryWidthOverride(mPenWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    const int currentIndex = penWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit penWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || previousCustom != hasCustomPenWidth()
+        || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryPenWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomPenWidth();
+    const qreal previousWidth = currentPenWidth();
+    setTemporaryWidthOverride(mPenWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentPenWidth(), previousWidth))
+    {
         emit toolSettingsChanged();
     }
 }
@@ -639,6 +886,10 @@ void UBSettings::setPenWidthIndex(int index)
 
 qreal UBSettings::currentPenWidth()
 {
+    if (hasCustomPenWidth())
+    {
+        return *mPenWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (penWidthIndex())
@@ -671,10 +922,18 @@ int UBSettings::penColorIndex()
 
 void UBSettings::setPenColorIndex(int index)
 {
-    if (index != penColorIndex() || mPenColorOverride.isValid())
+    const int previousIndex = penColorIndex();
+    const QColor previousLight = penColor(false);
+    const QColor previousDark = penColor(true);
+    const bool hadOverride = !mPenColorOverrides.isEmpty();
+    mPenColorOverrides.clear();
+    setValue("Board/PenColorIndex", index);
+    if (hadOverride && (penColor(false) != previousLight || penColor(true) != previousDark))
     {
-        mPenColorOverride = {};
-        setValue("Board/PenColorIndex", index);
+        emit colorContextChanged();
+    }
+    if (index != previousIndex || hadOverride)
+    {
         emit toolSettingsChanged();
     }
 }
@@ -688,7 +947,15 @@ QColor UBSettings::currentPenColor()
 
 QColor UBSettings::penColor(bool onDarkBackground)
 {
-    if (mPenColorOverride.isValid()) return mPenColorOverride;
+    for (int i = mPenColorOverrides.size() - 1; i >= 0; --i)
+    {
+        const QColor& overrideColor = onDarkBackground ? mPenColorOverrides.at(i).onDark
+                                                       : mPenColorOverrides.at(i).onLight;
+        if (overrideColor.isValid())
+        {
+            return overrideColor;
+        }
+    }
     QList<QColor> colors = penColors(onDarkBackground);
     int index = qBound(0, penColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -714,15 +981,72 @@ QList<QColor> UBSettings::penColors(bool onDarkBackground)
 
 int UBSettings::markerWidthIndex()
 {
-    return value("Board/MarkerLineWidthIndex", 0).toInt();
+    return effectiveWidthIndex(mMarkerWidthOverrides, "Board/MarkerLineWidthIndex", 0);
+}
+
+bool UBSettings::hasCustomMarkerWidth() const
+{
+    return !mMarkerWidthOverrides.isEmpty() && mMarkerWidthOverrides.last().width.has_value();
 }
 
 
 void UBSettings::setMarkerWidthIndex(int index)
 {
-    if (index != markerWidthIndex())
+    if (isPolicyManaged("Board/MarkerLineWidthIndex"))
     {
-        setValue("Board/MarkerLineWidthIndex", index);
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = markerWidthIndex();
+    const bool previousCustom = hasCustomMarkerWidth();
+    const qreal previousWidth = currentMarkerWidth();
+    mMarkerWidthOverrides.clear();
+    setValue("Board/MarkerLineWidthIndex", bounded);
+    const int currentIndex = markerWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit markerWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || previousCustom != hasCustomMarkerWidth()
+        || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryMarkerWidthIndex(QObject* owner, int index)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = markerWidthIndex();
+    const bool previousCustom = hasCustomMarkerWidth();
+    const qreal previousWidth = currentMarkerWidth();
+    setTemporaryWidthOverride(mMarkerWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    const int currentIndex = markerWidthIndex();
+    if (currentIndex != previousIndex)
+    {
+        emit markerWidthIndexChanged(currentIndex);
+    }
+    if (currentIndex != previousIndex || previousCustom != hasCustomMarkerWidth()
+        || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryMarkerWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomMarkerWidth();
+    const qreal previousWidth = currentMarkerWidth();
+    setTemporaryWidthOverride(mMarkerWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentMarkerWidth(), previousWidth))
+    {
         emit toolSettingsChanged();
     }
 }
@@ -730,6 +1054,10 @@ void UBSettings::setMarkerWidthIndex(int index)
 
 qreal UBSettings::currentMarkerWidth()
 {
+    if (hasCustomMarkerWidth())
+    {
+        return *mMarkerWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (markerWidthIndex())
@@ -753,6 +1081,11 @@ qreal UBSettings::currentMarkerWidth()
     return width;
 }
 
+qreal UBSettings::markerAlpha()
+{
+    return qBound(0.0, boardMarkerAlpha->get().toDouble(), 1.0);
+}
+
 
 int UBSettings::markerColorIndex()
 {
@@ -762,10 +1095,18 @@ int UBSettings::markerColorIndex()
 
 void UBSettings::setMarkerColorIndex(int index)
 {
-    if (index != markerColorIndex() || mMarkerColorOverride.isValid())
+    const int previousIndex = markerColorIndex();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    const bool hadOverride = !mMarkerColorOverrides.isEmpty();
+    mMarkerColorOverrides.clear();
+    setValue("Board/MarkerColorIndex", index);
+    if (hadOverride && (markerColor(false) != previousLight || markerColor(true) != previousDark))
     {
-        mMarkerColorOverride = {};
-        setValue("Board/MarkerColorIndex", index);
+        emit colorContextChanged();
+    }
+    if (index != previousIndex || hadOverride)
+    {
         emit toolSettingsChanged();
     }
 }
@@ -779,7 +1120,15 @@ QColor UBSettings::currentMarkerColor()
 
 QColor UBSettings::markerColor(bool onDarkBackground)
 {
-    if (mMarkerColorOverride.isValid()) return mMarkerColorOverride;
+    for (int i = mMarkerColorOverrides.size() - 1; i >= 0; --i)
+    {
+        const QColor& overrideColor = onDarkBackground ? mMarkerColorOverrides.at(i).onDark
+                                                       : mMarkerColorOverrides.at(i).onLight;
+        if (overrideColor.isValid())
+        {
+            return overrideColor;
+        }
+    }
     QList<QColor> colors = markerColors(onDarkBackground);
     int index = qBound(0, markerColorIndex(), colors.size() - 1);
     return colors.value(index, colors.isEmpty() ? QColor(Qt::black) : colors.first());
@@ -799,7 +1148,13 @@ QList<QColor> UBSettings::markerColors(bool onDarkBackground)
         selected->setColors(normalized);
     }
 
-    return normalized.mid(0, colorPaletteSize);
+    QList<QColor> result = normalized.mid(0, colorPaletteSize);
+    const qreal alpha = markerAlpha();
+    for (QColor& entry : result)
+    {
+        entry.setAlphaF(alpha);
+    }
+    return result;
 }
 
 
@@ -861,23 +1216,319 @@ void UBSettings::setColorPaletteSize(int size)
 
 int UBSettings::eraserWidthIndex()
 {
-    return value("Board/EraserCircleWidthIndex", 1).toInt();
+    return effectiveWidthIndex(mEraserWidthOverrides, "Board/EraserCircleWidthIndex", 1);
+}
+
+bool UBSettings::hasCustomEraserWidth() const
+{
+    return !mEraserWidthOverrides.isEmpty() && mEraserWidthOverrides.last().width.has_value();
 }
 
 void UBSettings::setEraserWidthIndex(int index)
 {
-    if (index == eraserWidthIndex()) return;
-    setValue("Board/EraserCircleWidthIndex", index);
-    emit toolSettingsChanged();
+    if (isPolicyManaged("Board/EraserCircleWidthIndex"))
+    {
+        return;
+    }
+    const int bounded = qBound(0, index, 2);
+    const int previousIndex = eraserWidthIndex();
+    const bool previousCustom = hasCustomEraserWidth();
+    const qreal previousWidth = currentEraserWidth();
+    mEraserWidthOverrides.clear();
+    setValue("Board/EraserCircleWidthIndex", bounded);
+    if (eraserWidthIndex() != previousIndex || previousCustom != hasCustomEraserWidth()
+        || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
 }
 
-void UBSettings::setToolColor(bool marker, const QColor& color)
+void UBSettings::setTemporaryEraserWidthIndex(QObject* owner, int index)
 {
-    QColor& value = marker ? mMarkerColorOverride : mPenColorOverride;
-    if (value == color) return;
-    value = color;
-    emit colorContextChanged();
-    emit toolSettingsChanged();
+    if (!owner)
+    {
+        return;
+    }
+    const int previousIndex = eraserWidthIndex();
+    const bool previousCustom = hasCustomEraserWidth();
+    const qreal previousWidth = currentEraserWidth();
+    setTemporaryWidthOverride(mEraserWidthOverrides, owner, qBound(0, index, 2), std::nullopt);
+    if (eraserWidthIndex() != previousIndex || previousCustom != hasCustomEraserWidth()
+        || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryEraserWidth(QObject* owner, qreal width)
+{
+    if (!owner || width <= 0)
+    {
+        return;
+    }
+    const bool previousCustom = hasCustomEraserWidth();
+    const qreal previousWidth = currentEraserWidth();
+    setTemporaryWidthOverride(mEraserWidthOverrides, owner, std::nullopt, width);
+    if (!previousCustom || !qFuzzyCompare(currentEraserWidth(), previousWidth))
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryToolColor(QObject* owner, bool marker, const QColor& onLight, const QColor& onDark)
+{
+    if (!owner || (!onLight.isValid() && !onDark.isValid()))
+    {
+        return;
+    }
+    const QColor previousLight = marker ? markerColor(false) : penColor(false);
+    const QColor previousDark = marker ? markerColor(true) : penColor(true);
+    auto& overrides = marker ? mMarkerColorOverrides : mPenColorOverrides;
+    trackTemporaryToolOwner(owner);
+    ToolColorOverride updated{owner, onLight, onDark};
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (overrides.at(i).owner == owner)
+        {
+            if (!updated.onLight.isValid())
+            {
+                updated.onLight = overrides.at(i).onLight;
+            }
+            if (!updated.onDark.isValid())
+            {
+                updated.onDark = overrides.at(i).onDark;
+            }
+            overrides.removeAt(i);
+        }
+    }
+    overrides.append(updated);
+    const QColor currentLight = marker ? markerColor(false) : penColor(false);
+    const QColor currentDark = marker ? markerColor(true) : penColor(true);
+    if (currentLight != previousLight || currentDark != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setUserToolColor(bool marker, const QColor& onLight, const QColor& onDark)
+{
+    if (!onLight.isValid() && !onDark.isValid())
+    {
+        return;
+    }
+    const QColor previousLight = marker ? markerColor(false) : penColor(false);
+    const QColor previousDark = marker ? markerColor(true) : penColor(true);
+    auto& overrides = marker ? mMarkerColorOverrides : mPenColorOverrides;
+    // Clear active session overrides for the updated side(s) so the durable write takes effect.
+    for (int i = overrides.size() - 1; i >= 0; --i)
+    {
+        if (onLight.isValid())
+        {
+            overrides[i].onLight = QColor();
+        }
+        if (onDark.isValid())
+        {
+            overrides[i].onDark = QColor();
+        }
+        if (!overrides.at(i).onLight.isValid() && !overrides.at(i).onDark.isValid())
+        {
+            overrides.removeAt(i);
+        }
+    }
+    if (marker)
+    {
+        const QList<QColor> lightList = markerColors(false);
+        const QList<QColor> darkList = markerColors(true);
+        const int lightIndex = qBound(0, markerColorIndex(), qMax(0, lightList.size() - 1));
+        const int darkIndex = qBound(0, markerColorIndex(), qMax(0, darkList.size() - 1));
+        if (onLight.isValid() && !isPolicyManaged(boardMarkerLightBackgroundSelectedColors->path())
+            && lightIndex < boardMarkerLightBackgroundSelectedColors->colors().size())
+        {
+            boardMarkerLightBackgroundSelectedColors->setColor(lightIndex, onLight);
+        }
+        if (onDark.isValid() && !isPolicyManaged(boardMarkerDarkBackgroundSelectedColors->path())
+            && darkIndex < boardMarkerDarkBackgroundSelectedColors->colors().size())
+        {
+            boardMarkerDarkBackgroundSelectedColors->setColor(darkIndex, onDark);
+        }
+    }
+    else
+    {
+        const QList<QColor> lightList = penColors(false);
+        const QList<QColor> darkList = penColors(true);
+        const int lightIndex = qBound(0, penColorIndex(), qMax(0, lightList.size() - 1));
+        const int darkIndex = qBound(0, penColorIndex(), qMax(0, darkList.size() - 1));
+        if (onLight.isValid() && !isPolicyManaged(boardPenLightBackgroundSelectedColors->path())
+            && lightIndex < boardPenLightBackgroundSelectedColors->colors().size())
+        {
+            boardPenLightBackgroundSelectedColors->setColor(lightIndex, onLight);
+        }
+        if (onDark.isValid() && !isPolicyManaged(boardPenDarkBackgroundSelectedColors->path())
+            && darkIndex < boardPenDarkBackgroundSelectedColors->colors().size())
+        {
+            boardPenDarkBackgroundSelectedColors->setColor(darkIndex, onDark);
+        }
+    }
+    const QColor currentLight = marker ? markerColor(false) : penColor(false);
+    const QColor currentDark = marker ? markerColor(true) : penColor(true);
+    if (currentLight != previousLight || currentDark != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setTemporaryMarkerAlpha(QObject* owner, qreal alpha)
+{
+    if (!owner)
+    {
+        return;
+    }
+    const qreal bounded = qBound(0.0, alpha, 1.0);
+    const qreal previousAlpha = markerAlpha();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    trackTemporaryToolOwner(owner);
+    boardMarkerAlpha->setTemporary(owner, bounded);
+    for (auto& entry : mMarkerColorOverrides)
+    {
+        if (entry.owner == owner)
+        {
+            if (entry.onLight.isValid())
+            {
+                entry.onLight.setAlphaF(bounded);
+            }
+            if (entry.onDark.isValid())
+            {
+                entry.onDark.setAlphaF(bounded);
+            }
+        }
+    }
+    const bool changed = !qFuzzyCompare(markerAlpha() + 1.0, previousAlpha + 1.0)
+        || markerColor(false) != previousLight || markerColor(true) != previousDark;
+    if (changed)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::setUserMarkerAlpha(qreal alpha)
+{
+    if (isPolicyManaged(boardMarkerAlpha->path()))
+    {
+        return;
+    }
+    const qreal bounded = qBound(0.0, alpha, 1.0);
+    const qreal previousAlpha = markerAlpha();
+    const QColor previousLight = markerColor(false);
+    const QColor previousDark = markerColor(true);
+    const QList<QObject*> owners = mTemporaryToolOwners.values();
+    for (QObject* owner : owners)
+    {
+        boardMarkerAlpha->clearTemporary(owner);
+    }
+    for (auto& entry : mMarkerColorOverrides)
+    {
+        if (entry.onLight.isValid())
+        {
+            entry.onLight.setAlphaF(bounded);
+        }
+        if (entry.onDark.isValid())
+        {
+            entry.onDark.setAlphaF(bounded);
+        }
+    }
+    boardMarkerLightBackgroundColors->setAlpha(bounded);
+    boardMarkerLightBackgroundSelectedColors->setAlpha(bounded);
+    boardMarkerDarkBackgroundColors->setAlpha(bounded);
+    boardMarkerDarkBackgroundSelectedColors->setAlpha(bounded);
+    boardMarkerAlpha->set(bounded);
+    if (!qFuzzyCompare(markerAlpha() + 1.0, previousAlpha + 1.0)
+        || markerColor(false) != previousLight || markerColor(true) != previousDark)
+    {
+        emit colorContextChanged();
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::clearTemporaryToolSettings(QObject* owner)
+{
+    if (!owner)
+    {
+        return;
+    }
+    mTemporaryToolOwners.remove(owner);
+    const int prevPenIdx = penWidthIndex();
+    const int prevMarkerIdx = markerWidthIndex();
+    const int prevEraserIdx = eraserWidthIndex();
+    const bool prevPenCustom = hasCustomPenWidth();
+    const bool prevMarkerCustom = hasCustomMarkerWidth();
+    const bool prevEraserCustom = hasCustomEraserWidth();
+    const qreal prevPenWidth = currentPenWidth();
+    const qreal prevMarkerWidth = currentMarkerWidth();
+    const qreal prevEraserWidth = currentEraserWidth();
+    const qreal prevMarkerAlpha = markerAlpha();
+    const QColor prevPenLight = penColor(false);
+    const QColor prevPenDark = penColor(true);
+    const QColor prevMarkerLight = markerColor(false);
+    const QColor prevMarkerDark = markerColor(true);
+
+    auto removeOwner = [owner](auto& list)
+    {
+        for (int i = list.size() - 1; i >= 0; --i)
+        {
+            if (list.at(i).owner == owner)
+            {
+                list.removeAt(i);
+            }
+        }
+    };
+    removeOwner(mPenWidthOverrides);
+    removeOwner(mMarkerWidthOverrides);
+    removeOwner(mEraserWidthOverrides);
+    removeOwner(mPenColorOverrides);
+    removeOwner(mMarkerColorOverrides);
+    boardMarkerAlpha->clearTemporary(owner);
+
+    const bool penIdxChanged = penWidthIndex() != prevPenIdx;
+    const bool markerIdxChanged = markerWidthIndex() != prevMarkerIdx;
+    const bool alphaChanged = !qFuzzyCompare(markerAlpha() + 1.0, prevMarkerAlpha + 1.0);
+    const bool colorsChanged = alphaChanged || penColor(false) != prevPenLight || penColor(true) != prevPenDark
+        || markerColor(false) != prevMarkerLight || markerColor(true) != prevMarkerDark;
+    const bool widthsChanged = penIdxChanged || markerIdxChanged || eraserWidthIndex() != prevEraserIdx
+        || hasCustomPenWidth() != prevPenCustom || hasCustomMarkerWidth() != prevMarkerCustom
+        || hasCustomEraserWidth() != prevEraserCustom
+        || !qFuzzyCompare(currentPenWidth(), prevPenWidth)
+        || !qFuzzyCompare(currentMarkerWidth(), prevMarkerWidth)
+        || !qFuzzyCompare(currentEraserWidth(), prevEraserWidth);
+
+    if (penIdxChanged)
+    {
+        emit penWidthIndexChanged(penWidthIndex());
+    }
+    if (markerIdxChanged)
+    {
+        emit markerWidthIndexChanged(markerWidthIndex());
+    }
+    if (colorsChanged)
+    {
+        emit colorContextChanged();
+    }
+    if (colorsChanged || widthsChanged)
+    {
+        emit toolSettingsChanged();
+    }
+}
+
+void UBSettings::clearAllTemporaryToolSettings()
+{
+    const QList<QObject*> owners = mTemporaryToolOwners.values();
+    for (QObject* owner : owners)
+    {
+        clearTemporaryToolSettings(owner);
+    }
 }
 
 bool UBSettings::sync()
@@ -918,6 +1569,10 @@ void UBSettings::setEraserStrongWidth(qreal width)
 
 qreal UBSettings::currentEraserWidth()
 {
+    if (hasCustomEraserWidth())
+    {
+        return *mEraserWidthOverrides.last().width;
+    }
     qreal width = 0;
 
     switch (eraserWidthIndex())
@@ -1066,26 +1721,182 @@ void UBSettings::setItalicFont(bool italic)
 }
 
 
+static QString localDataDirectory()
+{
+    QString dataDirPath = UBFileSystemUtils::normalizeFilePath(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+
+    if (qApp->organizationName().size() > 0)
+    {
+        dataDirPath.replace(qApp->organizationName() + "/", "");
+    }
+
+    return dataDirPath;
+}
+
+// true if the existing path is inside the given mount point, and this mount point is currently
+// the root of a mounted volume
+static bool isMountedAt(const QString& existingPath, const QString& mountPoint)
+{
+    const QFileInfo mountInfo(mountPoint);
+
+    if (!mountInfo.isDir())
+    {
+        return false;
+    }
+
+    const QStorageInfo volume(mountInfo.absoluteFilePath());
+
+    if (volume.isValid())
+    {
+        if (!volume.isReady() || !UBFileSystemUtils::isSamePath(volume.rootPath(), mountPoint))
+        {
+            return false;
+        }
+    }
+    else if (!QDir(mountInfo.absoluteFilePath()).isRoot())
+    {
+        // Qt cannot read the volume information of every drive (e.g. one created with subst):
+        // its root is then unknown, only the root of a drive can be such a mount point
+        return false;
+    }
+
+    return UBFileSystemUtils::isSamePath(existingPath, mountPoint) || UBFileSystemUtils::isInside(existingPath, mountPoint);
+}
+
+// True if the data directory can be used: part of its path exists, the directory can be read
+// if it exists and, if a mount point is given, this mount point is currently the root of a
+// mounted volume containing the directory. A share which is not mounted may leave an empty
+// local directory at its mount point; writing there would hide the documents once the share
+// is mounted again.
+static bool isReachable(const QString& dataDirectory, const QString& mountPoint)
+{
+    if (dataDirectory.isEmpty())
+    {
+        return false;
+    }
+
+    // Find the nearest existing directory: the data directory itself or a parent.
+    // Drive letters or shares which are not connected have no existing directory.
+    QString existingPath = dataDirectory;
+    const bool dataDirectoryExists = QDir(dataDirectory).exists();
+
+    while (!QDir(existingPath).exists())
+    {
+        const QString next = QFileInfo(existingPath).absolutePath();
+
+        if (next.isEmpty() || next == existingPath || QDir(existingPath).isRoot())
+        {
+            return false;
+        }
+
+        existingPath = next;
+    }
+
+    if (!mountPoint.isEmpty() && !isMountedAt(existingPath, mountPoint))
+    {
+        return false;
+    }
+
+    // A data directory which exists but cannot be read (e.g. access denied once the user's
+    // credentials to a share expired) would show an empty list of documents. If it does not
+    // exist yet, it is created: its parent only needs to exist.
+    return !dataDirectoryExists || UBPlatformUtils::canListDirectory(dataDirectory);
+}
+
+QString UBSettings::configuredDataDirectory()
+{
+    if (systemContains("App/DataDirectory"))
+    {
+        QString dataDirPath = systemValue("App/DataDirectory").toString();
+        dataDirPath = replaceWildcard(dataDirPath);
+        // remove trailing separators etc., so that the parent directory is determined correctly
+        return dataDirPath.isEmpty() ? dataDirPath : QDir::cleanPath(dataDirPath);
+    }
+
+    return QString();
+}
+
+bool UBSettings::isDataDirectoryAvailable(const QString& path)
+{
+    return isReachable(path, configuredDataDirectoryMountPoint());
+}
+
+QString UBSettings::configuredDataDirectoryMountPoint()
+{
+    QString mountPoint = systemValue("App/DataDirectoryMountPoint").toString();
+    mountPoint = replaceWildcard(mountPoint);
+    return mountPoint.isEmpty() ? mountPoint : QDir::cleanPath(mountPoint);
+}
+
+void UBSettings::useLocalDataDirectory()
+{
+    sUseLocalDataDirectory = true;
+    sDataDirPath.clear();
+}
+
+bool UBSettings::isUsingLocalDataDirectory()
+{
+    return sUseLocalDataDirectory;
+}
+
+void UBSettings::setDataDirectoryDecisionPending(bool pending)
+{
+    sDataDirectoryDecisionPending = pending;
+}
+
+bool UBSettings::isDataDirectoryKnown()
+{
+    return !sDataDirPath.isEmpty();
+}
+
 QString UBSettings::userDataDirectory()
 {
-    static QString dataDirPath = "";
-    if(dataDirPath.isEmpty()){
-        if (getAppSettings() && getAppSettings()->contains("App/DataDirectory")) {
-            qDebug() << "getAppSettings()->contains(App/DataDirectory):" << getAppSettings()->contains("App/DataDirectory");
-            dataDirPath = getAppSettings()->value("App/DataDirectory").toString();
-            dataDirPath = replaceWildcard(dataDirPath);
-
-            if(checkDirectory(dataDirPath))
-                return dataDirPath;
-            else
-                qCritical() << "Impossible to create datadirpath " << dataDirPath;
-
-        }
-        dataDirPath = UBFileSystemUtils::normalizeFilePath(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
-        if (qApp->organizationName().size() > 0)
-            dataDirPath.replace(qApp->organizationName() + "/", "");
+    if (!sDataDirPath.isEmpty())
+    {
+        return sDataDirPath;
     }
-    return dataDirPath;
+
+    QString configured = configuredDataDirectory();
+
+    if (!configured.isEmpty() && !sUseLocalDataDirectory)
+    {
+        if (sDataDirectoryDecisionPending)
+        {
+            // the user is asked right now, do not access the (possibly blocking) path again
+            return localDataDirectory();
+        }
+
+        if (isDataDirectoryAvailable(configured))
+        {
+            if (checkDirectory(configured))
+            {
+                sDataDirPath = configured;
+                qInfo() << "Configured data directory:" << configured << "- used data directory:" << sDataDirPath;
+                return sDataDirPath;
+            }
+
+            // Cannot create the directory: switch explicitly to a local session, so that the
+            // user is warned (see UBApplication::exec) instead of silently using another location.
+            sUseLocalDataDirectory = true;
+            sDataDirPath = localDataDirectory();
+            qCritical() << "Impossible to create datadirpath" << configured << "- starting a local session in" << sDataDirPath;
+            return sDataDirPath;
+        }
+
+        // Do not silently fall back to another location: as long as no decision was taken
+        // (see UBApplication::checkDataDirectory), the local path is returned without caching.
+        // No logging here: the verbose message handler itself calls userDataDirectory().
+        return localDataDirectory();
+    }
+
+    sDataDirPath = localDataDirectory();
+
+    if (!configured.isEmpty())
+    {
+        qWarning() << "Configured data directory:" << configured << "- used data directory (local session):" << sDataDirPath;
+    }
+
+    return sDataDirPath;
 }
 
 
@@ -1093,8 +1904,8 @@ QString UBSettings::userImageDirectory()
 {
     static QString imageDirectory = "";
     if(imageDirectory.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("App/UserImageDirectory")) {
-            imageDirectory = getAppSettings()->value("App/UserImageDirectory").toString();
+        if (systemContains("App/UserImageDirectory")) {
+            imageDirectory = systemValue("App/UserImageDirectory").toString();
 
             imageDirectory = replaceWildcard(imageDirectory);
             if(checkDirectory(imageDirectory))
@@ -1114,8 +1925,8 @@ QString UBSettings::userVideoDirectory()
 {
     static QString videoDirectory = "";
     if(videoDirectory.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("App/UserVideoDirectory")) {
-            videoDirectory = getAppSettings()->value("App/UserVideoDirectory").toString();
+        if (systemContains("App/UserVideoDirectory")) {
+            videoDirectory = systemValue("App/UserVideoDirectory").toString();
             videoDirectory = replaceWildcard(videoDirectory);
             if(checkDirectory(videoDirectory))
                 return videoDirectory;
@@ -1140,8 +1951,8 @@ QString UBSettings::userAudioDirectory()
 {
     static QString audioDirectory = "";
     if(audioDirectory.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("App/UserAudioDirectory")) {
-            audioDirectory = getAppSettings()->value("App/UserAudioDirectory").toString();
+        if (systemContains("App/UserAudioDirectory")) {
+            audioDirectory = systemValue("App/UserAudioDirectory").toString();
 
             audioDirectory = replaceWildcard(audioDirectory);
             if(checkDirectory(audioDirectory))
@@ -1161,9 +1972,9 @@ QString UBSettings::userPodcastRecordingDirectory()
 {
     static QString dirPath = "";
     if(dirPath.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("Podcast/RecordingDirectory"))
+        if (systemContains("Podcast/RecordingDirectory"))
         {
-            dirPath = getAppSettings()->value("Podcast/RecordingDirectory").toString();
+            dirPath = systemValue("Podcast/RecordingDirectory").toString();
             dirPath = replaceWildcard(dirPath);
             if(checkDirectory(dirPath))
                 return dirPath;
@@ -1276,8 +2087,8 @@ QString UBSettings::userInteractiveDirectory()
 {
     static QString interactiveDirectory = "";
     if(interactiveDirectory.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("App/UserInteractiveContentDirectory")) {
-            interactiveDirectory = getAppSettings()->value("App/UserInteractiveContentDirectory").toString();
+        if (systemContains("App/UserInteractiveContentDirectory")) {
+            interactiveDirectory = systemValue("App/UserInteractiveContentDirectory").toString();
             interactiveDirectory = replaceWildcard(interactiveDirectory);
             if(checkDirectory(interactiveDirectory))
                 return interactiveDirectory;
@@ -1290,6 +2101,25 @@ QString UBSettings::userInteractiveDirectory()
     return interactiveDirectory;
 }
 
+
+QString UBSettings::adminLibraryDirectory()
+{
+    // Library content added by the administrator for all users, kept on updates. It has the same
+    // structure as the library shipped with OpenBoard (applications, interactivities, pictures,
+    // audios, videos, shape). Default: "library" in the system configuration directory, can be
+    // changed with Library/AdminLibraryDirectory in the admin or policy file.
+    static QString dirPath;
+
+    if (dirPath.isEmpty())
+    {
+        dirPath = systemValue("Library/AdminLibraryDirectory", systemConfigDirectory() + "/library").toString();
+        dirPath = replaceWildcard(dirPath);
+        dirPath = UBFileSystemUtils::normalizeFilePath(QDir::cleanPath(dirPath));
+        qInfo() << "Administrator library directory:" << dirPath;
+    }
+
+    return dirPath;
+}
 
 QString UBSettings::applicationInteractivesDirectory()
 {
@@ -1365,8 +2195,8 @@ QString UBSettings::userInteractiveFavoritesDirectory()
 {
     static QString dirPath = "";
     if(dirPath.isEmpty()){
-        if (sAppSettings && getAppSettings()->contains("App/UserInteractiveFavoritesDirectory")) {
-            dirPath = getAppSettings()->value("App/UserInteractiveFavoritesDirectory").toString();
+        if (systemContains("App/UserInteractiveFavoritesDirectory")) {
+            dirPath = systemValue("App/UserInteractiveFavoritesDirectory").toString();
             dirPath = replaceWildcard(dirPath);
             if(checkDirectory(dirPath))
                 return dirPath;
@@ -1385,19 +2215,19 @@ QNetworkProxy* UBSettings::httpProxy()
 {
     QNetworkProxy* proxy = 0;
 
-    if (mAppSettings->value("Proxy/Enabled", false).toBool()) {
+    if (systemValue("Proxy/Enabled", false).toBool()) {
 
         proxy = new QNetworkProxy();
 
-        if (mAppSettings->value("Proxy/Type", "HTTP").toString() == "Socks5")
+        if (systemValue("Proxy/Type", "HTTP").toString() == "Socks5")
             proxy->setType(QNetworkProxy::Socks5Proxy);
         else
             proxy->setType(QNetworkProxy::HttpProxy);
 
-        proxy->setHostName(mAppSettings->value("Proxy/HostName").toString());
-        proxy->setPort(mAppSettings->value("Proxy/Port", 1080).toInt());
-        proxy->setUser(mAppSettings->value("Proxy/UserName").toString());
-        proxy->setPassword(mAppSettings->value("Proxy/Password").toString());
+        proxy->setHostName(systemValue("Proxy/HostName").toString());
+        proxy->setPort(systemValue("Proxy/Port", 1080).toInt());
+        proxy->setUser(systemValue("Proxy/UserName").toString());
+        proxy->setPassword(systemValue("Proxy/Password").toString());
     }
 
     return proxy;
@@ -1532,6 +2362,7 @@ QString UBSettings::replaceWildcard(QString& path)
 
 void UBSettings::closing()
 {
+    clearAllTemporaryToolSettings();
     save();
     cleanNonPersistentSettings();
 }

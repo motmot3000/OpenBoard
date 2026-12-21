@@ -73,13 +73,35 @@ namespace UBAPIValue
         return UBAPIRequestDispatcher::objectSchema({{"x", number()}, {"y", number()},
             {"width", number()}, {"height", number()}}, {"x", "y"});
     }
-    // `align` is only accepted when a text is created.
-    inline QJsonObject textStyleSchema(bool withAlignment = false)
+    inline QJsonObject textStyleSchema()
     {
-        QJsonObject properties{{"fontFamily", string()}, {"fontSize", number()},
-            {"bold", boolean()}, {"italic", boolean()}, {"color", colorSchema()}};
-        if (withAlignment)
-            properties.insert("align", enumeration({"left", "center", "right"}));
-        return UBAPIRequestDispatcher::objectSchema(properties);
+        return UBAPIRequestDispatcher::objectSchema({{"fontFamily", string()}, {"fontSize", number()},
+            {"bold", boolean()}, {"italic", boolean()}, {"color", colorSchema()},
+            {"align", enumeration({"left", "center", "right", "justify"})}});
+    }
+    // Paragraph alignment names; anything else reads as left, like the native text editor.
+    inline QString alignment(Qt::Alignment value)
+    {
+        if (value.testFlag(Qt::AlignHCenter))
+        {
+            return "center";
+        }
+        if (value.testFlag(Qt::AlignJustify))
+        {
+            return "justify";
+        }
+        return value.testFlag(Qt::AlignRight) ? "right" : "left";
+    }
+    inline Qt::Alignment alignment(const QString& name)
+    {
+        if (name == "center")
+        {
+            return Qt::AlignHCenter;
+        }
+        if (name == "justify")
+        {
+            return Qt::AlignJustify;
+        }
+        return name == "right" ? Qt::AlignRight : Qt::AlignLeft;
     }
 }

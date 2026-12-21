@@ -39,8 +39,9 @@
 #include "UBGraphicsDelegateFrame.h"
 #include "UBWebEngineView.h"
 
-#include "api/widget/UBWidgetUniboardAPI.h"
-#include "api/widget/UBW3CWidgetAPI.h"
+#include "api/core/UBAPIWidgetHost.h"
+#include "api/core/UBAPIWorkScope.h"
+#include "api/openboard/UBOpenBoardAPI.h"
 
 #include "board/UBBoardController.h"
 #include "board/UBDrawingController.h"
@@ -50,6 +51,8 @@
 #include "core/UBApplication.h"
 #include "core/UBPersistenceManager.h"
 #include "core/UBSettings.h"
+
+#include "document/UBDocument.h"
 
 #include "frameworks/UBFileSystemUtils.h"
 
@@ -146,7 +149,7 @@ UBGraphicsWidgetItem::UBGraphicsWidgetItem(const QUrl &pWidgetUrl, QGraphicsItem
     , mIsFrozen(false)
     , mIsWebActive(true)
     , mShouldMoveWidget(false)
-    , mUniboardAPI(nullptr)
+    , mOpenBoardAPI(nullptr)
 {
     mWebEngineView = new UBWebEngineView();
     setWidget(mWebEngineView);
@@ -192,6 +195,14 @@ UBGraphicsWidgetItem::UBGraphicsWidgetItem(const QUrl &pWidgetUrl, QGraphicsItem
 
 UBGraphicsWidgetItem::~UBGraphicsWidgetItem()
 {
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->close();
+    }
+    if (mWebEngineView && mWebEngineView->page())
+    {
+        mWebEngineView->page()->setWebChannel(nullptr);
+    }
     // get ownership back and delete widget
     setWidget(nullptr);
     delete mWebEngineView;
@@ -212,10 +223,8 @@ void UBGraphicsWidgetItem::initialize()
     if (Delegate() && Delegate()->frame() && resizable())
         Delegate()->frame()->setOperationMode(UBGraphicsDelegateFrame::Resizing);
 
-    // inject the QWebChannel interface and initialization script
-    // see https://doc.qt.io/qt-5.12/qtwebengine-overview.html#script-injection to do that with WebEngine
-    // https://doc.qt.io/qt-5.12/qwebengineprofile.html#scripts
-    UBWebController::injectScripts(mWebEngineView);
+    // Inject the unified API and legacy compatibility scripts before initial load.
+    UBWebController::injectScripts(mWebEngineView, true, true);
 
     connect(mWebEngineView->page(), SIGNAL(geometryChangeRequested(QRect)), this, SLOT(geometryChangeRequested(QRect)));
     connect(mWebEngineView, SIGNAL(loadFinished(bool)), this, SLOT(mainFrameLoadFinished(bool)));
@@ -370,16 +379,25 @@ void UBGraphicsWidgetItem::evaluateScript(const QString& script, const std::func
 
 void UBGraphicsWidgetItem::removeScript()
 {
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->notifyWidgetRemoving();
+    }
+}
+
+UBAPIHostProfile UBGraphicsWidgetItem::apiHostProfile() const
+{
+    return UBAPIHostProfile::WidgetPage;
 }
 
 bool UBGraphicsWidgetItem::processDropEvent(QGraphicsSceneDragDropEvent *event)
 {
-    return mUniboardAPI->ProcessDropEvent(event);
+    return mOpenBoardAPI && mOpenBoardAPI->processWidgetDropEvent(event);
 }
 
 bool UBGraphicsWidgetItem::isDropableData(const QMimeData *data) const
 {
-    return mUniboardAPI->isDropableData(data);
+    return mOpenBoardAPI && mOpenBoardAPI->isDropableWidgetData(data);
 }
 
 QUrl UBGraphicsWidgetItem::getOwnFolder() const
@@ -764,10 +782,21 @@ void UBGraphicsWidgetItem::hoverLeaveEvent(QGraphicsSceneHoverEvent *event)
 
 void UBGraphicsWidgetItem::sendJSEnterEvent()
 {
+    const int tool = UBDrawingController::drawingController()->stylusTool();
+    const bool isPointing = tool == UBStylusTool::Selector || tool == UBStylusTool::Play;
+
+    if (mOpenBoardAPI && isPointing)
+    {
+        mOpenBoardAPI->notifyWidgetEntered();
+    }
 }
 
 void UBGraphicsWidgetItem::sendJSLeaveEvent()
 {
+    if (mOpenBoardAPI)
+    {
+        mOpenBoardAPI->notifyWidgetLeft();
+    }
 }
 
 void UBGraphicsWidgetItem::injectInlineJavaScript()
@@ -842,15 +871,31 @@ void UBGraphicsWidgetItem::registerAPI()
 {
     injectInlineJavaScript();
 
-    if (!mUniboardAPI)
+    const auto currentScene = scene();
+    const auto document = (currentScene && currentScene->document())
+        ? UBDocument::getDocument(currentScene->document())
+        : nullptr;
+
+    if (!mOpenBoardAPI)
     {
-        mUniboardAPI = new UBWidgetUniboardAPI(scene(), this);
-        mWebEngineView->page()->webChannel()->registerObject("sankore", mUniboardAPI);
+        mApiScope = std::make_shared<UBAPIWorkScope>();
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
+        mOpenBoardAPI = new UBOpenBoardAPI(mApiScope, mWebChannel, apiHostProfile());
+
+        UBAPIWidgetHost host;
+        host.widgetItem = this;
+        host.webView = mWebEngineView;
+        host.placement = QStringLiteral("page");
+        mOpenBoardAPI->setWidgetHost(std::move(host));
+
+        mWebChannel->registerObject(QStringLiteral("openboardBridge"), mOpenBoardAPI);
     }
     else
     {
-        mUniboardAPI->setScene(scene());
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
     }
+
+    UBWebController::injectScripts(mWebEngineView, true, true, mOpenBoardAPI->buildLegacyPreload());
 }
 
 void UBGraphicsWidgetItem::mainFrameLoadFinished (bool ok)
@@ -887,6 +932,17 @@ QVariant UBGraphicsWidgetItem::itemChange(GraphicsItemChange change, const QVari
             scene()->setActiveWindow(nullptr);
     } else if (change == QGraphicsItem::ItemTransformHasChanged) {
         updatePosition();
+    } else if (change == QGraphicsItem::ItemSceneHasChanged && mApiScope) {
+        const auto currentScene = scene();
+        const auto document = (currentScene && currentScene->document())
+            ? UBDocument::getDocument(currentScene->document())
+            : nullptr;
+        mApiScope->setScopedDocument(document, currentScene ? currentScene->uuid() : QUuid());
+        if (!currentScene && mOpenBoardAPI)
+        {
+            UBNativeChangeScope origin(UBNativeChange::system(UBNativeChange::Cause::Reset));
+            UBSettings::settings()->clearTemporaryToolSettings(mOpenBoardAPI);
+        }
     }
 
     QVariant newValue = Delegate()->itemChange(change, value);
@@ -919,7 +975,6 @@ QSizeF UBGraphicsWidgetItem::size() const
 
 UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphicsItem *parent)
     : UBGraphicsWidgetItem(pWidgetUrl, parent)
-    , mW3CWidgetAPI(0)
 {
     QString path = pWidgetUrl.toLocalFile();
     QDir potentialDir(path);
@@ -1058,14 +1113,12 @@ UBGraphicsW3CWidgetItem::UBGraphicsW3CWidgetItem(const QUrl& pWidgetUrl, QGraphi
     if (!f.exists())
         mMainHtmlUrl = QUrl(mMainHtmlFileName);
 
-    mWebEngineView->load(mMainHtmlUrl);
-
     mNominalSize = QSize(width, height);
     setMaximumSize(mNominalSize);
 
-
-    initialize();
     setOwnFolder(pWidgetUrl);
+    initialize();
+    mWebEngineView->load(mMainHtmlUrl);
 }
 
 UBGraphicsW3CWidgetItem::~UBGraphicsW3CWidgetItem()
@@ -1094,29 +1147,26 @@ UBGraphicsW3CWidgetItem::Metadata UBGraphicsW3CWidgetItem::metadatas() const
 
 void UBGraphicsW3CWidgetItem::removeScript()
 {
-    if (mW3CWidgetAPI)
-    {
-        emit mW3CWidgetAPI->onremove();
-    }
+    UBGraphicsWidgetItem::removeScript();
 }
 
 void UBGraphicsW3CWidgetItem::sendJSEnterEvent()
 {
-    const int tool = UBDrawingController::drawingController()->stylusTool();
-    const bool isPointing = tool == UBStylusTool::Selector || tool == UBStylusTool::Play;
-
-    if (mW3CWidgetAPI && isPointing)
-    {
-        emit mW3CWidgetAPI->onenter();
-    }
+    UBGraphicsWidgetItem::sendJSEnterEvent();
 }
 
 void UBGraphicsW3CWidgetItem::sendJSLeaveEvent()
 {
-    if (mW3CWidgetAPI)
+    UBGraphicsWidgetItem::sendJSLeaveEvent();
+}
+
+UBAPIHostProfile UBGraphicsW3CWidgetItem::apiHostProfile() const
+{
+    if (mMetadatas.id == QLatin1String("http://uniboard.mnemis.com/widgets/htmleditor"))
     {
-        emit mW3CWidgetAPI->onleave();
+        return UBAPIHostProfile::WidgetHtml;
     }
+    return UBAPIHostProfile::WidgetPage;
 }
 
 QString UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(const QString& html, const QDir& pDir, const QSize& sizeHint, const QString& pName)
@@ -1153,17 +1203,6 @@ QString UBGraphicsW3CWidgetItem::createHtmlWrapperInDir(const QString& html, con
         return {};
     }
     return widgetPath;
-}
-
-void UBGraphicsW3CWidgetItem::registerAPI()
-{
-    UBGraphicsWidgetItem::registerAPI();
-
-    if (!mW3CWidgetAPI)
-    {
-        mW3CWidgetAPI = new UBW3CWidgetAPI(this);
-        mWebEngineView->page()->webChannel()->registerObject("widget", mW3CWidgetAPI);
-    }
 }
 
 QString UBGraphicsW3CWidgetItem::textForSubElementByLocale(QDomElement rootElement, QString subTagName, QLocale locale)
