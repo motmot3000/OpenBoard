@@ -509,6 +509,11 @@ QJsonObject UBAPITestBridge::checkSessionCleanup(const QString& resourceId, cons
         ok &= code(callPage("updateObject", onPage(shown, unlock))) == "PERMISSION_DENIED";
         ok &= code(callPage("updateObjects", onPage(shown, {{"updates", QJsonArray{unlock}}}))) == "PERMISSION_DENIED";
         ok &= code(callPage("setSelection", onPage(other, {{"objectIds", QJsonArray{}}}))) == "NOT_FOUND";
+        ok &= code(callPage("groupObjects", onPage(other, {{"objectIds", QJsonArray{
+            QUuid::createUuid().toString(QUuid::WithoutBraces),
+            QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
+        ok &= code(callPage("ungroupObject", onPage(other, {{"objectId",
+            QUuid::createUuid().toString(QUuid::WithoutBraces)}}))) == "NOT_FOUND";
         ok &= code(callPage("removeObjects", onPage(other, {{"objectIds", QJsonArray{QUuid::createUuid().toString(QUuid::WithoutBraces)}}}))) == "NOT_FOUND";
         ok &= code(callPage("updateObjects", onPage(other, {{"updates", QJsonArray{unlock}}}))) == "NOT_FOUND";
         const QJsonObject batchText{{"type", "text"}, {"text", "scope"},
@@ -823,7 +828,7 @@ void UBAPITestBridge::startBundledWidgetCheck()
             if (!*dispatched)
             {
                 toolView->page()->runJavaScript(
-                    "Boolean(window.openboard && window.sankore)",
+                    "Boolean(document.readyState === 'complete' && window.openboard && window.sankore)",
                     [runner, toolView, dispatched](const QVariant& ready)
                     {
                         if (runner->finished || *dispatched || !ready.toBool() || !toolView || !toolView->page()) return;

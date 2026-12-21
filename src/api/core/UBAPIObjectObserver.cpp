@@ -156,9 +156,9 @@ namespace
     }
 
     // Commands accepted for an unprotected object: what updateObject can change, restack, lock or set
-    // as page background, then removeObject, which needs the native item delegate, and duplicateObject.
+    // as page background, then group/ungroup, removeObject, which needs the native item delegate, and duplicateObject.
     QStringList operations(const QStringList& editable, bool removable, bool restackable, bool lockable,
-                           bool backgroundable)
+                           bool backgroundable, bool groupable, bool ungroupable)
     {
         QStringList result;
         if (editable.contains("geometry.x") || editable.contains("geometry.x1"))
@@ -185,6 +185,14 @@ namespace
         {
             result << "background";
         }
+        if (groupable)
+        {
+            result << "group";
+        }
+        if (ungroupable)
+        {
+            result << "ungroup";
+        }
         if (removable)
         {
             result << "remove";
@@ -209,6 +217,17 @@ namespace
     bool backgroundable(const QString& type)
     {
         return type == "image" || type == "svg" || type == "shape";
+    }
+
+    // Any top-level delegate-backed object other than a group or PDF background can join a group.
+    bool groupable(const QString& type)
+    {
+        return removable(type) && type != "group" && type != "pdf";
+    }
+
+    bool ungroupable(const QString& type)
+    {
+        return type == "group";
     }
 
     bool isBackgroundable(const QGraphicsItem& item)
@@ -499,7 +518,7 @@ QJsonObject UBAPIObjectObserver::descriptors(bool canUnlock)
     for (const QString& type : objectTypes())
     {
         QStringList accepted = operations(editableProperties(type), removable(type), restackable(type),
-                                          lockable(type), backgroundable(type));
+                                          lockable(type), backgroundable(type), groupable(type), ungroupable(type));
         if (canUnlock && lockable(type))
         {
             accepted << "unlock";
@@ -642,8 +661,10 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
         QStringList accepted;
         if (!isProtected)
         {
+            const bool canGroup = hasDelegate && !graphics->parentItem() && groupable(type);
+            const bool canUngroup = hasDelegate && ungroupable(type);
             accepted = operations(editable, hasDelegate, isRestackable(*graphics), hasDelegate,
-                                  isBackgroundable(*graphics));
+                                  isBackgroundable(*graphics), canGroup, canUngroup);
         }
         else
         {
@@ -704,8 +725,17 @@ UBAPIObjectObserver::Snapshot UBAPIObjectObserver::capture(const UBGraphicsScene
             return UBGraphicsItem::isProtected(polygon);
         });
         const QStringList editable = editableProperties("stroke");
+        QSet<const UBGraphicsStrokesGroup*> groups;
+        for (const auto* polygon : parts.polygons)
+        {
+            groups.insert(polygon->strokesGroup());
+        }
+        const UBGraphicsStrokesGroup* singleGroup = groups.size() == 1 ? *groups.cbegin() : nullptr;
+        const bool canGroup = singleGroup && !singleGroup->parentItem() && singleGroup->Delegate() != nullptr;
         object.insert("editableProperties", isProtected ? QJsonArray{} : QJsonArray::fromStringList(editable));
-        object.insert("operations", isProtected ? QJsonArray{} : QJsonArray::fromStringList(operations(editable, true, false, false, false)));
+        object.insert("operations", isProtected ? QJsonArray{}
+                                                : QJsonArray::fromStringList(operations(editable, true, false, false,
+                                                                                        false, canGroup, false)));
         object.insert("contourRevision", QString::fromLatin1(QCryptographicHash::hash(contours, QCryptographicHash::Sha256).toHex()));
         object.insert("tool", parts.stroke->drawingTool().isEmpty()
                       ? QJsonValue(QJsonValue::Null) : QJsonValue(parts.stroke->drawingTool()));

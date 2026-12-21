@@ -83,7 +83,7 @@ active document.
 - **Coordinates:** finite OpenBoard scene units; boxes use upper-left `{ x, y, width, height }`.
 - **Colors:** `{ rgb: "#RRGGBB", opacity: 0..1 }` (never CSS `#RRGGBBAA` or Qt `#AARRGGBB`).
 
-## 4. Commands (42)
+## 4. Commands (44)
 
 ### Capabilities, state, settings and notifications
 
@@ -156,6 +156,8 @@ ruling; the native palette does not list it, so its `name` is `null`.
 | `removeObject({ documentId, pageId, objectId })` | Board | Removes editable object or logical stroke |
 | `removeObjects({ documentId, pageId, objectIds })` | Board | All-or-nothing batch removal of 1..128 distinct editable objects or logical strokes on the active page, validated before changing anything, recorded as one native undo entry, returning `{ objectIds, sequence }` |
 | `setSelection({ documentId, pageId, objectIds })` | Board | Replaces the native selection on the active page with 0..256 distinct selectable objects (`[]` clears selection), emitting `selectionChanged` with `origin: "api"` when the selection changes and returning `{ objectIds, sequence }` |
+| `groupObjects({ documentId, pageId, objectIds })` | Board | Groups 2..128 distinct unlocked top-level delegate-backed objects (excluding existing groups and PDF backgrounds; strokes sharing a native stroke group must be passed together, and at least two distinct top-level native items are required) into a native group while preserving every child `objectId`, recording one native undo entry and returning `{ object, sequence }` |
+| `ungroupObject({ documentId, pageId, objectId })` | Board | Dissolves an unprotected native group into top-level objects while preserving every child `objectId` and scene placement, recording one native undo entry and returning `{ objectIds, objects, sequence }` in bottom-to-top order |
 | `duplicateObject({ documentId, pageId, objectId, offset? })` | Board | Allocates new instance identity while preserving scene placement, or shifted in scene coordinates by optional `offset: { x, y }` (`\|x\|, \|y\| <= 1000000`) |
 | `getResources({ categoryId?, search?, offset?, limit? })` | Board | Bounded catalog query (`limit` 1..100) |
 | `triggerAction({ actionId, parameters })` | Board, `library-search` | Dispatches registered application actions filtered by per-action profile |
@@ -185,7 +187,7 @@ page to be the current page.
 | `protection` | `{ locked, background }` |
 | `resourceId`, `resourceOrigin` | Library resource and source URL, or `null` |
 | `editableProperties` | Accepted changes; empty when the object is protected: locked itself or through a parent, page background, or group holding a protected object |
-| `operations` | Accepted operations: `move`, `resize`, `rotate`, `reorder`, `lock` and `background` through `updateObject` (strokes neither rotate, reorder, lock nor become background; native instruments other than the curtain do not lock; only top-level `image`, `svg` and `shape` objects offer `background`), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject`. A protected object offers none, except `unlock` to `tutorial` and `test-host` when it is locked itself (not through its group nor as the page background), and `background` when an unlocked `image`, `svg` or `shape` is the page background |
+| `operations` | Accepted operations: `move`, `resize`, `rotate`, `reorder`, `lock` and `background` through `updateObject` (strokes neither rotate, reorder, lock nor become background; native instruments other than the curtain do not lock; only top-level `image`, `svg` and `shape` objects offer `background`), `group` through `groupObjects` (top-level delegate-backed objects other than groups and PDFs), `ungroup` through `ungroupObject` (groups), `remove` through `removeObject` (not for native instruments other than the curtain), `duplicate` through `duplicateObject`. A protected object offers none, except `unlock` to `tutorial` and `test-host` when it is locked itself (not through its group nor as the page background), and `background` when an unlocked `image`, `svg` or `shape` is the page background |
 | `text`, `contentWidth`, `style` | Text: plain text, width taken by the lines, style of the first character `{ fontFamily, fontSize, bold, italic, color }` and `align` of the first paragraph (`left`, `center`, `right`, `justify`) |
 | `shape`, `style` | Shape: kind and `{ outline, thickness }`, plus `fill` for boxes |
 | `tool`, `style`, `contourRevision` | Stroke: drawing tool or `null`, `{ color, width }`, outline hash |

@@ -25,6 +25,7 @@
 
 #include "core/UBApplication.h"
 #include "core/UBSettings.h"
+#include "domain/UBGraphicsGroupContainerItem.h"
 #include "domain/UBGraphicsItemEditUndoCommand.h"
 #include "domain/UBGraphicsItemUndoCommand.h"
 #include "domain/UBGraphicsPolygonItem.h"
@@ -180,6 +181,27 @@ namespace
             }
         }
         return true;
+    }
+
+    void collectStrokeGroups(const UBGraphicsScene& scene,
+                             QHash<QUuid, QSet<UBGraphicsStrokesGroup*>>& strokeGroups,
+                             QHash<UBGraphicsStrokesGroup*, QSet<QUuid>>& groupStrokes)
+    {
+        for (auto* candidate : scene.items(Qt::AscendingOrder))
+        {
+            if (auto* polygon = dynamic_cast<UBGraphicsPolygonItem*>(candidate))
+            {
+                if (polygon->stroke())
+                {
+                    const QUuid strokeId = polygon->stroke()->uuid();
+                    strokeGroups[strokeId].insert(polygon->strokesGroup());
+                    if (polygon->strokesGroup())
+                    {
+                        groupStrokes[polygon->strokesGroup()].insert(strokeId);
+                    }
+                }
+            }
+        }
     }
 
     using UndoPusher = std::function<void(QUndoCommand*)>;
@@ -1203,21 +1225,7 @@ void UBOpenBoardAPI::registerObjectEdits()
         const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
         QHash<QUuid, QSet<UBGraphicsStrokesGroup*>> strokeGroups;
         QHash<UBGraphicsStrokesGroup*, QSet<QUuid>> groupStrokes;
-        for (auto* candidate : scene->items(Qt::AscendingOrder))
-        {
-            if (auto* polygon = dynamic_cast<UBGraphicsPolygonItem*>(candidate))
-            {
-                if (polygon->stroke())
-                {
-                    const QUuid strokeId = polygon->stroke()->uuid();
-                    strokeGroups[strokeId].insert(polygon->strokesGroup());
-                    if (polygon->strokesGroup())
-                    {
-                        groupStrokes[polygon->strokesGroup()].insert(strokeId);
-                    }
-                }
-            }
-        }
+        collectStrokeGroups(*scene, strokeGroups, groupStrokes);
 
         const QJsonArray requested = parameters.value("objectIds").toArray();
         QSet<QUuid> seen;
@@ -1301,6 +1309,206 @@ void UBOpenBoardAPI::registerObjectEdits()
                 selected = observer->selection();
             }
             finish(id, QJsonObject{{"objectIds", selected}, {"sequence", static_cast<double>(mSequence)}});
+        }
+    }, UBAPIProfiles::Board);
+
+    registerCommand("groupObjects", objectSchema({
+        {"documentId", string()},
+        {"pageId", string()},
+        {"objectIds", QJsonObject{{"type", "array"}, {"items", string()},
+                                  {"minItems", 2}, {"maxItems", MaximumBatchItems}}}
+    }, {"documentId", "pageId", "objectIds"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        QHash<QUuid, QSet<UBGraphicsStrokesGroup*>> strokeGroups;
+        QHash<UBGraphicsStrokesGroup*, QSet<QUuid>> groupStrokes;
+        collectStrokeGroups(*scene, strokeGroups, groupStrokes);
+
+        const QJsonArray requested = parameters.value("objectIds").toArray();
+        QSet<QUuid> seen;
+        QList<QGraphicsItem*> targets;
+        QList<UBGraphicsStrokesGroup*> requestedStrokeGroups;
+        QSet<UBGraphicsStrokesGroup*> seenStrokeGroups;
+        for (const auto& value : requested)
+        {
+            const QUuid uuid(value.toString());
+            if (uuid.isNull() || seen.contains(uuid))
+            {
+                fail(id, "INVALID_ARGUMENT", "The object identities must be valid and distinct.");
+                return;
+            }
+            seen.insert(uuid);
+            const QString canonical = uuid.toString(QUuid::WithoutBraces);
+            if (!snapshot.objects.contains(canonical))
+            {
+                fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
+                return;
+            }
+            if (auto* item = scene->itemForUuid(uuid))
+            {
+                if (UBGraphicsItem::isProtected(item))
+                {
+                    fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
+                    return;
+                }
+                if (item->parentItem())
+                {
+                    fail(id, "UNSUPPORTED", "Grouped objects must be ungrouped before regrouping.");
+                    return;
+                }
+                if (item->type() == UBGraphicsGroupContainerItem::Type)
+                {
+                    fail(id, "UNSUPPORTED", "Existing groups must be ungrouped before regrouping.");
+                    return;
+                }
+                if (!UBGraphicsItem::Delegate(item) || item->type() == UBGraphicsItemType::PDFItemType)
+                {
+                    fail(id, "UNSUPPORTED", "This object cannot be grouped.");
+                    return;
+                }
+                targets.append(item);
+            }
+            else if (strokeGroups.contains(uuid))
+            {
+                const auto& groups = strokeGroups.value(uuid);
+                UBGraphicsStrokesGroup* group = groups.size() == 1 ? *groups.cbegin() : nullptr;
+                if (!group || !UBGraphicsItem::Delegate(group))
+                {
+                    fail(id, "UNSUPPORTED", "This stroke cannot be grouped.");
+                    return;
+                }
+                if (UBGraphicsItem::isProtected(group))
+                {
+                    fail(id, "PROTECTED_CONTENT", "The object or its group is protected.");
+                    return;
+                }
+                if (group->parentItem())
+                {
+                    fail(id, "UNSUPPORTED", "Grouped objects must be ungrouped before regrouping.");
+                    return;
+                }
+                if (!seenStrokeGroups.contains(group))
+                {
+                    seenStrokeGroups.insert(group);
+                    requestedStrokeGroups.append(group);
+                }
+            }
+            else
+            {
+                fail(id, "UNSUPPORTED", "This object cannot be grouped.");
+                return;
+            }
+        }
+        for (auto* group : requestedStrokeGroups)
+        {
+            for (const QUuid& strokeId : groupStrokes.value(group))
+            {
+                if (!seen.contains(strokeId))
+                {
+                    fail(id, "UNSUPPORTED", "Strokes sharing a native stroke group must be grouped together.");
+                    return;
+                }
+            }
+            targets.append(group);
+        }
+        // UBSvgSubsetAdaptor auto-destroys single-child groups on reload.
+        if (targets.size() < 2)
+        {
+            fail(id, "UNSUPPORTED", "At least two distinct top-level objects are required to create a group.");
+            return;
+        }
+        QHash<const QGraphicsItem*, int> stackingRank;
+        const auto ascending = scene->items(Qt::AscendingOrder);
+        for (int index = 0; index < ascending.size(); ++index)
+        {
+            stackingRank.insert(ascending.at(index), index);
+        }
+        std::stable_sort(targets.begin(), targets.end(),
+                         [&stackingRank](const QGraphicsItem* left, const QGraphicsItem* right)
+        {
+            return stackingRank.value(left, -1) < stackingRank.value(right, -1);
+        });
+
+        QPointer<UBOpenBoardAPI> guard(this);
+        QJsonObject created;
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            auto* group = scene->createGroup(targets);
+            scene->updateSelectionFrame();
+            created = descriptor(*scene, group, canUnlock());
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, QJsonObject{{"object", created}, {"sequence", static_cast<double>(mSequence)}});
+        }
+    }, UBAPIProfiles::Board);
+
+    registerCommand("ungroupObject", objectSchema(target, {"documentId", "pageId", "objectId"}),
+        [this](const QString& id, const QJsonObject& parameters)
+    {
+        const auto scene = requireScene(id, parameters.value("documentId").toString(),
+                                        parameters.value("pageId").toString(), true);
+        if (!scene)
+        {
+            return;
+        }
+        const QUuid uuid(parameters.value("objectId").toString());
+        if (uuid.isNull())
+        {
+            fail(id, "INVALID_ARGUMENT", "The object identity is invalid.");
+            return;
+        }
+        const auto snapshot = UBAPIObjectObserver::capture(*scene, canUnlock());
+        const QString canonical = uuid.toString(QUuid::WithoutBraces);
+        if (!snapshot.objects.contains(canonical))
+        {
+            fail(id, "NOT_FOUND", "The object does not exist on the requested page.");
+            return;
+        }
+        auto* group = dynamic_cast<UBGraphicsGroupContainerItem*>(scene->itemForUuid(uuid));
+        if (!group)
+        {
+            fail(id, "UNSUPPORTED", "Only group objects can be ungrouped.");
+            return;
+        }
+        if (UBGraphicsItem::isProtected(group))
+        {
+            fail(id, "PROTECTED_CONTENT", "The group or one of its members is protected.");
+            return;
+        }
+        const QJsonArray childIds = snapshot.objects.value(canonical).value("childIds").toArray();
+
+        QPointer<UBOpenBoardAPI> guard(this);
+        QJsonArray releasedIds;
+        QJsonArray releasedObjects;
+        {
+            UBSceneContentChange change(scene.get(), UBNativeChange::api(id));
+            group->setSelected(false);
+            group->destroy(scene->isURStackIsEnabled());
+            scene->setModified(true);
+            scene->updateSelectionFrame();
+            const auto after = UBAPIObjectObserver::capture(*scene, canUnlock());
+            for (const auto& childValue : childIds)
+            {
+                const QString childId = childValue.toString();
+                if (after.objects.contains(childId))
+                {
+                    releasedIds.append(childId);
+                    releasedObjects.append(after.objects.value(childId));
+                }
+            }
+        }
+        if (guard && !isClosed())
+        {
+            finish(id, QJsonObject{{"objectIds", releasedIds}, {"objects", releasedObjects},
+                                   {"sequence", static_cast<double>(mSequence)}});
         }
     }, UBAPIProfiles::Board);
 }

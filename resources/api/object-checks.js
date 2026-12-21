@@ -189,8 +189,10 @@
         const descriptors = (await success(api.getCapabilities())).objectDescriptors;
         assert(descriptors.shape.operations.includes("lock") && descriptors.shape.operations.includes("unlock")
             && descriptors.shape.operations.includes("background") && descriptors.image.operations.includes("background")
+            && descriptors.shape.operations.includes("group") && descriptors.group.operations.includes("ungroup")
+            && !descriptors.group.operations.includes("group")
             && !descriptors.text.operations.includes("background")
-            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking, unlocking and background editing.");
+            && !descriptors.stroke.operations.includes("lock"), "The test host must be offered locking, unlocking, grouping and background editing.");
         const sorted = function (values) { return JSON.stringify(values.slice().sort()); };
         const described = new Set();
         (await objects()).forEach(function (object) {
@@ -199,9 +201,10 @@
             const isProtected = object.protection.locked || object.protection.background;
             const editable = isProtected ? [] : object.type === "shape" ? descriptor.editableByShape[object.shape] : descriptor.editable;
             assert(sorted(object.editableProperties) === sorted(editable), "Capabilities do not declare the changes accepted for a " + object.type + '.');
-            // Only a locked object offers to be unlocked, and grouped items cannot become the page background.
+            // Only a locked object offers to be unlocked, and grouped items cannot become the page background or join another group.
             const operations = descriptor.operations.filter(function (operation) {
-                return operation !== "unlock" && !(operation === "background" && object.parentId !== null);
+                return operation !== "unlock"
+                    && !((operation === "background" || operation === "group") && object.parentId !== null);
             });
             assert(sorted(object.operations) === sorted(isProtected ? [] : operations), "Capabilities do not declare the operations accepted for a " + object.type + '.');
             described.add(object.type);
